@@ -17,6 +17,12 @@ alter table public.supply_kit_rules add column if not exists qty_1br    numeric(
 alter table public.supply_kit_rules add column if not exists qty_2br    numeric(8,3) check (qty_2br    is null or qty_2br    >= 0);
 alter table public.supply_kit_rules add column if not exists qty_3br    numeric(8,3) check (qty_3br    is null or qty_3br    >= 0);
 
+-- A property's own list (Jon, 12-21: "what a Rustic one bedroom uses versus a Rustic two bedroom. The team and I will put
+-- together a consumable list ... by unit and by property"). building set = this property only, and once a property has
+-- any active rule of its own, its checkouts use only its own list.
+alter table public.supply_kit_rules add column if not exists building text check (building is null or length(building) between 1 and 80);
+create index if not exists supply_kit_rules_building on public.supply_kit_rules(lower(building)) where building is not null;
+
 alter table public.supply_items add column if not exists pack_confirmed boolean not null default false;
 
 -- Pack sizes. The guest amenities, dish and laundry packets are Diversified Hospitality SKUs whose case counts are on
@@ -34,7 +40,8 @@ from (values
 ) as e(sku, upp, listed)
 where i.vendor_sku = e.sku and i.pack_confirmed = false and i.units_per_pack = 1;
 
--- Unit-type rules set from ACTUAL use (Jon, 12-21: "break it out based on the actual consumables we use per unit").
+-- PLACEHOLDER unit-type rules, used only until the team enters a property's own list. They come from order history,
+-- not from what any one unit uses (Jon, 12-21: "how do you know what it actually uses").
 -- Each amount is what Allure actually shipped per departure clean in 2026 (order history to 12/14/2026, about 743
 -- departure cleans a month), split across unit types in the ratio the old rules used (a 2BR gets twice a studio's toilet
 -- paper and amenities, and so on). They are averages, so a fraction is fine: 0.36 sponges = one sponge every ~3 cleans.
@@ -47,17 +54,17 @@ begin
     insert into public.supply_kit_rules (item_id, profile_id, basis, qty, condition, active, note, qty_studio, qty_1br, qty_2br, qty_3br, updated_at, updated_by)
     select i.id, v.profile_id, 'by_unit_type', v.q1, v.cond, true, v.note, v.qs, v.q1, v.q2, v.q3, now(), 'migration 250'
     from (values
-      ('BT500LURE',    null::text, null::text, 0.49, 0.49, 0.97, 1.46, 'Allure orders: 0.65 rolls per clean'),
-      ('KT8530',       null, null,             0.33, 0.33, 0.33, 0.33, 'Allure orders: 0.33 rolls per clean'),
-      ('MR38604MC',    null, null,             3.01, 3.01, 3.01, 3.01, 'Allure orders: 3.0 bags per clean'),
-      ('PHD10RC',      null, null,             4.44, 4.44, 4.44, 4.44, 'Allure orders: 4.4 bags per clean'),
-      ('K-CUPCOFFE72', null, null,             0.66, 0.66, 0.99, 1.32, 'Allure orders: 0.77 pods per clean'),
-      ('B001718',      null, null,             0.36, 0.36, 0.36, 0.36, 'Allure orders: 0.36 sponges per clean'),
-      ('TE02-DISH150', null, 'dishwasher',     0.87, 0.87, 0.87, 0.87, 'Allure orders: 0.40 packets per clean, all units'),
-      ('TE03-LAU150',  null, 'washer',         1.22, 1.22, 1.22, 1.22, 'Allure orders: 0.63 packets per clean, all units'),
-      ('IN01-S100',    null, null,             0.75, 0.75, 1.49, 2.24, 'Allure orders: 1.0 bottle per clean'),
-      ('IN02-C100',    null, null,             0.68, 0.68, 1.36, 2.04, 'Allure orders: 0.91 bottles per clean'),
-      ('IN04-W100',    null, null,             0.82, 0.82, 1.64, 2.46, 'Allure orders: 1.1 bottles per clean'),
+      ('BT500LURE',    null::text, null::text, 0.49, 0.49, 0.97, 1.46, 'Placeholder from Allure orders: 0.65 rolls per clean'),
+      ('KT8530',       null, null,             0.33, 0.33, 0.33, 0.33, 'Placeholder from Allure orders: 0.33 rolls per clean'),
+      ('MR38604MC',    null, null,             3.01, 3.01, 3.01, 3.01, 'Placeholder from Allure orders: 3.0 bags per clean'),
+      ('PHD10RC',      null, null,             4.44, 4.44, 4.44, 4.44, 'Placeholder from Allure orders: 4.4 bags per clean'),
+      ('K-CUPCOFFE72', null, null,             0.66, 0.66, 0.99, 1.32, 'Placeholder from Allure orders: 0.77 pods per clean'),
+      ('B001718',      null, null,             0.36, 0.36, 0.36, 0.36, 'Placeholder from Allure orders: 0.36 sponges per clean'),
+      ('TE02-DISH150', null, 'dishwasher',     0.87, 0.87, 0.87, 0.87, 'Placeholder from Allure orders: 0.40 packets per clean, all units'),
+      ('TE03-LAU150',  null, 'washer',         1.22, 1.22, 1.22, 1.22, 'Placeholder from Allure orders: 0.63 packets per clean, all units'),
+      ('IN01-S100',    null, null,             0.75, 0.75, 1.49, 2.24, 'Placeholder from Allure orders: 1.0 bottle per clean'),
+      ('IN02-C100',    null, null,             0.68, 0.68, 1.36, 2.04, 'Placeholder from Allure orders: 0.91 bottles per clean'),
+      ('IN04-W100',    null, null,             0.82, 0.82, 1.64, 2.46, 'Placeholder from Allure orders: 1.1 bottles per clean'),
       ('IN03-L100',    '17west', null,         1,    1,    2,    3,    '17 West only (Jon 12-15)'),
       ('CFPCPF250',    '17west', null,         1,    1,    1,    1,    '17 West only (Jon 12-15)')
     ) as v(sku, profile_id, cond, qs, q1, q2, q3, note)
@@ -65,7 +72,7 @@ begin
     where v.profile_id is null or exists (select 1 from public.supply_profiles p where p.id = v.profile_id);
 
     insert into public.supply_kit_rules (item_id, profile_id, basis, qty, condition, active, note, qty_studio, qty_1br, qty_2br, qty_3br, updated_at, updated_by)
-    select i.id, null, 'by_unit_type', 1, null, true, 'No Allure order to measure yet', 1, 1, 1, 1, now(), 'migration 250'
+    select i.id, null, 'by_unit_type', 1, null, true, 'Placeholder: no Allure order to measure', 1, 1, 1, 1, now(), 'migration 250'
     from public.supply_items i where i.name = 'Sugar and creamer set';
 
     update public.supply_kit_rules set active = false, note = coalesce(note || ' · ', '') || 'Paused 12-21: replaced by the unit-type rule.', updated_at = now(), updated_by = 'migration 250'

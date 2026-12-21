@@ -4,20 +4,20 @@
 // with cost), Buildings (what each building's checkouts used and cost, Jon 12-21), Properties (building or unit → hub +
 // supply type), Shelf (par per hub and what we expect is there). Admin only.
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { UNIT_TYPES, UNIT_TYPE_LABEL, costEach, kitCost, kitForType, withBuffer, type UnitType, type Condition } from '@/lib/supplies-rules'
+import { UNIT_TYPES, UNIT_TYPE_LABEL, CONDITIONS, costEach, kitCost, kitForType, withBuffer, type UnitType, type Condition } from '@/lib/supplies-rules'
 
 type Item = { id: string; name: string; category: string; pack_label: string | null; units_per_pack: number; vendor_sku?: string | null; last_price_usd: number | null; pack_confirmed?: boolean; fast_mover: boolean; active: boolean }
 type Hub = { id: string; name: string; market: string; active: boolean }
 type Profile = { id: string; name: string; active: boolean }
-type Rule = { id: string; item_id: string; profile_id: string | null; basis: string; qty: number; condition: string | null; active: boolean; note: string | null; qty_studio?: number | null; qty_1br?: number | null; qty_2br?: number | null; qty_3br?: number | null }
-type Building = { building: string; units: number; setting: { hub_id: string; profile_id: string } | null }
+type Rule = { id: string; item_id: string; profile_id: string | null; building?: string | null; basis: string; qty: number; condition: string | null; active: boolean; note: string | null; qty_studio?: number | null; qty_1br?: number | null; qty_2br?: number | null; qty_3br?: number | null }
+type Building = { building: string; units: number; types?: Record<UnitType, number>; setting: { hub_id: string; profile_id: string } | null }
 type Unit = { listingId: string; label: string; building: string | null }
 type Cfg = { bufferPct: number; items: Item[]; hubs: Hub[]; profiles: Profile[]; rules: Rule[]; buildings: Building[]; unitSettings: (Unit & { listing_id: string; hub_id: string; profile_id: string })[]; unmapped: Unit[] }
 type Line = { item: Item; counted: number | null; countedAt: string | null; countedBy: string | null; par: number | null; lowAt: number | null; drawnSince: number; expected: number | null }
 
 const BASIS: Record<string, string> = { per_unit: 'per unit', per_bath: 'per bath', per_bedroom: 'per bedroom', per_guest: 'per guest', by_unit_type: 'by unit type' }
 const COND: Record<string, string> = { '': 'always', dishwasher: 'if dishwasher', washer: 'if washer in unit', drip_coffee: 'if coffee maker', nespresso: 'if Nespresso' }
-const TABS = [{ k: 'kits', l: 'Kits', href: '/inventory/kits' }, { k: 'buildings', l: 'Buildings', href: '/inventory/buildings' }, { k: 'properties', l: 'Properties', href: '/inventory/properties' }, { k: 'shelf', l: 'Shelf', href: '/inventory/shelf' }]
+const TABS = [{ k: 'lists', l: 'Property lists', href: '/inventory/lists' }, { k: 'kits', l: 'Placeholder kits', href: '/inventory/kits' }, { k: 'buildings', l: 'Buildings', href: '/inventory/buildings' }, { k: 'properties', l: 'Properties', href: '/inventory/properties' }, { k: 'shelf', l: 'Shelf', href: '/inventory/shelf' }]
 
 async function post(body: any): Promise<string | null> {
   const r = await fetch('/api/supplies', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -25,7 +25,7 @@ async function post(body: any): Promise<string | null> {
   return r.ok && j.ok ? null : (j.error || 'Could not save.')
 }
 
-export function SuppliesAdmin({ tab }: { tab: 'kits' | 'buildings' | 'properties' | 'shelf' }) {
+export function SuppliesAdmin({ tab }: { tab: 'lists' | 'kits' | 'buildings' | 'properties' | 'shelf' }) {
   const [cfg, setCfg] = useState<Cfg | null>(null)
   const [err, setErr] = useState('')
   const load = useCallback(async () => {
@@ -45,6 +45,7 @@ export function SuppliesAdmin({ tab }: { tab: 'kits' | 'buildings' | 'properties
       </div>
       {err ? <div className="mt-3 rounded-lg bg-rose-50 text-rose-800 text-[13px] px-3 py-2">{err}</div> : null}
       {!cfg ? (!err ? <div className="mt-6 text-neutral-500 text-[14px]">Loading…</div> : null)
+        : tab === 'lists' ? <PropertyLists cfg={cfg} save={save} />
         : tab === 'kits' ? <><KitsByType cfg={cfg} save={save} /><OtherRules cfg={cfg} save={save} /></>
         : tab === 'buildings' ? <Buildings cfg={cfg} onErr={setErr} />
         : tab === 'properties' ? <Properties cfg={cfg} save={save} />
@@ -59,7 +60,7 @@ function OtherRules({ cfg, save }: { cfg: Cfg; save: (b: any) => Promise<void> }
   const [open, setOpen] = useState(false)
   const prof = (id: string | null) => id ? (cfg.profiles.find(p => p.id === id)?.name || id) : 'All supply types'
   const items = cfg.items.filter(i => i.active)
-  const others = cfg.rules.filter(r => r.basis !== 'by_unit_type')
+  const others = cfg.rules.filter(r => r.basis !== 'by_unit_type' && !r.building)
   const live = others.filter(r => r.active).length
   if (!open) return (
     <div className="mt-8 text-[13px] text-neutral-500">
@@ -226,10 +227,10 @@ const QK: Record<UnitType, 'qty_studio' | 'qty_1br' | 'qty_2br' | 'qty_3br'> = {
 function KitsByType({ cfg, save }: { cfg: Cfg; save: (b: any) => Promise<void> }) {
   const [prof, setProf] = useState<string>('') // '' = the list every building uses
   const items = cfg.items.filter(i => i.active)
-  const typed = cfg.rules.filter(r => r.basis === 'by_unit_type' && (r.profile_id || '') === prof)
+  const typed = cfg.rules.filter(r => r.basis === 'by_unit_type' && !r.building && (r.profile_id || '') === prof)
   const profName = prof ? (cfg.profiles.find(p => p.id === prof)?.name || prof) : 'Every building'
   // What a checkout costs for this list: the every-building rules plus this type's own (all active rules, any basis).
-  const forCost = cfg.rules.filter(r => r.active && (!r.profile_id || r.profile_id === prof)) as any[]
+  const forCost = cfg.rules.filter(r => r.active && !r.building && (!r.profile_id || r.profile_id === prof)) as any[]
   const costRow = (has: Condition[]) => UNIT_TYPES.map(t => kitCost(kitForType(t, prof || '__every__', forCost, has), items))
   const full = costRow(['dishwasher', 'washer', 'drip_coffee', 'nespresso'])
   const bare = costRow([])
@@ -243,6 +244,7 @@ function KitsByType({ cfg, save }: { cfg: Cfg; save: (b: any) => Promise<void> }
           {cfg.profiles.filter(p => p.active).map(p => <option key={p.id} value={p.id}>{p.name} (adds to every building)</option>)}
         </select>
       </div>
+      <div className="mt-3 rounded-xl px-3 py-2 text-[13px] bg-amber-50 text-amber-900">These are placeholders from Allure order history, not what any one unit uses. A property uses them only until its own list is in on the Property lists tab.</div>
       <p className="text-[12px] text-neutral-500 mt-2">How many of each item one departure clean uses, by unit type. A building&apos;s checkouts use the Every building list plus its own supply type&apos;s list. A blank is zero, and a fraction is an average (0.36 = about one every three cleans). The starting amounts come from what Allure actually shipped per departure clean in 2026; the weekly count shows where they are off. Pack sizes marked est. still need checking against an Allure invoice. The loss buffer is kept out of these numbers.</p>
       <div className="overflow-x-auto">
         <table className="w-full mt-3 text-[13px] min-w-[860px]">
@@ -318,7 +320,7 @@ function TypeRow({ item, rule, prof, save }: { item: Item; rule: Rule | null; pr
 
 // ── BUILDINGS: what each building's checkouts used and what it cost ─────────────────────────────────────────────────
 type BuildingUse = {
-  building: string; hubId: string | null; profileId: string | null
+  building: string; hubId: string | null; profileId: string | null; listSource: 'team' | 'placeholder'
   units: Record<UnitType, number>; checkouts: Record<UnitType, number>; totalCheckouts: number
   cost: number; costPerCheckout: number | null; costByType: Record<UnitType, number | null>
   items: { itemId: string; name: string; used: number; cost: number | null }[]; unpricedItems: string[]
@@ -359,14 +361,14 @@ function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
         <input value={pct} onChange={e => setPct(e.target.value.replace(/[^0-9.]/g, ''))} className="w-14 border rounded-lg px-2 py-1.5 text-right" /><span className="text-neutral-500">%</span>
         {Number(pct) !== savedPct && pct !== '' ? <button onClick={savePct} className="rounded-lg bg-neutral-900 text-white px-2.5 py-1 text-[13px]">Save</button> : null}
       </div>
-      <p className="text-[12px] text-neutral-500 mt-2">Each finished departure clean uses its own unit&apos;s kit: the unit&apos;s type, and whether it has a dishwasher or washer. Kit cost is that kit at Allure&apos;s pack price and pack size (Kits tab). The loss buffer is its own column on top, never inside the kit cost. Open a building to see each unit. Vendor-cleaned buildings use the vendor&apos;s supplies and are left out.</p>
+      <p className="text-[12px] text-neutral-500 mt-2">Each finished departure clean uses its own unit&apos;s kit: its property&apos;s list for its unit type once the team has entered it, otherwise the placeholder from Allure order history. Kit cost is that kit at Allure&apos;s pack price and pack size (Kits tab). The loss buffer is its own column on top, never inside the kit cost. Open a building to see each unit. Vendor-cleaned buildings use the vendor&apos;s supplies and are left out.</p>
       {data?.unmappedUnits ? <div className="mt-3 rounded-xl px-3 py-2 text-[13px] bg-amber-50 text-amber-900">{data.unmappedUnits} units with checkouts have no supply room, so their checkouts used nothing here. Set their building on the Properties tab.</div> : null}
       {data?.truncated ? <div className="mt-2 text-[12px] text-amber-800">Too many cleans to read at once; the oldest days may be short. Pick fewer days.</div> : null}
       {!data ? <div className="mt-4 text-neutral-500 text-[14px]">Loading…</div> : (
         <div className="overflow-x-auto">
           <table className="w-full mt-4 text-[13px] min-w-[980px]">
             <thead><tr className="text-left text-neutral-500 text-[11px] uppercase tracking-wide">
-              <th className="py-2">Building</th><th>Supply room · type</th><th className="text-right">Units S/1/2/3+</th><th className="text-right">Checkouts</th><th className="text-right">Kit cost</th><th className="text-right">Loss buffer {savedPct}%</th><th className="text-right">With buffer</th><th className="text-right">Kit per checkout</th>
+              <th className="py-2">Building</th><th>List</th><th>Supply room · type</th><th className="text-right">Units S/1/2/3+</th><th className="text-right">Checkouts</th><th className="text-right">Kit cost</th><th className="text-right">Loss buffer {savedPct}%</th><th className="text-right">With buffer</th><th className="text-right">Kit per checkout</th>
               {UNIT_TYPES.map(t => <th key={t} className="text-right">{UNIT_TYPE_LABEL[t]}</th>)}
             </tr></thead>
             <tbody>
@@ -374,6 +376,7 @@ function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
                 <Fragment key={b.building}>
                   <tr onClick={() => setOpen(open === b.building ? '' : b.building)} className="border-t border-neutral-100 cursor-pointer hover:bg-neutral-50">
                     <td className="py-1.5 font-medium">{b.building}</td>
+                    <td className={b.listSource === 'team' ? 'text-emerald-700' : 'text-amber-700'}>{b.listSource === 'team' ? 'team list' : 'placeholder'}</td>
                     <td className={b.hubId ? 'text-neutral-600' : 'text-amber-800'}>{b.hubId ? `${hub(b.hubId)} · ${prof(b.profileId)}` : 'no supply room'}</td>
                     <td className="text-right tabular-nums text-neutral-600">{UNIT_TYPES.map(t => b.units[t]).join(' / ')}</td>
                     <td className="text-right tabular-nums">{b.totalCheckouts}</td>
@@ -385,7 +388,7 @@ function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
                   </tr>
                   {open === b.building ? (
                     <tr className="bg-neutral-50">
-                      <td colSpan={8 + UNIT_TYPES.length} className="px-3 py-2">
+                      <td colSpan={9 + UNIT_TYPES.length} className="px-3 py-2">
                         <div className="text-[11px] uppercase tracking-wide text-neutral-500 mb-1">Each unit</div>
                         <table className="w-full text-[12px] mb-3"><thead><tr className="text-left text-neutral-500"><th className="py-0.5">Unit</th><th>Type</th><th className="text-right">Kit per checkout</th><th className="text-right">Checkouts</th><th className="text-right">Kit cost</th><th className="text-right">With buffer</th></tr></thead><tbody>
                           {b.unitRows.map(u => <tr key={u.listingId}><td className="py-0.5">{u.label}</td><td>{UNIT_TYPE_LABEL[u.type]}</td><td className="text-right tabular-nums">{u.kitCost === null ? 'no supply room' : money(u.kitCost)}{u.unpriced ? ' *' : ''}</td><td className="text-right tabular-nums">{u.checkouts}</td><td className="text-right tabular-nums">{money(u.cost)}</td><td className="text-right tabular-nums">{money(buf(u.cost).total)}</td></tr>)}
@@ -404,11 +407,132 @@ function Buildings({ cfg, onErr }: { cfg: Cfg; onErr: (e: string) => void }) {
               ))}
             </tbody>
             <tfoot><tr className="border-t-2 border-neutral-300 font-semibold">
-              <td className="py-2">All buildings</td><td /><td /><td className="text-right tabular-nums">{tot.c}</td><td className="text-right tabular-nums">{money(tot.cost, 0)}</td><td className="text-right tabular-nums text-neutral-500">{money(buf(tot.cost).buffer, 0)}</td><td className="text-right tabular-nums">{money(buf(tot.cost).total, 0)}</td><td className="text-right tabular-nums">{tot.c ? money(tot.cost / tot.c) : '—'}</td><td colSpan={UNIT_TYPES.length} />
+              <td className="py-2">All buildings</td><td /><td /><td /><td className="text-right tabular-nums">{tot.c}</td><td className="text-right tabular-nums">{money(tot.cost, 0)}</td><td className="text-right tabular-nums text-neutral-500">{money(buf(tot.cost).buffer, 0)}</td><td className="text-right tabular-nums">{money(buf(tot.cost).total, 0)}</td><td className="text-right tabular-nums">{tot.c ? money(tot.cost / tot.c) : '—'}</td><td colSpan={UNIT_TYPES.length} />
             </tr></tfoot>
           </table>
         </div>
       )}
+    </div>
+  )
+}
+
+// ── PROPERTY LISTS (Jon, 2026-12-21: "we need to be able to share that information with you, what a Rustic one bedroom
+// uses versus a Rustic two bedroom. The team and I will put together a consumable list ... by unit and by property").
+// One table per property: the items down the side, the unit types across. Once any line is saved, that property's
+// checkouts use only this list; until then they use the placeholder kits from order history.
+type Draft = Record<string, { q: Record<UnitType, string>; cond: string }>
+
+function PropertyLists({ cfg, save }: { cfg: Cfg; save: (b: any) => Promise<void> }) {
+  const props = cfg.buildings.filter(b => b.setting && b.building !== '(no building)')
+  const [bName, setBName] = useState(props[0]?.building || '')
+  const [draft, setDraft] = useState<Draft>({})
+  const [busy, setBusy] = useState(false)
+  const b = props.find(x => x.building === bName) || null
+  const items = cfg.items.filter(i => i.active)
+  const low = (s: string | null | undefined) => String(s || '').trim().toLowerCase()
+  const own = cfg.rules.filter(r => r.building && low(r.building) === low(bName) && r.basis === 'by_unit_type')
+  const hasList = own.some(r => r.active)
+  const prof = b?.setting?.profile_id || ''
+  const placeholderRules = cfg.rules.filter(r => r.active && !r.building) as any[]
+  const ph = useMemo(() => {
+    const out: Record<string, Record<UnitType, number>> = {}
+    for (const t of UNIT_TYPES) for (const l of kitForType(t, prof, placeholderRules, [...CONDITIONS])) {
+      out[l.itemId] = out[l.itemId] || { studio: 0, '1br': 0, '2br': 0, '3br': 0 }
+      out[l.itemId][t] = l.qty
+    }
+    return out
+  }, [prof, cfg.rules]) // eslint-disable-line react-hooks/exhaustive-deps
+  const saved = useMemo(() => {
+    const d: Draft = {}
+    for (const i of items) {
+      const r = own.find(x => x.item_id === i.id)
+      d[i.id] = { q: Object.fromEntries(UNIT_TYPES.map(t => [t, r && r[QK[t]] ? String(r[QK[t]]) : ''])) as Record<UnitType, string>, cond: r?.condition || '' }
+    }
+    return d
+  }, [bName, cfg.rules, cfg.items]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setDraft(saved) }, [saved])
+  const dirty = items.filter(i => draft[i.id] && (draft[i.id].cond !== saved[i.id]?.cond || UNIT_TYPES.some(t => draft[i.id].q[t] !== saved[i.id]?.q[t])))
+  const num = (s: string) => s.replace(/[^0-9.]/g, '')
+  const set = (id: string, t: UnitType, v: string) => setDraft({ ...draft, [id]: { ...draft[id], q: { ...draft[id].q, [t]: num(v) } } })
+  const fromPlaceholder = () => {
+    const d: Draft = { ...draft }
+    for (const i of items) {
+      const p = ph[i.id]; if (!p) continue
+      const cond = placeholderRules.find(r => r.item_id === i.id && r.condition)?.condition || ''
+      d[i.id] = { q: Object.fromEntries(UNIT_TYPES.map(t => [t, p[t] ? String(p[t]) : ''])) as Record<UnitType, string>, cond }
+    }
+    setDraft(d)
+  }
+  const saveAll = async () => {
+    setBusy(true)
+    for (const i of dirty) {
+      const r = own.find(x => x.item_id === i.id)
+      const v = draft[i.id]
+      const empty = UNIT_TYPES.every(t => !v.q[t] || Number(v.q[t]) === 0)
+      if (empty && !r) continue
+      if (empty && r) { await save({ action: 'delete_rule', id: r.id }); continue }
+      await save({ action: 'rule', id: r?.id, item_id: i.id, building: bName, basis: 'by_unit_type', condition: v.cond || null, active: true, ...Object.fromEntries(UNIT_TYPES.map(t => [QK[t], v.q[t]])) })
+    }
+    setBusy(false)
+  }
+  // Cost per checkout from what is typed now (the property's own list), the buffer on its own line.
+  const cost = UNIT_TYPES.map(t => {
+    let c = 0
+    for (const i of items) { const q = Number(draft[i.id]?.q[t]) || 0; const e = costEach(i); if (q && e !== null) c += q * e }
+    return Math.round(c * 100) / 100
+  })
+  const types = b?.types || { studio: 0, '1br': 0, '2br': 0, '3br': 0 }
+  const inp = 'border rounded px-1.5 py-0.5 text-right tabular-nums w-14'
+  if (!props.length) return <div className="mt-6 text-[14px] text-neutral-500">No property has a supply room yet. Set one on the Properties tab.</div>
+  return (
+    <div className="mt-5">
+      <div className="flex flex-wrap items-center gap-2 text-[14px]">
+        <span className="text-neutral-500">Property</span>
+        <select value={bName} onChange={e => setBName(e.target.value)} className="border rounded-lg px-2 py-1.5">{props.map(p => <option key={p.building} value={p.building}>{p.building}</option>)}</select>
+        <span className={'rounded-full px-2 py-0.5 text-[12px] ' + (hasList ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900')}>{hasList ? 'Team list in use' : 'No list yet: checkouts use the placeholder'}</span>
+      </div>
+      <p className="text-[12px] text-neutral-500 mt-2">Enter how many of each item one departure clean uses in this property, for each unit type it has. Leave an item blank if this property doesn&apos;t use it. Grey numbers are the placeholder from Allure order history, for reference only. Cost per checkout uses Allure&apos;s pack price and pack size; the loss buffer stays on its own line.</p>
+      <div className="mt-3 flex gap-2">
+        <button onClick={fromPlaceholder} className="rounded-lg border px-3 py-1.5 text-[13px]">Start from the placeholder</button>
+        <button disabled={!dirty.length || busy} onClick={saveAll} className="rounded-lg bg-neutral-900 text-white px-3 py-1.5 text-[13px] disabled:opacity-40">{busy ? 'Saving…' : dirty.length ? `Save ${dirty.length} line${dirty.length === 1 ? '' : 's'}` : 'Saved'}</button>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full mt-3 text-[13px] min-w-[760px]">
+          <thead><tr className="text-left text-neutral-500 text-[11px] uppercase tracking-wide">
+            <th className="py-2">Item</th><th className="text-right">Each</th>
+            {UNIT_TYPES.map(t => <th key={t} className={'text-right ' + (types[t] ? '' : 'opacity-40')}>{UNIT_TYPE_LABEL[t]}<div className="normal-case tracking-normal font-normal">{types[t]} unit{types[t] === 1 ? '' : 's'}</div></th>)}
+            <th>Only if</th>
+          </tr></thead>
+          <tbody>
+            {items.map(i => {
+              const v = draft[i.id]; if (!v) return null
+              const each = costEach(i)
+              return (
+                <tr key={i.id} className="border-t border-neutral-100">
+                  <td className="py-1.5 pr-2">{i.name}<div className="text-[11px] text-neutral-400">{i.vendor_sku || ''}</div></td>
+                  <td className="text-right tabular-nums text-neutral-600">{money(each, each !== null && each < 1 ? 3 : 2)}</td>
+                  {UNIT_TYPES.map(t => (
+                    <td key={t} className={'text-right ' + (types[t] ? '' : 'opacity-40')}>
+                      <input value={v.q[t]} placeholder={ph[i.id]?.[t] ? String(ph[i.id][t]) : ''} onChange={e => set(i.id, t, e.target.value)} className={inp + ' placeholder:text-neutral-300'} />
+                    </td>
+                  ))}
+                  <td><select value={v.cond} onChange={e => setDraft({ ...draft, [i.id]: { ...v, cond: e.target.value } })} className="border rounded px-1 py-0.5 text-[12px]">{Object.entries(COND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+                </tr>
+              )
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t-2 border-neutral-300 font-semibold">
+              <td className="py-2" colSpan={2}>Cost per checkout<div className="text-[11px] font-normal text-neutral-500">items marked &quot;only if&quot; counted as present</div></td>
+              {cost.map((c, n) => <td key={n} className="text-right tabular-nums">{money(c)}</td>)}<td />
+            </tr>
+            <tr className="text-neutral-500">
+              <td className="py-1" colSpan={2}><span className="text-[11px]">Loss buffer, {cfg.bufferPct}%, kept separate</span></td>
+              {cost.map((c, n) => <td key={n} className="text-right tabular-nums text-[12px]">+{money(withBuffer(c, cfg.bufferPct).buffer)}</td>)}<td />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
     </div>
   )
 }

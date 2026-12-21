@@ -7,7 +7,7 @@ import { pageRows } from './db-page'
 import { buildingOf, isVendorManaged } from './segments'
 import { isDepartureCleanName } from './breezeway'
 import {
-  kitFor, settingFor, expectedOnHand, cleanRule, costEach, kitCost, unitTypeOf, cleanBufferPct, LOSS_BUFFER_DEFAULT, DEFAULT_CONDITION_WORDS, CONDITIONS, SLUG_RE, UNIT_TYPES,
+  kitFor, settingFor, expectedOnHand, cleanRule, costEach, kitCost, unitTypeOf, hasBuildingList, cleanBufferPct, LOSS_BUFFER_DEFAULT, DEFAULT_CONDITION_WORDS, CONDITIONS, SLUG_RE, UNIT_TYPES,
   type KitRule, type UnitType, type UnitOverride, type PropertySetting, type UnitFacts, type Condition,
 } from './supplies-rules'
 
@@ -318,7 +318,7 @@ export async function saveProfile(actor: string, x: any): Promise<{ ok: boolean;
   const from = x?.copy_from ? String(x.copy_from) : ''
   if (from && SLUG_RE.test(from)) {
     const { data: src } = await db.from('supply_kit_rules').select('*').eq('profile_id', from).limit(1000) // deliberate cap: one supply type has a few dozen rules
-    const copies = (src || []).map((r: any) => ({ item_id: r.item_id, profile_id: id, basis: r.basis, qty: r.qty, condition: r.condition, active: r.active, note: r.note, qty_studio: r.qty_studio, qty_1br: r.qty_1br, qty_2br: r.qty_2br, qty_3br: r.qty_3br, updated_at: new Date().toISOString(), updated_by: actor }))
+    const copies = (src || []).filter((r: any) => !r.building).map((r: any) => ({ item_id: r.item_id, profile_id: id, basis: r.basis, qty: r.qty, condition: r.condition, active: r.active, note: r.note, qty_studio: r.qty_studio, qty_1br: r.qty_1br, qty_2br: r.qty_2br, qty_3br: r.qty_3br, updated_at: new Date().toISOString(), updated_by: actor }))
     if (copies.length) { const { error: e2 } = await db.from('supply_kit_rules').insert(copies); if (e2) return { ok: false, error: e2.message } }
   }
   await log(actor, 'profile', id, null, row)
@@ -329,6 +329,8 @@ export async function saveProfile(actor: string, x: any): Promise<{ ok: boolean;
 
 export type BuildingUse = {
   building: string; hubId: string | null; profileId: string | null
+  /** 'team' = the property's own list is in; 'placeholder' = still the order-history placeholder. */
+  listSource: 'team' | 'placeholder'
   units: Record<UnitType, number>; checkouts: Record<UnitType, number>; totalCheckouts: number
   cost: number; costPerCheckout: number | null; costByType: Record<UnitType, number | null>
   items: { itemId: string; name: string; used: number; cost: number | null }[]
@@ -374,7 +376,7 @@ export async function buildingReport(days = 28): Promise<{ from: string; to: str
   const get = (b: string) => {
     if (!out[b]) {
       const s = cfg.settings.find(x => x.building && x.building.toLowerCase() === b.toLowerCase()) || null
-      out[b] = { building: b, hubId: s?.hub_id || null, profileId: s?.profile_id || null, units: zeroTypes(), checkouts: zeroTypes(), totalCheckouts: 0, cost: 0, costPerCheckout: null, costByType: { studio: null, '1br': null, '2br': null, '3br': null }, items: [], unpricedItems: [], unitRows: [], _tasks: {}, _costByTask: {} }
+      out[b] = { building: b, hubId: s?.hub_id || null, profileId: s?.profile_id || null, listSource: hasBuildingList(b, cfg.rules) ? 'team' : 'placeholder', units: zeroTypes(), checkouts: zeroTypes(), totalCheckouts: 0, cost: 0, costPerCheckout: null, costByType: { studio: null, '1br': null, '2br': null, '3br': null }, items: [], unpricedItems: [], unitRows: [], _tasks: {}, _costByTask: {} }
     }
     return out[b]
   }
