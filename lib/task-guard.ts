@@ -22,7 +22,7 @@ export async function factsFor(ids: string[], dates: string[], opts: { live?: bo
   const db = supabaseAdmin()
   const [resQ, taskQ, blockQ, pastQ] = await Promise.all([
     db.from('guesty_reservations').select('listing_id,check_in,check_out').in('listing_id', ids).in('status', HOLDS).lte('check_in', to).gte('check_out', from).limit(10000),
-    db.from('breezeway_tasks_sync').select('reference_property_id,name,scheduled_date,finished_at,type_department').in('reference_property_id', ids).gte('scheduled_date', from).lte('scheduled_date', ds[ds.length - 1]).limit(10000),
+    db.from('breezeway_tasks_sync').select('reference_property_id,name,scheduled_date,finished_at,type_department').in('reference_property_id', ids).gte('scheduled_date', from).lte('scheduled_date', ds[ds.length - 1]).neq('status', 'deleted').limit(10000),
     // Owner blocks come from Guesty's calendar (the calendar's own loader); best effort, owner stays booked as reservations are already above.
     loadMultiCal({ start: ds[0], days: Math.min(42, Math.round((Date.parse(ds[ds.length - 1]) - Date.parse(ds[0])) / 86400000) + 1), listingIds: ids, maxDays: 42 }).then(m => m.blocks as McBlock[] | null, () => null),
     opts.live ? db.from('guesty_reservations').select('listing_id').in('listing_id', ids).in('status', HOLDS).lt('check_in', ds[0]).limit(10000) : Promise.resolve({ data: null, error: null } as any),
