@@ -24,9 +24,15 @@
 //   daily   one row per date: rooms live, occupied, arrivals, departures, stayovers, occ %
 //   grid    rooms down, dates across, channel code in each occupied cell (the wall-chart view)
 //   raw     one row per Guesty reservation (confirmed, plus cancellations that collected money), every money field
+//
+// GUESTY HISTORY TO DEC 7 2026 (Jon, 2026-12-21: "Botanica is Airbnb"; lib/garden/botanica-rule). Botanica left
+// Guesty for Cloudbeds on Dec 8, and Botanica is its Airbnb bookings only: this export counts Airbnb stays and only
+// their nights before the cutover, the same stays the Botanica report reads from Guesty. From Dec 8 Botanica is a
+// share of the one hotel, on the Botanica and Garden reports.
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { linkGate } from '@/lib/passcode-gate'
+import { isBotanicaSource, BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -94,6 +100,9 @@ export async function GET(req: NextRequest) {
   if (from < OPEN_DATE) from = OPEN_DATE
   if (to < from) { const t = from; from = to < OPEN_DATE ? OPEN_DATE : to; to = t }
   if (daysBetween(from, to) > 800) to = addDays(from, 800)
+  const lastGuesty = addDays(BOTANICA_CUTOVER, -1)
+  if (to > lastGuesty) to = lastGuesty
+  if (from > to) from = to
   const view = str(sp.get('view') || 'summary').toLowerCase()
   const format = str(sp.get('format') || 'json').toLowerCase()
 
@@ -151,6 +160,8 @@ export async function GET(req: NextRequest) {
       if (!ci || !co || co <= ci) continue
       const rm = byId[String(r.listing_id)]
       if (!rm) continue
+      // Botanica is Airbnb: other channels are the hotel's (lib/garden/botanica-rule).
+      if (!isBotanicaSource(str(r.source) || str(r.integration))) continue
       const dk = rm.listingId + '|' + (str(r.confirmation_code) || String(r.id)) + '|' + ci + '|' + co
       if (seen[dk]) { duplicatesDropped++; continue }
       seen[dk] = true
@@ -229,7 +240,8 @@ export async function GET(req: NextRequest) {
       staysTouchingRange: staysInRange.length, nightsByChannel: chanNights,
       statusesSeen: statusCounts, countedStatuses: CONFIRMED, duplicatesDropped,
       inventoryPhases: PHASES,
-      method: 'A room is occupied on a night when a confirmed, checked-in or checked-out Guesty reservation includes that night (check-in night counts, check-out morning does not). Cancelled, declined, expired and inquiry reservations are excluded. Source: Guesty, the system of record for every channel (Airbnb, Booking.com, Vrbo, Expedia, direct).',
+      method: 'A room is occupied on a night when a confirmed, checked-in or checked-out Guesty Airbnb reservation includes that night (check-in night counts, check-out morning does not). Botanica is its Airbnb bookings only; other channels are the hotel\'s. Cancelled, declined, expired and inquiry reservations are excluded. Source: Guesty, through ' + lastGuesty + '. From ' + BOTANICA_CUTOVER + ' Botanica is sold in Cloudbeds and reported as a share of the hotel on the Botanica report.',
+      guestyThrough: lastGuesty,
     }
 
     // RAW RESERVATIONS (Jon, 2026-09-23: "just need a raw reservations report as well").

@@ -16,6 +16,7 @@
 //
 // Lives in lib/ (not in the route file) so the route stays a three-line wrapper.
 import { GLITCH_DONE_IN, GLITCH_DONE as GLITCH_DONE_LIST } from '@/lib/glitch-count'
+import { clipBotanicaGuesty, BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
 import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { isDepartureCleanName } from './breezeway'
@@ -266,11 +267,13 @@ export async function buildKpiFor(sp: URLSearchParams, showMoney: boolean): Prom
     // too while the denominator counted active units only, and the combos sat in the denominator —
     // so Home's occupancy and ADR could not match Revenue Center's for the same window. Botanica's
     // cleaning-as-ADR is deliberately unchanged here (`closed` came out 2026-11-09 — see LIVE_RES).
+    // A Botanica listing is out of the stock for a window that starts on or after the Cloudbeds cutover.
+    const botGone = from >= BOTANICA_CUTOVER
     const inStock = (lid: any): boolean => {
       const li = lmap[String(lid)]
-      return !!li && li.active && !li.full && inScope(lid)
+      return !!li && li.active && !li.full && inScope(lid) && !(botGone && /botanica/i.test(li.building + ' ' + li.name))
     }
-    const scopedUnits = all.filter(l => l.active && !l.full && inScope(l.id))
+    const scopedUnits = all.filter(l => inStock(l.id))
     const unitCount = scopedUnits.length || 1
 
     // ---------------------------------------------------------------- reads
@@ -345,7 +348,10 @@ export async function buildKpiFor(sp: URLSearchParams, showMoney: boolean): Prom
       welcomeRate(db, prevFrom, minYmd(prevTo, yesterday), inScope),
       welcomeCallsDue(db, today).catch(() => null),
     ])
-    const reservations = resRead.rows
+    // BOTANICA LEFT GUESTY ON 2026-12-08 (Jon 12-21: "Botanica is Airbnb"; lib/garden/botanica-rule). Its listings'
+    // stays count only for nights before the cutover; from it on Botanica is reported from Cloudbeds (Garden reports).
+    const isBotListing = (lid: any) => { const li = lmap[String(lid)]; return !!li && /botanica/i.test(li.building + ' ' + li.name) }
+    const reservations = (resRead.rows as any[]).map(r => clipBotanicaGuesty(r, isBotListing(r.listing_id))).filter(Boolean) as any[]
     const tasks = taskRead.rows
     const sentiment = sentRead.rows
 

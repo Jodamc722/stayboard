@@ -28,6 +28,9 @@ export async function GET(req: NextRequest) {
   const side = (id: string) => idx.rooms.get(id)?.side || 'garden'
   const bl = ((blocks || []) as any[]).map(b => ({ ...b, room_ids: (Array.isArray(b.room_ids) ? b.room_ids : []).map(String).filter((id: string) => scope === 'all' || side(id) === scope) }))
   const ooo = oooByDay(bl, r.from, r.to, virtual)
-  const rows = (n.days[scope] || []).map(d => dailyRow(d, ooo[d.date] || 0, g.canMoney))
-  return g.send(rows, { from: r.from, to: r.to, scope, rooms: n.rooms[scope], partial: n.partial, lastSync: n.lastSync, count: rows.length, dollars: g.canMoney })
+  // One hotel: every side's rooms_available is the hotel's rooms (botanica + garden occupancy = all). Botanica rows also carry their share of the hotel's nights.
+  const hotel: Record<string, number> = {}
+  for (const d of (n.days.all || [])) hotel[d.date] = d.rns
+  const rows = (n.days[scope] || []).map(d => dailyRow(d, ooo[d.date] || 0, g.canMoney, scope === 'botanica' ? hotel[d.date] || 0 : undefined))
+  return g.send(rows, { from: r.from, to: r.to, scope, side_rule: 'by booking channel since 2026-12-21: botanica = Airbnb (never HotelTonight), garden = every other channel; every side divides by the hotel rooms, so botanica + garden occupancy = all; ADR leaves out rate-missing nights', rooms: n.rooms[scope], partial: n.partial, lastSync: n.lastSync, count: rows.length, dollars: g.canMoney })
 }

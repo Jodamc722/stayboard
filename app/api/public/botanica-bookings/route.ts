@@ -26,8 +26,12 @@
 // (totalPrice = accommodation + cleaning + fees + taxes), which is what Cloudbeds spreads over the
 // nights. The rest of the column rules are in COLUMN_RULES below — the page prints them, so the
 // Cloudbeds coach reads exactly what each cell means.
+//
+// FROZEN AS GUESTY HISTORY (2026-12-21, lib/garden/botanica-rule): the import is done and Botanica is sold in Cloudbeds
+// from Dec 8 2026, so only stays checking in before the cutover are listed. Cloudbeds holds everything after it.
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
 import { linkGate, signedInUser } from '@/lib/passcode-gate'
 import { getLink } from '@/lib/share-links-server'
 import { customFieldNameMap } from '@/lib/custom-fields'
@@ -337,6 +341,7 @@ async function buildAll(): Promise<Built> {
     const ci = dateOf(r.check_in), co = dateOf(r.check_out)
     const rm = byId[String(r.listing_id)]
     if (!rm) continue
+    if (!ci || ci >= BOTANICA_CUTOVER) continue   // Cloudbeds holds every stay from the cutover on
     const isLive = LIVE.indexOf(st) >= 0
     const cancelled = /cancel|declined|expired|closed/.test(st) || (!isLive && !!str(r.canceledAt))
     // Inquiries never became bookings: not a cancellation, not a stay — never listed.

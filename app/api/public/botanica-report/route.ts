@@ -2,41 +2,36 @@
 // Daily stay-date rows since opening: inventory (phased), room nights sold, occupancy,
 // revenue (ADR INCLUDES cleaning — matches every report already sent), cleaning revenue.
 // No PII: numbers only, no guest data.
+//
+// WHICH STAYS (Jon, 2026-12-21: "Botanica is Airbnb"; lib/garden/botanica-rule): Airbnb bookings only, never
+// HotelTonight or another channel. Read through lib/garden/segments loadStays (scope 'botanica'), so this ties to the
+// Garden reports: Guesty for Airbnb nights before the Dec 8 2026 Cloudbeds cutover, Cloudbeds from it on, a ported
+// stay counted once (matched by confirmation code). Money on one labelled basis (BOTANICA_BASIS); a Cloudbeds stay
+// with no rate is counted as nights and left out of ADR (`unpriced`).
+// ONE HOTEL (Jon, 2026-12-21 20:40Z: "Botanica is garden. They're the same property"): `inv` is the hotel's rooms, so
+// Botanica's occupancy is its SHARE of the hotel; each day also carries the hotel's nights and revenue (hotelRns,
+// hotelRev) so the page shows hotel = Botanica + Garden. The separate Botanica unit count (PHASES) is retired.
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { linkGate } from '@/lib/passcode-gate'
+import { loadStays, inScope, roomsOn } from '@/lib/garden/segments'
+import { BOTANICA_BASIS, BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
-const CONFIRMED = ['confirmed', 'checked_in', 'checked_out']
 const OPEN_DATE = '2026-05-01'
 // Phased inventory (units live). A+B = 32 from May 4, Forrest +18 = 50 from Jun 17.
 // When another building goes live, add a phase here.
-const PHASES: { from: string; units: number }[] = [
-  { from: '2026-05-04', units: 32 },
-  { from: '2026-06-17', units: 50 },
-]
-function unitsOn(date: string): number {
-  let u = 0
-  for (const p of PHASES) { if (date >= p.from) u = p.units }
-  return u
-}
+const PHASES = [{ from: '2026-05-04' }]   // opening day, shown on the page
 function ymd(d: Date) { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d) }
 function addDays(iso: string, n: number) { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
 function dow(iso: string) { return new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }) }
-function num(v: any): number { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 function str(v: any): string { return typeof v === 'string' ? v : (v == null ? '' : String(v)) }
 function daysBetween(a: string, b: string): number {
   const ms = new Date(b + 'T12:00:00').getTime() - new Date(a + 'T12:00:00').getTime()
   return Math.round(ms / 86400000)
 }
-
-// Matches the "Botanica Report" project's methodology (May 2026 workbook): each stay's
-// accommodation + cleaning (+ parking, $0 so far) divided by total stay nights = per-night
-// value; only nights inside the window are summed, which splits cross-month stays correctly.
-const fareOf = (m: any): number => num(m?.fareAccommodationAdjusted ?? m?.fareAccommodation) // 'Net Accom' — matches sheet to the cent (May $55,911.69 vs $55,911.71)
-const cleaningOf = (m: any): number => num(m?.fareCleaning)
 
 export async function GET(req: NextRequest) {
   // ITS OWN PASSWORD (2026-09-18, P0-4). This report carries owner money and used to open on the
@@ -66,19 +61,6 @@ export async function GET(req: NextRequest) {
       if (pics.length) bannerCands.push({ name, url: str(pics[0]), count: pics.length, full: isFull })
     }
     if (!ids.length) return NextResponse.json({ ok: false, error: 'No Botanica listings found' }, { status: 500 })
-    // UNITS LIVE NOW (Jon, 2026-11-25: "whatever is active units — they kept some"). Guesty lists a few units the
-    // hotel keeps and sells itself in Cloudbeds; those are not Botanica inventory, so the last phase divides by the
-    // listings less those (lib/garden/botanica-active). Stays are untouched: every Botanica booking still counts.
-    // If the check cannot be made, the phase's own number stands.
-    let liveUnits = PHASES[PHASES.length - 1].units
-    try {
-      const { hotelKeptRooms } = await import('@/lib/garden/botanica-active')
-      const kept = await hotelKeptRooms()
-      const n = ((listings || []) as any[]).filter(l => ids.includes(String(l.id))).filter(l => { const m = str(l.nickname || l.title).match(/\b(\d{3,4})\b/); return !(m && kept.has(m[1])) }).length
-      if (n > 0) liveUnits = n
-    } catch { /* keep the phase's number */ }
-    const lastPhase = PHASES[PHASES.length - 1].from
-    const inv = (d: string) => (d >= lastPhase ? liveUnits : unitsOn(d))
     // Banner photo: prefer a "Full"/building hero (usually the exterior), then the listing with the most photos.
     bannerCands.sort((a, b) => (a.full === b.full ? 0 : a.full ? -1 : 1) || b.count - a.count || a.name.localeCompare(b.name))
     const autoBanner = bannerCands.length ? bannerCands[0].url : null
@@ -92,27 +74,16 @@ export async function GET(req: NextRequest) {
     } catch {}
     const bannerImage = bannerOverride || autoBanner
 
-    // All confirmed stays that touch [opening, today]. Paged — .in() + range like owner-report.
-    let resv: any[] = []
-    for (let i = 0; i < 10; i++) {
-      const { data } = await db
-        .from('guesty_reservations')
-        .select('listing_id, check_in, check_out, nights, status, created_at, money:raw->money')
-        .in('status', CONFIRMED)
-        .in('listing_id', ids)
-        .gt('check_out', OPEN_DATE)
-        .lte('check_in', addDays(today, 400))
-        .range(i * 1000, i * 1000 + 999)
-      if (!data || data.length === 0) break
-      resv = resv.concat(data)
-      if (data.length < 1000) break
-    }
+    // Botanica's stays (Airbnb only), the same reader as the Garden reports. Cancelled and no-show stays are not nights.
+    const all = await loadStays(OPEN_DATE, addDays(today, 400))
+    const live = all.stays.filter(x => x.status !== 'canceled' && x.status !== 'no_show')
+    const resv = live.map(st => inScope(st, 'botanica')).filter((x): x is NonNullable<typeof x> => !!x)
+    const hotelRooms = all.rooms.length
 
-    // Per stay-date accumulation. Nightly value = (fare + cleaning) / nights, so ADR includes
-    // cleaning exactly like the reports Margaux already has; cleaning is also tracked on its own.
     const rns: Record<string, number> = {}
     const rev: Record<string, number> = {}
     const cln: Record<string, number> = {}
+    const unp: Record<string, number> = {}
     // Arrival-keyed metrics, bucketed by CHECK-IN date: LOS (avg nights per stay) and booking
     // window (avg days between when a stay was booked and its check-in). Standard hotel convention.
     const arrCnt: Record<string, number> = {}
@@ -120,79 +91,62 @@ export async function GET(req: NextRequest) {
     const arrLead: Record<string, number> = {}
     const arrLeadCnt: Record<string, number> = {}
     // How far forward we show on-the-books nights: the last booked night, capped ~90 days out.
-    // Nights past today are confirmed reservations that haven't arrived yet ("on the books").
     const FUTURE_CAP = 90
     const capDay = addDays(today, FUTURE_CAP)
     let lastDay = today
-    for (const r of resv) {
-      const co = str(r.check_out).slice(0, 10)
-      if (co) { const ln = addDays(co, -1); if (ln > lastDay && ln <= capDay) lastDay = ln }
-    }
+    for (const r of resv) { const ln = addDays(r.checkOut, -1); if (ln > lastDay && ln <= capDay) lastDay = ln }
 
+    let rateMissingStays = 0
     for (const r of resv) {
-      const ci = str(r.check_in).slice(0, 10)
-      const co = str(r.check_out).slice(0, 10)
+      const ci = r.checkIn, co = r.checkOut
       if (!ci || !co || co <= ci) continue
-      const nights = Math.max(1, num(r.nights) || daysBetween(ci, co))
-      const perNight = fareOf(r.money) / nights
-      const perNightClean = cleaningOf(r.money) / nights
-      // count LOS + booking window for stays that CHECK IN inside the shown window (incl. upcoming)
+      const nights = Math.max(1, r.nights || daysBetween(ci, co))
+      // Nightly value = (rent + cleaning) / nights: ADR includes cleaning, as on every report already sent.
+      const perNight = r.total / nights
+      const perNightClean = r.fees / nights
+      if (r.rateMissing) rateMissingStays++
       if (ci >= OPEN_DATE && ci <= lastDay) {
         arrCnt[ci] = (arrCnt[ci] || 0) + 1
         arrNts[ci] = (arrNts[ci] || 0) + nights
-        const cr = str(r.created_at).slice(0, 10)
+        const cr = str(r.bookedAt).slice(0, 10)
         if (cr && cr <= ci) { arrLead[ci] = (arrLead[ci] || 0) + daysBetween(cr, ci); arrLeadCnt[ci] = (arrLeadCnt[ci] || 0) + 1 }
       }
-      // walk the stay's nights, clipped to [opening, lastDay]
       let d = ci < OPEN_DATE ? OPEN_DATE : ci
       const stop = co <= lastDay ? co : addDays(lastDay, 1)
       while (d < stop) {
-        rns[d] = (rns[d] || 0) + 1
-        rev[d] = (rev[d] || 0) + perNight + perNightClean
+        const n = roomsOn(r, Date.parse(d + 'T00:00:00Z'))
+        rns[d] = (rns[d] || 0) + n
+        if (r.rateMissing) unp[d] = (unp[d] || 0) + n
+        rev[d] = (rev[d] || 0) + perNight
         cln[d] = (cln[d] || 0) + perNightClean
         d = addDays(d, 1)
       }
     }
 
-    const days: { date: string; dow: string; inv: number; rns: number; rev: number; cleaning: number; arr: number; arrNights: number; arrLead: number; arrLeadCnt: number }[] = []
+    // The hotel's nights and revenue on each date (every channel), for the split.
+    const hRns: Record<string, number> = {}, hRev: Record<string, number> = {}
+    for (const x of live) {
+      const per = x.total / Math.max(1, x.nights)
+      for (let d = x.checkIn < OPEN_DATE ? OPEN_DATE : x.checkIn; d < x.checkOut && d <= lastDay; d = addDays(d, 1)) { hRns[d] = (hRns[d] || 0) + roomsOn(x, Date.parse(d + 'T00:00:00Z')); hRev[d] = (hRev[d] || 0) + per }
+    }
+    const days: { date: string; dow: string; inv: number; rns: number; rev: number; cleaning: number; arr: number; arrNights: number; arrLead: number; arrLeadCnt: number; unpriced: number; hotelRns: number; hotelRev: number }[] = []
     for (let d = OPEN_DATE; d <= lastDay; d = addDays(d, 1)) {
-      days.push({ date: d, dow: dow(d), inv: inv(d), rns: rns[d] || 0, rev: rev[d] || 0, cleaning: cln[d] || 0, arr: arrCnt[d] || 0, arrNights: arrNts[d] || 0, arrLead: arrLead[d] || 0, arrLeadCnt: arrLeadCnt[d] || 0 })
+      days.push({ date: d, dow: dow(d), inv: hotelRooms, hotelRns: hRns[d] || 0, hotelRev: Math.round((hRev[d] || 0) * 100) / 100, rns: rns[d] || 0, rev: rev[d] || 0, cleaning: cln[d] || 0, arr: arrCnt[d] || 0, arrNights: arrNts[d] || 0, arrLead: arrLead[d] || 0, arrLeadCnt: arrLeadCnt[d] || 0, unpriced: unp[d] || 0 })
     }
 
     const { data: syncSt } = await db.from('guesty_sync_status').select('last_sync_at').eq('entity', 'reservations').maybeSingle()
     const lastSync = syncSt && syncSt.last_sync_at ? String(syncSt.last_sync_at) : null
 
-    // ?debug=1 — monthly totals under each candidate fare field, to reconcile against the
-    // spreadsheet the ownership team already has. Numbers only, still behind the share gate.
+    // ?debug=1: where the nights come from, to check the split (numbers only, still behind the share gate).
     let reconcile: any = undefined
     if (debug) {
-      const CANDIDATES = ['fareAccommodation', 'fareAccommodationAdjusted', 'netIncome', 'hostPayout', 'subTotalPrice']
-      reconcile = { months: {} as Record<string, any>, listingCount: ids.length, reservations: resv.length }
+      reconcile = { months: {} as Record<string, any>, listingCount: ids.length, stays: resv.length, partial: all.partial }
       for (const r of resv) {
-        const ci = str(r.check_in).slice(0, 10)
-        const co = str(r.check_out).slice(0, 10)
-        if (!ci || !co || co <= ci) continue
-        const nights = Math.max(1, num(r.nights) || daysBetween(ci, co))
-        const cleanPer = cleaningOf(r.money) / nights
-        let d = ci < OPEN_DATE ? OPEN_DATE : ci
-        const stop = co <= today ? co : addDays(today, 1)
-        while (d < stop) {
-          const mk = d.slice(0, 7)
-          const mo = reconcile.months[mk] || (reconcile.months[mk] = { rns: 0, cleaning: 0 })
-          mo.rns += 1
-          mo.cleaning += cleanPer
-          for (const c of CANDIDATES) {
-            mo[c] = (mo[c] || 0) + num((r.money || {})[c]) / nights + cleanPer
-          }
-          d = addDays(d, 1)
-        }
-      }
-      for (const mk of Object.keys(reconcile.months)) {
-        const mo = reconcile.months[mk]
-        for (const k of Object.keys(mo)) mo[k] = Math.round(mo[k] * 100) / 100
+        const mk = r.checkIn.slice(0, 7), mo = reconcile.months[mk] || (reconcile.months[mk] = { guesty: 0, cloudbeds: 0, rateMissing: 0 })
+        mo[r.origin] += 1; if (r.rateMissing) mo.rateMissing += 1
       }
     }
-    return NextResponse.json({ ok: true, label: 'Botanica', openedOn: PHASES[0].from, today, through: lastDay, bannerImage, bannerOverride, bannerOptions, lastSync, phases: PHASES.map((p, i) => (i === PHASES.length - 1 ? { ...p, units: liveUnits } : p)), days, reconcile })
+    return NextResponse.json({ ok: true, label: 'Botanica', rule: 'Airbnb bookings only (never HotelTonight). Guesty before ' + BOTANICA_CUTOVER + ', Cloudbeds from it.', basis: BOTANICA_BASIS, rateMissingStays, partial: all.partial, openedOn: PHASES[0].from, today, through: lastDay, bannerImage, bannerOverride, bannerOptions, lastSync, hotelRooms, days, reconcile })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }

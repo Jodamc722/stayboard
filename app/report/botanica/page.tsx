@@ -4,8 +4,11 @@
 // High-level tiles for the selected date range + per-night detail, always live from the mirror.
 import { Fragment, useEffect, useMemo, useState, useCallback } from 'react'
 
-type Day = { date: string; dow: string; inv: number; rns: number; rev: number; cleaning: number; arr?: number; arrNights?: number; arrLead?: number; arrLeadCnt?: number }
-type Data = { ok: boolean; label?: string; openedOn?: string; today?: string; through?: string; bannerImage?: string | null; bannerOverride?: string | null; bannerOptions?: { name: string; url: string }[]; lastSync?: string | null; days: Day[]; error?: string }
+// ONE HOTEL (Jon, 2026-12-21): `inv` is the hotel's rooms, `rns` Botanica's (Airbnb) nights, hotelRns every channel's.
+// Botanica's occupancy is its share of the hotel; Garden = hotel − Botanica. `unpriced` nights have no rate in Cloudbeds:
+// counted as nights, left out of ADR.
+type Day = { date: string; dow: string; inv: number; rns: number; rev: number; cleaning: number; arr?: number; arrNights?: number; arrLead?: number; arrLeadCnt?: number; unpriced?: number; hotelRns?: number; hotelRev?: number }
+type Data = { ok: boolean; label?: string; rule?: string; basis?: string; rateMissingStays?: number; openedOn?: string; today?: string; through?: string; bannerImage?: string | null; bannerOverride?: string | null; bannerOptions?: { name: string; url: string }[]; lastSync?: string | null; days: Day[]; error?: string }
 type PresetKey = 'month' | 'mtd' | 'upcoming' | 'lastMonth' | 'last30' | 'all' | 'custom'
 
 const PRESETS: { key: PresetKey; label: string }[] = [
@@ -35,11 +38,12 @@ const monthLabel = (ym: string) => new Date(ym + '-15T12:00:00').toLocaleDateStr
 const firstOfMonth = (iso: string) => iso.slice(0, 8) + '01'
 const addDaysIso = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }
 
-type Agg = { inv: number; rns: number; rev: number; cleaning: number; occ: number; adr: number; arr: number; arrNights: number; los: number; bookWin: number }
+type Agg = { inv: number; rns: number; rev: number; cleaning: number; occ: number; adr: number; arr: number; arrNights: number; los: number; bookWin: number; unpriced: number; hotelRns: number; hotelRev: number; hotelOcc: number }
 const aggregate = (rows: Day[]): Agg => {
-  let inv = 0, rns = 0, rev = 0, cleaning = 0, arr = 0, arrNights = 0, arrLead = 0, arrLeadCnt = 0
-  for (const r of rows) { inv += r.inv; rns += r.rns; rev += r.rev; cleaning += r.cleaning; arr += (r.arr || 0); arrNights += (r.arrNights || 0); arrLead += (r.arrLead || 0); arrLeadCnt += (r.arrLeadCnt || 0) }
-  return { inv, rns, rev, cleaning, occ: inv > 0 ? rns / inv : 0, adr: rns > 0 ? rev / rns : 0, arr, arrNights, los: arr > 0 ? arrNights / arr : 0, bookWin: arrLeadCnt > 0 ? arrLead / arrLeadCnt : 0 }
+  let inv = 0, rns = 0, rev = 0, cleaning = 0, arr = 0, arrNights = 0, arrLead = 0, arrLeadCnt = 0, unpriced = 0, hotelRns = 0, hotelRev = 0
+  for (const r of rows) { inv += r.inv; rns += r.rns; rev += r.rev; cleaning += r.cleaning; arr += (r.arr || 0); arrNights += (r.arrNights || 0); arrLead += (r.arrLead || 0); arrLeadCnt += (r.arrLeadCnt || 0); unpriced += (r.unpriced || 0); hotelRns += (r.hotelRns ?? r.rns); hotelRev += (r.hotelRev ?? r.rev) }
+  const priced = rns - unpriced
+  return { inv, rns, rev, cleaning, occ: inv > 0 ? rns / inv : 0, adr: priced > 0 ? rev / priced : 0, arr, arrNights, los: arr > 0 ? arrNights / arr : 0, bookWin: arrLeadCnt > 0 ? arrLead / arrLeadCnt : 0, unpriced, hotelRns, hotelRev, hotelOcc: inv > 0 ? hotelRns / inv : 0 }
 }
 
 const Tile = ({ label, value, sub }: { label: string; value: string; sub?: string }) => (
@@ -71,7 +75,7 @@ const RowCells = ({ d, today }: { d: Day; today: string }) => {
       <td className="px-3 py-1.5 text-right text-neutral-700">{noInv ? '—' : pct1(d.rns / d.inv)}</td>
       <td className="px-3 py-1.5 text-right text-neutral-700">{noInv || d.rns === 0 ? '—' : money(d.rev)}</td>
       <td className="px-3 py-1.5 text-right text-neutral-500">{noInv || d.cleaning === 0 ? '—' : money(d.cleaning)}</td>
-      <td className="px-3 py-1.5 text-right font-medium text-neutral-900">{noInv || d.rns === 0 ? '—' : money(d.rev / d.rns)}</td>
+      <td className="px-3 py-1.5 text-right font-medium text-neutral-900">{noInv || d.rns - (d.unpriced || 0) <= 0 ? '—' : money(d.rev / (d.rns - (d.unpriced || 0)))}</td>
     </tr>
   )
 }
@@ -174,10 +178,10 @@ export default function BotanicaReportPage() {
   }, [rows])
 
   const downloadCsv = () => {
-    const lines = ['Date,Day,Units Live,Room Nights Sold,Occ %,Revenue,Cleaning Revenue,ADR']
+    const lines = ['Date,Day,Hotel Rooms,Botanica Room Nights,Botanica Share of Hotel %,Revenue,Cleaning Revenue,ADR']
     for (const d of rows) {
       const occ = d.inv > 0 ? (Math.round((d.rns / d.inv) * 1000) / 10) + '%' : ''
-      const adr = d.rns > 0 ? (d.rev / d.rns).toFixed(2) : ''
+      const adr = d.rns - (d.unpriced || 0) > 0 ? (d.rev / (d.rns - (d.unpriced || 0))).toFixed(2) : ''
       lines.push([d.date, d.dow, d.inv, d.rns, occ, d.rev.toFixed(2), d.cleaning.toFixed(2), adr].join(','))
     }
     lines.push(['TOTAL', '', total.inv, total.rns, (Math.round(total.occ * 1000) / 10) + '%', total.rev.toFixed(2), total.cleaning.toFixed(2), total.adr.toFixed(2)].join(','))
@@ -251,10 +255,11 @@ export default function BotanicaReportPage() {
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">
-              <HeroStat label="Total revenue" value={money0(total.rev)} sub={fmtDate(range.from) + ' – ' + fmtDate(range.to)} />
-              <HeroStat label="Average ADR" value={total.rns > 0 ? money(total.adr) : '—'} sub="includes cleaning" />
-              <HeroStat label="Occupancy" value={total.inv > 0 ? pct1(total.occ) : '—'} sub={total.rns + ' of ' + total.inv + ' room nights'} />
+              <HeroStat label="Botanica revenue" value={money0(total.rev)} sub={total.hotelRev > 0 ? pct1(total.rev / total.hotelRev) + ' of the hotel\'s ' + money0(total.hotelRev) : fmtDate(range.from) + ' – ' + fmtDate(range.to)} />
+              <HeroStat label="Average ADR" value={total.rns - total.unpriced > 0 ? money(total.adr) : '—'} sub={'includes cleaning' + (total.unpriced ? ' · ' + total.unpriced + ' nights with no rate left out' : '')} />
+              <HeroStat label="Hotel occupancy" value={total.inv > 0 ? pct1(total.hotelOcc) : '—'} sub={total.inv > 0 ? 'Botanica ' + pct1(total.occ) + ' + Garden ' + pct1(total.hotelOcc - total.occ) + ' · ' + total.rns + ' of ' + total.hotelRns + ' nights are Botanica' : ''} />
             </div>
+            <p className="text-[11px] text-neutral-400 mt-3 max-w-2xl">Botanica is the hotel&apos;s Airbnb bookings (never HotelTonight); every other channel is the Garden. Both share the hotel&apos;s {rows[0]?.inv || ''} rooms, so their occupancy adds up to the hotel&apos;s.{data.basis ? ' Revenue: ' + data.basis + '.' : ''}</p>
             {pickerOpen && bannerOpts.length > 0 && (
               <div className="mt-4 print:hidden">
                 <div className="text-[10px] uppercase tracking-widest text-neutral-400 font-semibold mb-1.5">Banner photo{savingBanner ? ' · saving…' : ' · saved for everyone on this link'}</div>
@@ -290,7 +295,7 @@ export default function BotanicaReportPage() {
         {/* ROOM-BY-ROOM EXPORTS (2026-09-23, hotel labor-vs-occupancy audit). Same range as the
             report above; each is a CSV straight from /api/public/botanica-occupancy. No guest names. */}
         <div className="flex flex-wrap items-center gap-1.5 mt-2 text-xs print:hidden">
-          <span className="text-neutral-400 font-semibold uppercase tracking-wide text-[10px] mr-1">Room exports</span>
+          <span className="text-neutral-400 font-semibold uppercase tracking-wide text-[10px] mr-1">Room exports · Guesty history to Dec 7</span>
           {EXPORTS.map(x => (
             <a key={x.view} title={x.hint} href={'/api/public/botanica-occupancy?view=' + x.view + '&format=csv&from=' + range.from + '&to=' + range.to}
               className="px-2.5 py-1 rounded-full border border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100 transition-colors">{x.label}</a>
@@ -314,9 +319,9 @@ export default function BotanicaReportPage() {
               <thead>
                 <tr className="text-[11px] uppercase tracking-wide text-neutral-400 border-b border-neutral-200">
                   <th className="px-3 py-2 text-left font-semibold">Date</th>
-                  <th className="px-3 py-2 text-right font-semibold">Units live</th>
-                  <th className="px-3 py-2 text-right font-semibold">Nights sold</th>
-                  <th className="px-3 py-2 text-right font-semibold">Occ %</th>
+                  <th className="px-3 py-2 text-right font-semibold">Hotel rooms</th>
+                  <th className="px-3 py-2 text-right font-semibold">Botanica nights</th>
+                  <th className="px-3 py-2 text-right font-semibold">Share of hotel</th>
                   <th className="px-3 py-2 text-right font-semibold">Revenue</th>
                   <th className="px-3 py-2 text-right font-semibold">Cleaning</th>
                   <th className="px-3 py-2 text-right font-semibold">ADR</th>
@@ -357,7 +362,7 @@ export default function BotanicaReportPage() {
             </table>
           </div>
         </div>
-        <p className="text-[11px] text-neutral-400 mt-3">Inventory phased: 32 units from May 4, 50 from Jun 17 · ADR includes cleaning · today&apos;s night is still in progress · <span className="text-sky-600">shaded &ldquo;soon&rdquo; rows</span> are upcoming reservations on the books, not yet arrived.</p>
+        <p className="text-[11px] text-neutral-400 mt-3">Botanica = Airbnb bookings · share = Botanica nights ÷ the hotel&apos;s rooms, so Botanica + Garden = the hotel&apos;s occupancy · ADR includes cleaning and leaves out nights with no rate · today&apos;s night is still in progress · <span className="text-sky-600">shaded &ldquo;soon&rdquo; rows</span> are upcoming reservations on the books, not yet arrived.</p>
       </div>
     </div>
   )
