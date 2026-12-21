@@ -15,7 +15,7 @@ import { minsOf } from '@/lib/one-page-today-rules'
 import { dashRange, DASH_PRESET_KEYS, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
 import { getTimecardsCached } from '@/lib/homebase-labor'
 import { nameMatchesRoster } from '@/lib/person-name'
-import { kpiDays, fullNamesByFirst, gapWord, hrs } from '@/lib/one-page-kpi-rules'
+import { kpiDays, fullNamesByFirst, budgetWord, hrs } from '@/lib/one-page-kpi-rules'
 import { getDrrKpi } from '@/lib/drr-kpi'
 import { getStaffing } from '@/lib/staffing-derived'
 import { nameMatches } from '@/lib/person-name'
@@ -74,7 +74,9 @@ export async function GET(req: NextRequest) {
       if (!mine.has(lid)) continue
       const kind = taskTabOf(str(t.name), t.type_department)
       const asg = Array.isArray(t.assignees) ? t.assignees.map((a: any) => str(a?.name)).filter(Boolean) : []
-      tasks.push({ kind, name: str(t.name).slice(0, 120), date: str(t.scheduled_date).slice(0, 10), listingId: lid, done: isDoneStatus(t.status, t.finished_at),
+      const done = isDoneStatus(t.status, t.finished_at)
+      tasks.push({ kind, name: str(t.name).slice(0, 120), date: str(t.scheduled_date).slice(0, 10), listingId: lid, done,
+        started: !done && (str(t.status).toLowerCase() === 'in_progress' || !!t.started_at),
         startedAt: kpiOk ? t.started_at || null : null, finishedAt: t.finished_at || null, kpiMin: kind === 'departures' ? kpiOf(lid) : null,
         assignees: asg.length ? asg : (str(t.assignee_name) ? [str(t.assignee_name)] : []) })
     }
@@ -88,7 +90,9 @@ export async function GET(req: NextRequest) {
     }
     const arrivals: Record<string, number> = {}
     for (const x of arrRows) arrivals[str(x.listing_id) + '|' + str(x.check_in).slice(0, 10)] = minsOf(ci[str(x.listing_id)] || '16:00')
-    const out = dashRoll(tasks, arrivals, kpiOk)
+    const nowP = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date())
+    const nowMin = Number(nowP.find(x => x.type === 'hour')?.value || 0) * 60 + Number(nowP.find(x => x.type === 'minute')?.value || 0)
+    const out = dashRoll(tasks, arrivals, kpiOk, to >= today ? { today, nowMin } : undefined)
     // KPI DAY (Jon 12-18 22:27Z): track each cleaner's TOTAL Homebase clocked hours (other tasks included) against the
     // KPI hours they earned (done departure cleans, split when shared). Only where actuals are visible (kpiOk); names stay
     // first names. Homebase failing or an incomplete range leaves the columns blank rather than wrong.
@@ -96,44 +100,66 @@ export async function GET(req: NextRequest) {
     // 90 s per date range (getTimecardsCached), so the today/week columns reuse one pull and edited punches show within
     // a minute and a half. clockedAt stamps it.
     let clockedAt: string | null = null
+    let notKpi = 0
     // Staffing starts now, alongside the punches, and waits at most 5 s (it was 15 s, after the punches): a person is
     // looking at this page. Without it every DRR person counts and the card says so.
-    const staffingP: Promise<Awaited<ReturnType<typeof getStaffing>> | null> = kpiOk && drr.housekeepers && !noDrr
+    // Also who is on the housekeeping KPI (Jon 12-21 "KPI's are specific to housekeepers"), so it runs whenever actuals show.
+    const staffingP: Promise<Awaited<ReturnType<typeof getStaffing>> | null> = kpiOk
       ? Promise.race([getStaffing(), new Promise<null>(r => setTimeout(() => r(null), 5_000))]).catch(() => null) : Promise.resolve(null)
-    if (kpiOk && out.team.length) {
+    if (kpiOk) {
       let cards: { name: string; hours: number | null }[] | null = null
       // fast: one try per week, and skip Homebase for 30 s after a 429 (columns blank, not a 30 s wait). Capped at 8 s.
-      try {
+      if (out.team.length) try {
         const tc = await Promise.race([getTimecardsCached(from, to), new Promise<null>(r => setTimeout(() => r(null), 8_000))])
         cards = tc && tc.complete ? tc.cards : null; if (cards) clockedAt = tc!.at   // when Homebase was read, not when served
       } catch { cards = null }
-      const earned = new Map<string, number>()
-      for (const d of kpiDays(tasks.filter(t => t.done))) { const f = d.person.split(/\s+/)[0]; earned.set(f, (earned.get(f) || 0) + d.kpiMin) }
+      // KPI BUDGET (Jon 2026-12-21 12:25 PM ET: "if we have 10 cleans in Broward at two hours per clean ... we have 20 hours of
+      // cleaning hours allocated for that day"). The day's KPI is fixed up front: the KPI hours of every departure clean
+      // scheduled in range (Eric's per-unit hours), not what has been finished. Each cleaner's budget = their assigned cleans
+      // (split when shared). Clocked hours (Homebase, whole shift) count against it: hours left, or over budget.
+      const dep = tasks.filter(t => t.kind === 'departures')
+      const budgetAll = dep.reduce((a, t) => a + (t.kpiMin || 0), 0)
+      const budget = new Map<string, number>()
+      for (const d of kpiDays(dep)) { const f = d.person.split(/\s+/)[0]; budget.set(f, (budget.get(f) || 0) + d.kpiMin) }
       const fulls = fullNamesByFirst(tasks.flatMap(t => t.assignees))
+      // HOUSEKEEPERS ONLY (Jon 12-21 12:26 PM ET "KPI's are specific to housekeepers"): the team KPI table and the clocked sum
+      // keep only people lib/staffing puts on the housekeeping KPI (housekeepers, agency cleaners, HK supervisors who clean,
+      // per Jon 12-19). Ops managers, maintenance, office and inspectors leave the table. Their departure cleans STAY in the
+      // budget (the clean still has to be done in KPI time); their hours never join the housekeepers' clocked total.
+      // Someone staffing doesn't know yet (new hire) stays in, so a cleaner is never dropped.
+      const st = await staffingP
+      const onKpi = (first: string) => {
+        if (!st) return true
+        let known = false
+        for (const full of fulls[first] || []) { const r = st.rows.find(x => x.name === full || nameMatches(x.name, full)); if (r) { known = true; if (r.kpiApplies) return true } }
+        return !known
+      }
+      const before = out.team.length
+      out.team = out.team.filter(r => onKpi(r.name))
+      notKpi = before - out.team.length
       const roster = cards ? Array.from(new Set(cards.map(c => c.name))) : []
-      let cSum = 0, eSum = 0, any = false, cleaners = 0
+      let cSum = 0, cleaners = 0, unmatched = 0
       for (const row of out.team) {
-        const e = earned.get(row.name) ?? 0
+        const bm = budget.get(row.name) ?? 0
         let clocked: number | null = null
         if (cards) {
           const hit = new Set<string>()
           for (const full of fulls[row.name] || []) { const m = nameMatchesRoster(full, roster); if (m) hit.add(m) }
-          if (hit.size) clocked = Math.round(60 * cards.filter(c => hit.has(c.name)).reduce((a, c) => a + (c.hours || 0), 0))
+          clocked = hit.size ? Math.round(60 * cards.filter(c => hit.has(c.name)).reduce((a, c) => a + (c.hours || 0), 0)) : null
         }
-        row.earnedH = Math.round(e / 6) / 10
+        row.budgetH = bm ? Math.round(bm / 6) / 10 : null
         row.clockedH = clocked == null ? null : Math.round(clocked / 6) / 10
-        row.gap = gapWord(clocked, e)
-        if (clocked != null) { any = true; if (row.cleans > 0) { cSum += clocked; eSum += e; cleaners++ } }
+        row.gap = bm ? budgetWord(clocked, bm) : null
+        if (bm) { if (clocked != null) { cSum += clocked; cleaners++ } else if (cards) unmatched++ }
       }
-      // CLEANERS ONLY (today audit, Jon 2026-12-19: "22 h / 4.1 h — how does this make any sense"). The tile summed the whole
-      // shift of everyone on the team table, inspectors and supervisors included, against KPI hours that only departure cleans
-      // earn. It now adds up the people who finished a departure clean in the window; their rows below still show everyone.
-      // On a range that includes today the day is not over: cleans still in progress earn nothing yet, and the line says so.
-      if (any && cleaners) {
-        const g = gapWord(cSum, eSum)
-        const sub = [g?.text || '', `${cleaners} ${cleaners === 1 ? 'cleaner' : 'cleaners'}`, to >= today ? 'today so far' : ''].filter(Boolean).join(' · ')
-        out.tiles.splice(2, 0, { key: 'clocked', label: 'Clocked vs KPI hours', tab: 'team', value: `${hrs(cSum)} / ${hrs(eSum)}`, sub })
-      }
+      // Cleaners only: people with departure cleans assigned. Inspectors and maintenance are on their own rows, not in the sum.
+      const live = to >= today ? ' so far' : ''
+      const w = cards ? budgetWord(cSum, budgetAll) : null
+      const sub = !budgetAll ? 'No departure cleans scheduled'
+        : !cards ? `${hrs(budgetAll)} budget · Homebase not read yet`
+        : [`${hrs(cSum)} clocked${live} of ${hrs(budgetAll)} budget`, w?.text || '', unmatched ? `${unmatched} not found in Homebase` : ''].filter(Boolean).join(' · ')
+      out.tiles.splice(2, 0, { key: 'clocked', label: 'Cleaning hours: clocked vs KPI budget', tab: 'team', value: `${cards ? hrs(cSum) : '—'} / ${hrs(budgetAll)}`, sub, strong: !!w?.over,
+        what: `KPI hours of every departure clean scheduled · ${cleaners} ${cleaners === 1 ? 'cleaner' : 'cleaners'} clocked` })
     }
     // ERIC'S SCORECARD (Jon 12-18 22:37Z: "pull the data directly from Erick's app"; KPI per person AND per team). The DRR's own
     // window (about a month), not the date picker: clocked hours, cleans, minutes per clean, speed vs budget, score. Same
@@ -143,7 +169,7 @@ export async function GET(req: NextRequest) {
     const staffing = await staffingP
     const counts = staffing ? (name: string, shared: boolean) => { if (shared) return false; const s = staffing.rows.find(x => x.name === name || nameMatches(x.name, name)); return s ? s.kpiApplies : true } : undefined
     const drrOut = kpiOk && drr.housekeepers && !noDrr ? (() => { const t = drrTeam(drr.housekeepers, scope, counts); return t.people.length ? { from: drr.from, to: drr.to, syncedAt: drr.syncedAt, staffing: !!staffing, ...t } : null })() : null
-    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
+    return NextResponse.json({ ok: true, market, from, to, today, kpiView: kpiOk, clockedAt, notKpi, staffingKnown: kpiOk ? !!(await staffingP) : null, ...out, kpiSource: srcSummary(kpiSrcs), drr: drrOut, truncated: !!(r.truncated || res.truncated) })
   } catch (e: any) {
     console.error('one-page dash', e)
     return NextResponse.json({ ok: false, error: 'Could not load the dashboard.' }, { status: 500 })
