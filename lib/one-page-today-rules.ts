@@ -241,5 +241,5 @@ export function unitsOf(g: WorkGroup): UnitGroup[] {
  *  Only NOTE lines come back (never the rest of the description, which can hold codes); the newest first line. */
 export function noteOf(description: string | null | undefined): string {
   const line = String(description || '').split('\n').find(l => /^NOTE \([^)]*\):/.test(l.trim()))
-  return line ? line.trim().replace(/^NOTE \(([^,)]*)[^)]*\):\s*/, (_m, who) => (who ? who + ': ' : '')).slice(0, 160) : ''
+  return line ? line.trim().replace(/^NOTE \(([^,)]*)[^)]*\):\s*/, (_m, who) => (who ? who.charAt(0).toUpperCase() + who.slice(1) + ': ' : '')).slice(0, 160) : ''
 }

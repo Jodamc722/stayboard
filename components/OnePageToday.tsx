@@ -107,8 +107,9 @@ export function OnePageToday({ market, briefCard }: { market: string; briefCard?
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <div className="min-w-0 flex-1 flex flex-col gap-3">
           {v.need.length ? (
-            <section className="rounded-2xl border p-3" style={{ borderColor: RED, background: '#FFFFFF' }} aria-label="Needs you">
-              <h3 className="text-[13px] font-bold" style={{ color: RED }}>Needs you <span className="font-normal">{v.need.length}</span></h3>
+            <section className="rounded-2xl border border-line bg-white p-3" aria-label="Needs you">
+              {/* Mia 12-21: a white card with a navy title; red stays only on the lines that are "now". */}
+              <h3 className="text-[13px] font-bold" style={{ color: NAVY }}>Needs you <span className="font-normal text-slate-500">{v.need.length}</span></h3>
               <ul className="mt-1">
                 {v.need.slice(0, 5).map(n => <li key={n.id}><button type="button" onClick={() => { if (n.row) open(n.row.task) }} className="flex w-full flex-wrap items-baseline gap-x-2 rounded-md px-1 py-1 text-left text-[13px] hover:bg-[#FBF7F4] sm:flex-nowrap">
                   <span className="font-semibold text-ink shrink-0">{n.unit}</span>{n.row ? <span className="min-w-0 truncate text-slate-600">{n.row.what.replace(/ · guest at .*/, '')}</span> : null}
