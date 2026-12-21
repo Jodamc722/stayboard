@@ -429,7 +429,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     // missing, every payroll-derived number below is suspect and payrollAudit.complete says so.
     // fast (pages a person waits on, e.g. the desk Dashboard's maintenance card): one try per week, no 429 backoff.
     // Crons and payroll reports leave it off and keep the patient retries.
-    getTimecardsAudited(from, to, { fast: !!opts.fast }).catch((): TimecardAudit => ({ cards: [] as Timecard[], weeks: 0, failedWeeks: ['all'], complete: false })),
+    getTimecardsAudited(from, to, opts.fast ? { fast: true, shared: true, deadlineMs: 8_000 } : {}).catch((): TimecardAudit => ({ cards: [] as Timecard[], weeks: 0, failedWeeks: ['all'], complete: false })),
   ])
   const timecards = tcAudit.cards
   // AS OF THE WINDOW'S FIRST DAY: a building that came in house after it (Capri and Lucerne,
