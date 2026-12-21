@@ -109,22 +109,22 @@ export function BulletinV3(p: {
     <section className="w-full rounded-2xl bg-white shadow-[0_1px_3px_rgba(10,23,95,0.08),0_6px_20px_rgba(10,23,95,0.06)]" aria-label="Bulletin">
       {/* THE BAND (~72px desktop, 2 lines on a phone): name + chips pinned left, one moving slide, then ··· and Post. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5 lg:min-h-[72px] lg:flex-nowrap lg:gap-x-4">
-        <div className="flex shrink-0 items-baseline gap-2">
+        <div className="order-1 flex shrink-0 items-baseline gap-2">
           <button onClick={() => setOpen(o => !o)} aria-expanded={open} title={open ? 'Hide the full bulletin' : 'Show the full bulletin'} className="text-[16px] leading-none hover:underline" style={{ fontFamily: 'var(--font-display)', color: NAVY, letterSpacing: '0.04em' }}>BULLETIN</button>
           <span className="hidden items-center gap-1 text-[11.5px] sm:inline-flex" style={{ color: SLATE }}><span className="h-1.5 w-1.5 rounded-full" style={{ background: NAVY }} aria-hidden />{updated || (q.error ? 'not updated' : '…')}</span>
         </div>
         {/* alerts: pinned, never moving */}
-        <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] lg:flex-none lg:flex-wrap lg:overflow-visible">
+        <div className="order-3 flex min-w-0 basis-full flex-wrap items-center gap-1.5 lg:order-2 lg:basis-auto lg:flex-none">
           {!v ? <span className="text-[12.5px]" style={{ color: SLATE }}>{q.error ? 'Could not read the alerts' : 'Loading…'}</span>
             : !v.alerts.length ? <span className="text-[13px] font-semibold" style={{ color: NAVY }}>{v.unread.length ? 'Some alerts could not be read' : 'Nothing waiting'}</span>
             : v.alerts.map(a => (
               <button key={a.key} onClick={() => openTile(a.tile)} title={a.n + ' ' + a.label + ' · ' + a.sub}
-                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white px-2.5 text-[12.5px] font-semibold hover:bg-[#FBF7F4]" style={{ boxShadow: `inset 0 0 0 1.5px ${a.urgent ? RED : SAND}`, color: NAVY }}>
+                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white px-2 text-[12px] lg:h-7 lg:px-2.5 lg:text-[12.5px] font-semibold hover:bg-[#FBF7F4]" style={{ boxShadow: `inset 0 0 0 1.5px ${a.urgent ? RED : SAND}`, color: NAVY }}>
                 <span className="font-bold tabular-nums" style={{ color: a.urgent ? RED : NAVY }}>{a.n}</span>{chipLabel[a.key](a.n)}
               </button>))}
         </div>
         {/* the moving slide */}
-        <div className="order-last flex min-w-0 basis-full items-center gap-2 lg:order-none lg:basis-0 lg:grow lg:border-l lg:pl-4" style={{ borderColor: '#EEF0F4' }}
+        <div className="order-4 flex min-w-0 basis-full items-center gap-2 lg:order-3 lg:basis-0 lg:grow lg:border-l lg:pl-4" style={{ borderColor: '#EEF0F4' }}
           onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)} onFocus={() => setHold(true)} onBlur={() => setHold(false)} aria-roledescription="carousel" aria-live={still || hold ? 'polite' : 'off'}>
           {still && slides.length > 1 ? <button onClick={() => step(-1)} aria-label="Previous" className="shrink-0 px-1 text-[14px]" style={{ color: SLATE }}>‹</button> : null}
           <div className="min-w-0 flex-1 overflow-hidden">{cur ? <div key={cur.key + at} className="lh-fade flex min-w-0">{cur.node}</div> : <span className="text-[12.5px]" style={{ color: SLATE }}>{v ? '' : 'Loading…'}</span>}</div>
@@ -134,7 +134,7 @@ export function BulletinV3(p: {
               {slides.map((s, i) => <button key={s.key} onClick={() => setAt(i)} aria-label={'Slide ' + (i + 1)} aria-current={i === at % slides.length} className="h-1.5 w-1.5 rounded-full" style={{ background: i === at % slides.length ? NAVY : '#D5D8DE' }} />)}
             </div>) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="order-2 ml-auto flex shrink-0 items-center gap-1 lg:order-4 lg:ml-0">
           <div className="relative" ref={menuRef}>
             <button onClick={() => setMenu(m => !m)} aria-expanded={menu} aria-haspopup="menu" aria-label="More" className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[#F7F2EA]" style={{ color: SLATE }}><MoreHorizontal size={18} /></button>
             {menu ? (
