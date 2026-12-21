@@ -36,13 +36,14 @@ export async function GET(req: NextRequest) {
   if (!(await deskKpiOk(g.access as any, scope))) return NextResponse.json({ ok: true, from, to, today, hidden: true, rows: [], total: null })
   try {
     const [econ, rateCfg] = await Promise.all([
-      laborEconomics({ from, to, market: 'all' }),
+      // fast: a person is waiting, so no 429 backoff. A week Homebase misses is reported (payrollComplete: false), not waited on.
+      laborEconomics({ from, to, market: 'all', fast: true }),
       getSetting<{ rate?: number }>('billing_default_rate', { rate: 40 }).catch(() => ({ rate: 40 })),
     ])
     const rate = Number(rateCfg?.rate) > 0 ? Number(rateCfg!.rate) : 40
     const out = maintRows(econ.people.map(p => ({ name: p.name, dept: p.dept, market: p.market, hours: p.hours, billable: p.billableRevenue, tasks: p.tasks, noCharge: p.tasksNoCharge })),
       scope ? scope.map(m => m.toLowerCase()) : null, rate)
-    return NextResponse.json({ ok: true, from, to, today, rate, ...out })
+    return NextResponse.json({ ok: true, from, to, today, rate, ...out, payrollComplete: econ.payrollAudit.complete })
   } catch (e: any) {
     console.error('one-page maint', e)
     return NextResponse.json({ ok: false, error: 'Could not read maintenance hours.' }, { status: 500 })
