@@ -82,7 +82,8 @@ export function usesSurname(draft: string, guestName?: string | null): string | 
 }
 /** A distance or walking-time claim (PR 365 bans them unless the guest said it; Joy 12-21: one 5-star reply still
  *  posted "within walking distance"). Returns the phrase the reply uses that the guest's own review did not, or null. */
-const DISTANCE: RegExp[] = [/\bwithin (?:a )?(?:short |easy )?walk(?:ing)? distance\b/i, /\bwalk(?:ing)? to\b/i, /\bsteps (?:away )?from\b/i, /\b(?:a )?(?:few |couple of |\d+ )?minutes? (?:away )?from\b/i, /\b(?:a )?(?:short |quick |\d+[- ]minute )walk (?:from|to|away)\b/i]
+const DISTANCE: RegExp[] = [/\bwithin (?:a )?(?:short |easy )?walk(?:ing)? distance\b/i, /\bwalk(?:ing)? to\b/i, /\bsteps (?:away )?from\b/i, /\b(?:a )?(?:few |couple of |\d+ )?minutes? (?:away )?from\b/i, /\b(?:a )?(?:short |quick |\d+[- ]minute )walk (?:from|to|away)\b/i,
+  /\bright next door\b|\bnext door\b/i, /\bclose by\b/i, /\b(?:a|one|two|\d+) blocks? (?:away )?from\b/i]
 export function distanceClaim(draft: string, ...guestTexts: (string | null | undefined)[]): string | null {
   const g = guestTexts.map(t => String(t || '')).join(' \n ')
   for (const re of DISTANCE) {
