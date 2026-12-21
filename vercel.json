@@ -305,6 +305,10 @@
       "schedule": "15 12,13 * * *"
     },
     {
+      "path": "/api/cron/botanica-pacer",
+      "schedule": "0 11,12 * * *"
+    },
+    {
       "path": "/api/cron/new-owner-digest",
       "schedule": "5 21,22 * * *"
     },
