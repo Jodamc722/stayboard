@@ -140,7 +140,7 @@ export function OnePageScheduleList(p: { market: string; types?: TypeKey[] }) {
         title={c.name}
         className={'group flex items-center gap-2 rounded-lg px-2 py-2 hover:bg-[#FBF7F4] ' + (c.done ? 'opacity-50' : movable ? 'cursor-grab' : '') + (busy === c.id ? ' animate-pulse' : '')}>
         {pickable && !c.done ? <input type="checkbox" className="h-4 w-4 shrink-0 accent-[#0A175F]" checked={!!pick[c.id]} onClick={e => e.stopPropagation()} onChange={e => setPick(x => ({ ...x, [c.id]: e.target.checked }))} aria-label={'Select ' + c.unit} /> : null}
-        {movable ? <GripVertical size={14} className="shrink-0 text-slate-300 group-hover:text-slate-500" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
+        {movable ? <GripVertical size={14} className="shrink-0 text-slate-400 group-hover:text-slate-600" aria-hidden /> : c.done ? <Check size={14} className="shrink-0" style={{ color: SLATE }} aria-label="Done" /> : <span className="w-[14px]" />}
         <span className="min-w-0 flex-1">
           <b className="block text-[13.5px] leading-tight break-words" style={{ color: NAVY }}>{deskUnit(c.unit, null)}</b>
           <span className="block truncate text-[12px]" style={{ color: SLATE }}>{kindWord(c)}{c.time ? ' · ' + clock(minsOf(c.time)) : ''}{pickable && !c.done ? <> · <b style={{ color: c.date === today ? RED : SLATE }}>No one</b></> : null}</span>
@@ -198,9 +198,9 @@ export function OnePageScheduleList(p: { market: string; types?: TypeKey[] }) {
             </section>))}
           {/* Mia 12-18: no separate cleaners rail; each lane header is the drop target. Add someone with no work yet here. */}
           {addable.length > 0 && (
-            <select aria-label="Add a cleaner" value="" onChange={e => { const id = Number(e.target.value); const r = roster.find(x => x.id === id); if (r) setExtra(x => [...x, { id: r.id, name: r.name }]) }}
+            <select aria-label={types.some(k => k !== 'departures') && !types.includes('departures') ? 'Add a person' : 'Add a cleaner'} value="" onChange={e => { const id = Number(e.target.value); const r = roster.find(x => x.id === id); if (r) setExtra(x => [...x, { id: r.id, name: r.name }]) }}
               className="h-9 self-start rounded-lg border border-line bg-white px-2 text-[12.5px] text-ink">
-              <option value="">+ Add a cleaner</option>
+              <option value="">{types.some(k => k !== 'departures') && !types.includes('departures') ? '+ Add a person' : '+ Add a cleaner'}</option>
               {addable.map(r => <option key={r.id} value={r.id}>{personName(r.name)}</option>)}
             </select>)}
         </div>

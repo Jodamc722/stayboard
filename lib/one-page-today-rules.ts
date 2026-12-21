@@ -10,6 +10,8 @@ export type TodayExtra = {
   /** maintenance / safety glitches open on a unit that turns or arrives today: unit + category only */
   issues: { id: string; unit: string; listingId: string | null; category: string; since: string }[]
   openClose: { opened: boolean; closed: boolean; openedBy: string | null; closedBy: string | null }
+  /** listingIds with a guest in house tonight (check-in on or before today, check-out after today). */
+  occupied?: string[]
 }
 export type Tile = { key: string; label: string; value: string; sub?: string; now?: boolean }
 export type CleanState = 'not started' | 'in progress' | 'done'
@@ -169,11 +171,14 @@ export type NeedRow = { id: string; unit: string; why: string; row: WorkRow | nu
  *  a door or lock). Those rows sort right after the late ones. */
 /** Minutes before a guest arrives that a not-started same-day turn turns red in Needs you. */
 export const AT_RISK_MIN = 180
-export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, unknown> | null; issues?: TodayExtra['issues']; arrivals?: Record<string, string>; urgent?: (r: WorkRow) => string; nowMin?: number } = {}): NeedRow[] {
+/** Issues a guest in the unit is waiting on: lock/door, AC, water / hot water. */
+export const WAITING = /\b(?:door|locks?|locking|locked out|keypad|a\/?c|air ?con\w*|hvac|cooling|not cooling|thermostat|water|hot water|no water|leak\w*)\b/i
+export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, unknown> | null; issues?: TodayExtra['issues']; arrivals?: Record<string, string>; urgent?: (r: WorkRow) => string; nowMin?: number; occupied?: string[] } = {}): NeedRow[] {
   // ORDER (ops thread 12-21): 0 running late or a same-day turn not started (the only red lines), 1 a job with no one
   // on it, 2 a guest/door issue not started (navy), 3 off-shift holders and open issues on arrival units.
   const out: (NeedRow & { rank: number })[] = []
   const shift = opts.onShift || null
+  const occ = new Set(opts.occupied || [])
   for (const g of groups) for (const r of g.rows) {
     if (r.state === 'done') continue
     const base = { id: r.id, unit: r.unit, row: r, mins: r.mins }
@@ -186,7 +191,11 @@ export function needsYou(groups: WorkGroup[], opts: { onShift?: Record<string, u
     }
     else if (!r.who) out.push({ ...base, why: 'No one' + (r.when ? ' · by ' + r.when : ''), late: false, rank: 1 })
     // Mia 12-18: the reason says who holds it and the state, not the title again: "Door/lock · Ernesto · not started".
-    else if (urgent) out.push({ ...base, why: [urgent === 'Door/lock' ? urgent : '', r.who.split(/\s+/)[0], r.state].filter(Boolean).join(' · '), late: false, rank: 2 })
+    else if (urgent) {
+      // RED RULE (ops thread + Mia 12-21): a guest waiting on a lock/door, AC or water fix (not started, guest in house) is "now".
+      const waiting = r.state === 'not started' && !!r.task.listingId && occ.has(r.task.listingId) && WAITING.test(r.task.name || '')
+      out.push({ ...base, why: [urgent === 'Door/lock' ? urgent : '', r.who.split(/\s+/)[0], r.state].filter(Boolean).join(' · ') + (waiting ? ' · guest in' : ''), late: waiting, rank: waiting ? 0 : 2 })
+    }
     else if (shift && r.task.assignees.length && r.task.assignees.every(p => !shift[p])) out.push({ ...base, why: r.task.assignees.map(p => p.split(/\s+/)[0]).join(' + ') + (r.task.assignees.length > 1 ? ' are' : ' is') + ' off shift', late: false, rank: 3 })
   }
   for (const i of opts.issues || []) {

@@ -62,7 +62,7 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         <section className="min-w-0 flex-1 overflow-x-auto rounded-2xl border border-line bg-white">
           <table className="w-full text-left text-[13px]">
-            <thead><tr className="border-b border-line text-[11.5px] uppercase tracking-wide text-slate-500">
+            <thead><tr className="border-b border-line text-[12px] text-slate-500">
               {['Person', 'Today', 'Within KPI', 'Inspections', 'Portal training', ''].map(h => <th key={h} className="px-3 py-2 font-semibold">{h ? t(h) : ''}</th>)}
             </tr></thead>
             <tbody>
@@ -71,8 +71,8 @@ export function MarketTeam({ market, markets, lang }: { market: string; markets:
                 : rows.map(r => <tr key={r.key} className="border-b border-line/60 last:border-0">
                   <td className="px-3 py-2"><button type="button" onClick={() => setOpen(r)} className="text-left font-semibold text-[#0A175F] hover:underline">{r.name}</button><div className="text-[11.5px] text-slate-500">{[r.title, r.tenure && (es ? r.tenure.es : r.tenure.en)].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-3 py-2 text-slate-700">{r.shift || <span className="text-slate-400">{t('Off')}</span>}</td>
-                  <td className="px-3 py-2" title={r.kpiPct == null ? t('No finished cleans yet') : undefined}>{r.kpiPct == null ? <span className="text-slate-400">—</span> : <span className="font-semibold text-[#0A175F]">{r.kpiPct}%</span>}</td>
-                  <td className="px-3 py-2">{r.inspPass == null ? <span className="text-slate-400">—</span> : r.inspPass + '%'}</td>
+                  <td className="px-3 py-2" title={r.kpiPct == null ? t('No finished cleans yet') : undefined}>{r.kpiPct == null ? <span className="text-[12px] text-slate-500">{t('No finished cleans yet')}</span> : <span className="font-semibold text-[#0A175F]">{r.kpiPct}%</span>}</td>
+                  <td className="px-3 py-2">{r.inspPass == null ? <span className="text-[12px] text-slate-500">{t('No inspections yet')}</span> : r.inspPass + '%'}</td>
                   <td className="px-3 py-2"><span className={r.trainingLate > 0 ? 'font-bold text-[#0A175F]' : r.training.red ? 'font-semibold text-slate-500' : 'text-slate-700'}>{es ? r.training.es : r.training.en}</span>
                     {r.training.pct != null && <div className="mt-1 h-1 w-24 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: r.training.pct + '%', background: NAVY }} /></div>}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right">
@@ -198,7 +198,7 @@ function PersonPanel({ row, market, lang, onClose }: { row: TeamRow; market: str
           <p className="text-[11.5px] text-slate-500">{t('Tick lessons above: new ones or ones to redo')}</p>
           <textarea value={note} onChange={e => setNote(e.target.value.slice(0, 500))} placeholder={t('What happened (optional)')} className="mt-2 h-16 w-full rounded-lg border border-line p-2 text-[12.5px]" />
           <label className="mt-1 flex items-center gap-2 text-[12px] text-slate-600">{t('Due')}<input type="date" value={due} onChange={e => setDue(e.target.value)} className="rounded-lg border border-line px-2 py-1 text-[12px]" /></label>
-          <button disabled={busy || !pick.length} onClick={() => post({ action: 'retrain', personKey: row.key, kind: 'other', note: note || null, itemIds: pick, dueOn: due || null }, t('Sent'))} className="mt-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>{t('Assign')}{pick.length ? ' (' + pick.length + ')' : ''}</button>
+          <button disabled={busy || !pick.length} onClick={() => post({ action: 'retrain', personKey: row.key, kind: 'other', note: note || null, itemIds: pick, dueOn: due || null }, t('Sent'))} className="mt-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold text-white" style={{ background: busy || !pick.length ? '#C4C7CE' : NAVY }}>{t('Assign')}{pick.length ? ' (' + pick.length + ')' : ''}</button>
         </section>
 
         <div className="mt-4 flex flex-wrap gap-2">
