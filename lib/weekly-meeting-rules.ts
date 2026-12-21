@@ -541,7 +541,7 @@ export function completionRows(tasks: WeekTask[], people?: HoursPerson[] | null)
 export type DeckPhoto = { url: string; building: string }
 export type PhotoRowIn = { building: string; market: string; url: string }
 export function deckPhotos(rows: PhotoRowIn[], perMarket = 4): Record<string, DeckPhoto[]> {
-  const ok = (u: string) => /^https:\/\/[^\s"'<>]+$/.test(u)
+  const ok = (u: string) => /^https:\/\/[^\s"'<>\\()]+$/.test(u)   // nothing that could leave a CSS url("…") (Vic 12-21)
   const byMarket: Record<string, Map<string, { n: number; url: string }>> = {}
   for (const r of rows) {
     const b = String(r?.building || '').trim(), m = String(r?.market || '').trim(), u = String(r?.url || '').trim()
