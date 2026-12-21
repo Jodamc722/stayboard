@@ -107,13 +107,28 @@ export function insightOk(x: string): boolean {
   const t = String(x || '')
   return !!t.trim() && !spDetailsRefusal(t, false) && noCodes(t) === t && !CONF_RE.test(t)
 }
-export function pickInsights(v: unknown, today: string): string[] {
+/** GUEST NAMES (Vic 12-21): the writing agent reads reservations, and this text leaves the company with no person
+ *  reading it, so an item naming a guest is DROPPED. Names = first and last word (3+ letters) of each guest_name,
+ *  minus words that are also ordinary calendar and hotel words. */
+const NAME_STOP = new Set(('the and for with from guest guests group family party airbnb booking hotel garden botanica room rooms new year eve day '
+  + 'christmas easter holiday holidays weekend week month rate rates night nights january february march april may june july august '
+  + 'september october november december monday tuesday wednesday thursday friday saturday sunday n/a none unknown test mr mrs ms').split(' '))
+export function guestNameSet(names: (string | null | undefined)[]): Set<string> {
+  const out = new Set<string>()
+  for (const n of names) {
+    const w = String(n || '').toLowerCase().split(/[^a-z\u00c0-\u024f'-]+/).filter(Boolean)
+    for (const x of [w[0], w[w.length - 1]]) if (x && x.length >= 3 && !NAME_STOP.has(x)) out.add(x)
+  }
+  return out
+}
+const namesIn = (text: string, names: Set<string>) => String(text || '').toLowerCase().split(/[^a-z\u00c0-\u024f'-]+/).some(w => w && names.has(w))
+export function pickInsights(v: unknown, today: string, names: Set<string> = new Set()): string[] {
   const o = (v && typeof v === 'object' ? v : {}) as { date?: unknown; items?: unknown }
   if (String(o.date || '') !== today || !Array.isArray(o.items)) return []
   const out: string[] = []
   for (const raw of o.items) {
     const s1 = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim()
-    if (!insightOk(s1)) continue
+    if (!insightOk(s1) || namesIn(s1, names)) continue
     out.push(s1.length > INSIGHT_CHARS ? s1.slice(0, INSIGHT_CHARS - 1).replace(/\s+\S*$/, '') + '…' : s1)
     if (out.length >= MAX_INSIGHTS) break
   }

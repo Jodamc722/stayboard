@@ -16,11 +16,11 @@ import { storablePasscode } from './passcode-gate'
 import { loadStays, inScope, sellableRooms } from './garden/segments'
 import {
   PACER_KEY, PACER_DEFAULT, MAX_SYNC_AGE_MIN, type PacerSettings, type Res, type BookStay,
-  INSIGHTS_KEY, pickInsights, newRows, cancelled, pickup, onTheBooks, periods, addDays, buildPacerEmail, esc,
+  INSIGHTS_KEY, pickInsights, guestNameSet, newRows, cancelled, pickup, onTheBooks, periods, addDays, buildPacerEmail, esc,
 } from './botanica-pacer-rules'
 
 const etToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-const RES_COLS = 'id,status,source,check_in,check_out,nights,room_revenue,total,room_names,booked_at,modified_at'
+const RES_COLS = 'id,status,source,check_in,check_out,nights,room_revenue,total,room_names,booked_at,modified_at,guest_name'
 
 /** Botanica-relevant reservation rows booked or changed since `from` (ET day; read a day wide on each side for the zone). */
 async function readRecent(from: string): Promise<Res[]> {
@@ -94,7 +94,9 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
   }
   const link = site + '/report/botanica' + (code ? '?k=' + encodeURIComponent(code) : '')
 
-  const insights = pickInsights(await getSettingFresh<unknown>(INSIGHTS_KEY, null).catch(() => null), today)  // missing or stale = no block
+  // Missing or stale = no block. An item naming any guest in the rows read here is dropped (Vic 12-21).
+  const names = guestNameSet([...rows.map(r => (r as any).guest_name), ...stays.map(st => st.guest)])
+  const insights = pickInsights(await getSettingFresh<unknown>(INSIGHTS_KEY, null).catch(() => null), today, names)
   const mail = buildPacerEmail({ today, yday, site, link, greeting: cfg.greeting, insights, yRows, yPick, cxl, week, weekFrom, otb })
   const numbers = { insights: insights.length, sellable, yesterday: yPick, newRows: yRows.length, cancellations: cxl, week, onTheBooks: otb, syncAgeMin: age }
   if (opts.preview) return { ok: true, preview: true, to, cc, subject: mail.subject, html: mail.html, numbers, linkReady }
