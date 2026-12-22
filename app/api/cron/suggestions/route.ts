@@ -14,6 +14,7 @@ import { recordRun } from '@/lib/automation-runs'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { sweepUnit, deptOf } from '@/lib/pending-work'
 import { closeStaleCleans } from '@/lib/stale-cleans'
+import { startHereOnBfc } from '@/lib/bfc-start-here'
 import { closeStrayInspections } from '@/lib/task-audit'
 import { requireCron, tooSoon } from '@/lib/cron-auth'
 import { buildSuggestions, createFromSuggestion, logAccepted, getCadenceCfg, getSuggestionLog } from '@/lib/suggestions'
@@ -210,6 +211,11 @@ export async function GET(req: NextRequest) {
     let strays: any = null
     try { strays = await closeStrayInspections() } catch (e: any) { strays = { ok: false, error: String(e?.message || e).slice(0, 140) } }
 
+    // ── START HERE ON BFC UNITS (Jon 2026-12-15) ─────────────────────────────────────────────
+    // Today's open departure clean on a unit empty since an earlier checkout gets a "START HERE" note. Own switch, own try.
+    let startHere: any = null
+    try { startHere = await startHereOnBfc() } catch (e: any) { startHere = { ok: false, error: String(e?.message || e).slice(0, 140) } }
+
     // Receipt, so the automations screen can prove this ran and say what it did.
     await recordRun({
       name: 'suggestions', ok: failed.length === 0, itemCount: created.length,
@@ -219,6 +225,7 @@ export async function GET(req: NextRequest) {
         staleCleansClosed: stale?.closed?.length || 0, staleCleansSkipped: stale?.skipped || null,
         strayInspectionsClosed: strays?.closed?.length || 0, strayInspectionsSkipped: strays?.skipped || null,
         unownedMaintenanceMoved: strays?.pushed?.length || 0,
+        startHereNoted: startHere?.noted?.length || 0, startHereUnits: (startHere?.noted || []).map((n: any) => n.unit).slice(0, 20), startHereError: startHere?.error || null,
       },
       error: failed[0] || null,
     })

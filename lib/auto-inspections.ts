@@ -96,6 +96,9 @@ export type TaskAutomationCfg = {
     skipOccupied: boolean
     maxPerRun: number         // a ceiling, so a bad day can never mass-close the portfolio
   }
+  // START HERE (Jon 2026-12-15): today's open departure clean on a unit that has sat empty since an
+  // earlier checkout (BFC) gets a "START HERE" note at the top of its description, so it is cleaned first.
+  bfcStartHere: { enabled: boolean; maxPerRun: number }
   // Inspections nobody automated. Same shape, same guards — but it is a different rule with a
   // different blast radius, so it gets its own switch rather than riding on the cleans'.
   strayInspections: {
@@ -122,6 +125,7 @@ export const TASK_AUTOMATION_DEFAULTS: TaskAutomationCfg = {
   // OFF until somebody turns it on. This one CLOSES records, and an automation that closes things
   // has to be switched on deliberately by a person who understands what it will do.
   staleCleans: { enabled: false, afterDays: 7, skipOccupied: true, maxPerRun: 40 },
+  bfcStartHere: { enabled: false, maxPerRun: 30 },
   // SEVEN DAYS, not one (Jon, 2026-08-31: "this again is 7 day old or more"). The first cut closed
   // anything scheduled before today, which is not "stray" — it is "Tuesday's inspection that
   // somebody is doing Thursday". A week is the point where nobody is coming back for it.
@@ -178,6 +182,10 @@ export async function getTaskAutomation(): Promise<TaskAutomationCfg> {
       afterDays: numIn(s.staleCleans?.afterDays, d.staleCleans.afterDays, 1, 90),
       skipOccupied: s.staleCleans?.skipOccupied !== false,
       maxPerRun: numIn(s.staleCleans?.maxPerRun, d.staleCleans.maxPerRun, 1, 500),
+    },
+    bfcStartHere: {
+      enabled: s.bfcStartHere?.enabled === true,
+      maxPerRun: numIn(s.bfcStartHere?.maxPerRun, d.bfcStartHere.maxPerRun, 1, 100),
     },
   }
 }

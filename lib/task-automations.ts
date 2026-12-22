@@ -254,6 +254,15 @@ export const TASK_CREATORS: TaskCreatorDef[] = [
     guard: 'Closes only.', noService: 'Not an inspection — not affected.',
   },
   {
+    key: 'bfc-start-here', group: 'Housekeeping moves', label: 'START HERE on units empty since an earlier checkout (BFC)', kind: 'auto',
+    makes: 'Creates nothing. Adds a "START HERE" note (English + Spanish) to the top of today\'s open departure clean when the guest checked out on an earlier day and nobody stayed last night.',
+    schedule: 'Every morning', runName: 'suggestions', countIsMade: false,
+    configKey: TASK_AUTOMATION_KEY, enabledPath: 'bfcStartHere.enabled', toggle: true,
+    cap: c => c.ta.bfcStartHere.maxPerRun + ' a run · vendor buildings skipped',
+    settingsHref: SET_AUTOMATION, settingsLabel: 'Task automation',
+    guard: 'Notes only, once per task (skipped when the note is already there).', noService: 'Not an inspection — not affected.',
+  },
+  {
     key: 'stray-inspections', group: 'Housekeeping moves', label: 'Stray inspections closed', kind: 'auto',
     makes: 'Creates nothing. Closes inspections Lighthouse did not create that sat open past their day; unowned maintenance is moved forward.',
     schedule: 'Every morning', runName: 'suggestions', countIsMade: false,
