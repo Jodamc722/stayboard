@@ -8,6 +8,8 @@ export type V3Task = {
   id: string; name: string; kind: string; unit: string; building: string; listingId: string | null
   assignees: string[]; assigneeIds?: number[]; done: boolean; started: boolean; kpiMin?: number | null
   startedAt?: string | null; finishedAt?: string | null
+  /** command-center's short name for a "multiple items" guest task (piece 2, Mia); /ops shows it in place of `name`. */
+  shortName?: string
 }
 /** listingId → the unit's day from Guesty: out "11:00" when a stay leaves today (checkedOut when Guesty already says so),
  *  in "16:00" when one arrives today, nextIn = the next arrival date when none today, vacantNights before today. */

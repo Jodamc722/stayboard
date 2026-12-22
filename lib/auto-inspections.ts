@@ -207,7 +207,7 @@ async function resolveAssignees(cfg: TaskAutomationCfg): Promise<Record<string, 
 }
 
 function normName(s: string): string { return str(s).toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim() }
-function nameMatches(a: string, b: string): boolean {
+export function nameMatches(a: string, b: string): boolean {
   const x = normName(a), y = normName(b)
   if (!x || !y) return false
   if (x === y) return true
@@ -218,7 +218,7 @@ function nameMatches(a: string, b: string): boolean {
 
 /** Truthy the way Guesty custom fields are truthy. */
 const truthy = (v: any) => v === true || v === 1 || (typeof v === 'string' && /^(y|yes|true|done|complete|1|x)/i.test(v.trim()))
-function vipFlag(r: any): boolean {
+export function vipFlag(r: any): boolean {
   const cf = Array.isArray(r?.custom_fields) ? r.custom_fields : []
   for (const f of cf) {
     const nm = str(f?.fieldName || f?.name || (f?.fieldId && f.fieldId.displayName) || '').toLowerCase()
