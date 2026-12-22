@@ -256,3 +256,21 @@ export function namedForTemplate(taskName: unknown, templateName: unknown): bool
   if (stem.split(' ').filter(Boolean).length < 2) return false
   return templateStem(taskName) === stem
 }
+
+/**
+ * THE WEEK'S WALK MAY ALREADY BE THERE, MADE BY HAND (Jon, 2026-12-15: "Weekly walk yes"). The
+ * supervisors have been filing the weekly walk themselves from the checklist ("Eden Walk Weekly
+ * 1.0"), so the program's Monday run must not file a second one that week. A hand-made walk at the
+ * place dated this week (Monday on) counts: an open one first (newest), else a finished one. Removed
+ * ones never count. Pure; the caller works out done / gone with its own status rules.
+ */
+export type HandWalk = { id: string; name: string; date: string; done: boolean; gone: boolean }
+export function handMadeWalkThisWeek(tasks: HandWalk[], templateName: unknown, day: string): { id: string; date: string; state: 'open' | 'done' } | null {
+  const from = weekStart(day)
+  const mine = (tasks || []).filter(t => t && !t.gone && namedForTemplate(t.name, templateName) && str(t.date).slice(0, 10) >= from)
+  const newest = (a: HandWalk, b: HandWalk) => (a.date < b.date ? 1 : a.date > b.date ? -1 : Number(b.id) - Number(a.id))
+  const open = mine.filter(t => !t.done).sort(newest)[0]
+  if (open) return { id: str(open.id), date: str(open.date).slice(0, 10), state: 'open' }
+  const done = mine.filter(t => t.done).sort(newest)[0]
+  return done ? { id: str(done.id), date: str(done.date).slice(0, 10), state: 'done' } : null
+}
