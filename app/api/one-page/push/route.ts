@@ -14,13 +14,14 @@ import { POST as schedulerAssign } from '@/app/api/schedule/assign/route'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask, createBreezewayTask } from '@/lib/breezeway'
+import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask, createBreezewayTask, cancelBreezewayTask } from '@/lib/breezeway'
 import { neverAssignRefusal } from '@/lib/never-assign'
 import { bustBoards } from '@/lib/bust'
 import { checkTasks } from '@/lib/task-guard'
 import { resolveGuardType, GUARD_TYPES, type GuardType } from '@/lib/task-guard-rules'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
-import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine } from '@/lib/desk-stage-rules'
+import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine, CANCEL_REFUSED_KINDS, DESK_CANCELLED_KEY, recordCancelled } from '@/lib/desk-stage-rules'
+import { taskTabOf } from '@/lib/task-tabs-rules'
 import { DESK_CREATES_KEY, readCreates, createsFor } from '@/lib/ops-v3-add-rules'
 
 // Names leave the server masked (door codes, guest surnames), also for rows staged before the mask (Vic 510).
@@ -40,7 +41,8 @@ export async function POST(req: Request) {
   const market = MARKETS.includes(str(body?.market)) ? str(body.market) : 'All'
   const ids = Array.isArray(body?.taskIds) ? body.taskIds.map(str).filter((x: string) => /^\d{1,15}$/.test(x)).slice(0, 200) : null
   const by = str(gate.access.email)
-  const batch = pushBatch(readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null)), market, ids)
+  // Staged cancels go out only on the owner's Push (the /ops preview), like staged creates.
+  const batch = pushBatch(readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null)), market, ids, isSuperadmin(by))
   const db = supabaseAdmin()
   // RETHINK PIECE 3: departure picks staged on the desk or in the Scheduler (schedule_staged) go out through the
   // SCHEDULER'S OWN push (/api/schedule/assign): same note (descFor), same intel block, same staged-row cleanup.
@@ -57,7 +59,24 @@ export async function POST(req: Request) {
   const creates = ids || !isSuperadmin(by) ? [] : createsFor(readCreates(await getSettingFresh<unknown>(DESK_CREATES_KEY, null).catch(() => null)), market).slice(0, 40)
   if (!batch.length && !deps.length && !creates.length) return NextResponse.json({ ok: true, tried: 0, pushed: 0, failed: [] })
   const sent: string[] = [], failed: { taskId: string; name: string; reason: string }[] = []
+  const cancelled: { taskId: string; name: string }[] = []
   for (const e of batch) {
+    // STAGED CANCEL (ops piece 1, 12-22): retire the task without claiming it was done. cancelBreezewayTask reads the task
+    // back and fails if Breezeway left it open. A departure clean is refused here too (unassign only), whatever was stored.
+    if (e.op === 'cancel') {
+      try {
+        const { data: row } = await db.from('breezeway_tasks_sync').select('name,type_department,status,finished_at,started_at').eq('id', e.taskId).maybeSingle()
+        if (!row || /deleted|cancel/i.test(str(row.status))) { sent.push(e.taskId); continue }
+        if (CANCEL_REFUSED_KINDS.includes(taskTabOf(str(row.name), row.type_department))) { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'A departure clean can only be unassigned, not cancelled.' }); continue }
+        if (row.finished_at || /finish|complete|done|closed/i.test(str(row.status))) { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'It is already done.' }); continue }
+        if (row.started_at || /progress|start/i.test(str(row.status))) { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'Someone has started it. Ask them before cancelling.' }); continue }
+        const c = await cancelBreezewayTask(e.taskId)
+        if (!c.ok) { console.error('desk push: cancel', e.taskId, c.status, str(c.text).slice(0, 200)); failed.push({ taskId: e.taskId, name: safeName(e.name), reason: c.status === 409 ? 'Breezeway kept it open. Try again or cancel it in Breezeway.' : `Breezeway said no (status ${c.status}).` }); continue }
+        await db.from('breezeway_tasks_sync').update({ status: 'cancelled' }).eq('id', e.taskId)
+        sent.push(e.taskId); cancelled.push({ taskId: e.taskId, name: safeName(e.name) })
+      } catch { failed.push({ taskId: e.taskId, name: safeName(e.name), reason: 'Could not send it. Try again.' }) }
+      continue
+    }
     const patch = patchOf(e)
     if (!Object.keys(patch).length) { sent.push(e.taskId); continue }
     try {
@@ -156,13 +175,19 @@ export async function POST(req: Request) {
   const now = readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null))
   for (const id of sent) { const cur = now[id], was = batch.find(x => x.taskId === id); if (cur && was && cur.at === was.at) delete now[id] }
   const s1 = await setSetting(DESK_STAGED_KEY, now, by || null)
+  // Only what the board itself cancelled can be reopened from the board (Vic 589).
+  if (cancelled.length) {
+    const w = await setSetting(DESK_CANCELLED_KEY, recordCancelled(await getSettingFresh<unknown>(DESK_CANCELLED_KEY, null).catch(() => null), cancelled.map(c => c.taskId), by, new Date().toISOString()), by || null)
+    if (!w.ok) console.error('desk push: cancelled list', w.error)
+  }
   const tried = batch.length + deps.length + creates.length
   // Names were masked when the failure was recorded (safeName); the log keeps the reason per task (ops desk audit 12-22).
   const entry = { at: new Date().toISOString(), by, market, tried, pushed: sent.length, failed: failed.length, fails: failed }
   const log = logPush(await getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null), entry)
   await setSetting(DESK_PUSH_LOG_KEY, log, by || null)
   if (sent.length) bustBoards()
-  return NextResponse.json({ ok: s1.ok, tried, pushed: sent.length, failed, lastPush: lastPushLine(log, market, today), ...(s1.ok ? {} : { error: 'Sent, but the staged list could not be cleared. Refresh before pushing again.' }) })
+  // `cancelled`: what the owner can reopen (Undo after Push = /api/one-page/cancel { taskId, reopen: true }).
+  return NextResponse.json({ ok: s1.ok, tried, pushed: sent.length, failed, cancelled, lastPush: lastPushLine(log, market, today), ...(s1.ok ? {} : { error: 'Sent, but the staged list could not be cleared. Refresh before pushing again.' }) })
 }
 
 // GET ?market= → { ok, pending, lastPush }: the push bar's own read (views that don't load the week).
@@ -182,6 +207,6 @@ export async function GET(req: NextRequest) {
     ])
     const mk = new Map(units.map(u => [u.listingId, u.market]))
     const deps = ((sched.data || []) as any[]).filter(r => inMarket(mk.get(str(r.listing_id)) || '', market)).length
-    return NextResponse.json({ ok: true, pending: pushBatch(readStaged(stagedRaw), market).length + deps + (isSuperadmin(str(gate.access.email)) ? createsFor(readCreates(createsRaw), market).length : 0), lastPush: lastPushLine((Array.isArray(logRaw) ? logRaw : []) as any[], market, today) })
+    return NextResponse.json({ ok: true, pending: pushBatch(readStaged(stagedRaw), market, null, isSuperadmin(str(gate.access.email))).length + deps + (isSuperadmin(str(gate.access.email)) ? createsFor(readCreates(createsRaw), market).length : 0), lastPush: lastPushLine((Array.isArray(logRaw) ? logRaw : []) as any[], market, today) })
   } catch { return NextResponse.json({ ok: false, pending: 0 }) }
 }

@@ -3,19 +3,50 @@
 // assignee's row through the day, each person's KPI day bar, the tray of unassigned work (drag onto a row, or tick
 // several and Assign to), and same-building fill suggestions (Apply / Ignore). Everything stages through the desk's
 // guarded move; Push sends it. Rules: lib/ops-v3-rules (layLane, suggestFill, smartOrder).
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { TaskSheet } from '@/components/TaskSheet'
 import { layLane, suggestFill, unitState, groupUnits, arrivalWord, clock, isClean, typeOf, leadOf, smartOrder, type TypeKey, type UnitState, type Block } from '@/lib/ops-v3-rules'
 import { OpsAddTasks } from '@/components/OpsV3Add'
 import { NAVY, SAND, SLATE, RED, STATE, borderOf, Box, useDay, useStage, StageNote, type LTask } from '@/components/ops-v3-ui'
-import { laneGroup, laneNames, budgetMin, laneHours, groupLanes, type LaneInfo, type LaneGroup } from '@/lib/ops-lanes-rules'
+import { laneGroup, laneNames, budgetMin, laneHours, groupLanes, applyStaged, type LaneInfo, type LaneGroup, type StagedView, type Pending } from '@/lib/ops-lanes-rules'
+import { CANCEL_REFUSED_KINDS } from '@/lib/desk-stage-rules'
 
 const TYPES: { k: TypeKey; label: string }[] = [{ k: 'clean', label: 'Departures' }, { k: 'inspection', label: 'Inspections' }, { k: 'maintenance', label: 'Maintenance' }, { k: 'other', label: 'Other tasks' }]
 const TAG: Record<TypeKey, string> = { clean: '', inspection: 'Insp · ', maintenance: 'Maint · ', other: 'Task · ' }
 const T0 = 8 * 60
 
-export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: string; markets: string[] | null; desks: string[]; date: string; onStaged: () => void }) {
-  const { cc, stays, roster, tasks, nowMin, isToday, shiftMin } = useDay(api, markets, date)
-  const { staged, give, idOf } = useStage(roster, tasks, onStaged)
+type PTask = LTask & { pending?: Pending }
+type Toast = { text: string; undo?: () => Promise<void>; error?: boolean; at: number }
+const json = (u: string, body: unknown) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async r => ({ r, j: await r.json().catch(() => null) as any })).catch(() => ({ r: null as Response | null, j: null as any }))
+
+export function OpsScheduleDay({ api, markets, desks, date, onStaged, reload = 0 }: { api: string; markets: string[] | null; desks: string[]; date: string; onStaged: () => void; reload?: number }) {
+  const { cc, stays, roster, tasks: raw, nowMin, isToday, shiftMin } = useDay(api, markets, date, reload)
+  // THE SCREEN = WHAT PUSH SENDS (piece 1): staged moves, departure picks, cancels and new tasks drawn on the lanes
+  // (dotted outline). Read again after every change on this view and after a Push.
+  const [st, setSt] = useState<StagedView | null>(null)
+  const [mine, setMine] = useState(0)
+  const pushKey = desks.length === 1 ? desks[0] : desks.length === 2 ? 'NorthAll' : 'All'
+  useEffect(() => {
+    let live = true
+    fetch(`/api/one-page/staged?market=${pushKey}&date=${date}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
+      .then(j => { if (live) setSt(j && j.ok ? { moves: j.moves || [], deps: j.deps || [], creates: j.creates || [] } : null) })
+    return () => { live = false }
+  }, [pushKey, date, reload, mine])
+  const tasks: PTask[] = useMemo(() => applyStaged(raw, st, date, id => roster.find(r => r.id === id)?.name || null, c => ({
+    id: 'new:' + c.key, name: c.name, kind: c.department === 'inspection' ? 'inspections' : c.department === 'maintenance' ? 'maintenance' : 'other', unit: c.unit, building: '', short: c.unit, market: '',
+    listingId: c.listingId, assignees: c.assigneeId ? [roster.find(r => r.id === c.assigneeId)?.name || 'Someone'] : [], assigneeIds: c.assigneeId ? [c.assigneeId] : [], done: false, started: false } as LTask)), [raw, st, date, roster])
+  const changed = () => { setMine(n => n + 1); onStaged() }
+  const { staged, give, idOf, last } = useStage(roster, tasks, changed)
+  const [toast, setToast] = useState<Toast | null>(null)
+  const [sheet, setSheet] = useState<PTask | null>(null)
+  useEffect(() => { if (!toast || toast.error) return; const h = setTimeout(() => setToast(t => (t && t.at === toast.at ? null : t)), 8000); return () => clearTimeout(h) }, [toast])
+  // Every staged give gets an Undo (the move's own undo: back where it was before this change).
+  useEffect(() => {
+    if (!last) return
+    const t = tasks.find(x => x.id === last.taskId), u = last.undo
+    setToast({ text: `${t ? t.unit : 'Task'} → ${last.person.split(/\s+/)[0]} · staged, Push to send`, at: last.at,
+      undo: u ? async () => { const { r, j } = await json('/api/one-page/move', { ...u, confirm: true }); setToast(r?.ok && j?.ok ? { text: 'Undone', at: Date.now() } : { text: 'Could not undo: ' + (j?.reason || j?.error || 'try again'), error: true, at: Date.now() }); changed() } : undefined })
+  }, [last]) // eslint-disable-line react-hooks/exhaustive-deps
   // Piece 1 (ops desk audit 12-22): departures AND inspections by default (was departures only).
   const [types, setTypes] = useState<Set<TypeKey>>(new Set<TypeKey>(['clean', 'inspection']))
   // Who each lane is (team, area, on the KPI, Homebase clocked), matched by Breezeway id. One read per day + people list.
@@ -32,6 +63,23 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
       .then(j => { if (live) setInfo(j && j.ok ? { people: j.people || {}, homebase: !!j.homebase?.read } : { people: {}, homebase: false }) })
     return () => { live = false }
   }, [askKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // REMOVE (piece 1, Jon 12-22 "add tasks, remove tasks"): both STAGED, Push sends them, Undo on each.
+  const unassign = async (t: PTask) => {
+    setSheet(null)
+    const { r, j } = await json('/api/one-page/move', { taskId: t.id, assigneeIds: [], confirm: false })
+    if (!r?.ok || !j?.ok) { setToast({ text: `Could not unassign ${t.unit}: ${j?.reason || j?.error || 'try again'}`, error: true, at: Date.now() }); return }
+    changed()
+    const u = j.undo
+    setToast({ text: `${t.unit} unassigned · staged, Push to send`, at: Date.now(), undo: u ? async () => { const x = await json('/api/one-page/move', { ...u, confirm: true }); setToast(x.r?.ok && x.j?.ok ? { text: 'Undone', at: Date.now() } : { text: 'Could not undo', error: true, at: Date.now() }); changed() } : undefined })
+  }
+  const cancel = async (t: PTask) => {
+    setSheet(null)
+    const { r, j } = await json('/api/one-page/cancel', { taskId: t.id })
+    if (!r?.ok || !j?.ok) { setToast({ text: `Could not cancel ${t.unit}: ${j?.error || 'try again'}`, error: true, at: Date.now() }); return }
+    changed()
+    setToast({ text: `${t.unit} will be cancelled on Push`, at: Date.now(), undo: async () => { const x = await json('/api/one-page/cancel', { taskId: t.id, undo: true }); setToast(x.r?.ok && x.j?.ok ? { text: 'Undone, it stays', at: Date.now() } : { text: 'Could not undo', error: true, at: Date.now() }); changed() } })
+  }
+  const keepIt = async (t: PTask) => { setSheet(null); const x = await json('/api/one-page/cancel', { taskId: t.id, undo: true }); setToast(x.r?.ok && x.j?.ok ? { text: `${t.unit} stays`, at: Date.now() } : { text: 'Could not take the cancel back', error: true, at: Date.now() }); changed() }
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [to, setTo] = useState('')
   const [ignored, setIgnored] = useState<Set<string>>(new Set())
@@ -108,9 +156,11 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
       </div> : null}>
         {tray.length ? <div className="flex flex-wrap gap-1.5">{tray.map(t => {
           const s = t.listingId ? stays[t.listingId] : undefined, st = staged[t.id], on = picked.has(t.id)
-          return <label key={t.id} draggable onDragStart={e => e.dataTransfer.setData('text/plain', t.id)} className="flex cursor-grab items-center gap-1.5 rounded-lg border bg-white px-2 py-1 text-[12px]" style={{ borderColor: on ? NAVY : '#D5D8E0', borderStyle: isClean(t.kind) ? 'dashed' : 'solid' }}>
-            <input type="checkbox" checked={on} onChange={() => setPicked(p => { const n = new Set(p); if (on) n.delete(t.id); else n.add(t.id); return n })} />
-            <b className="text-ink">{TAG[typeOf(t.kind)]}{t.unit}</b><span style={{ color: SLATE }}>· {arrivalWord(s)}</span>
+          const pend = (t as PTask).pending, isNew = pend === 'new'
+          return <label key={t.id} draggable={!isNew} onDragStart={e => e.dataTransfer.setData('text/plain', t.id)} className={'flex items-center gap-1.5 rounded-lg border bg-white px-2 py-1 text-[12px] ' + (isNew ? '' : 'cursor-grab')} style={{ borderColor: on || pend ? NAVY : '#D5D8E0', borderStyle: pend ? 'dotted' : isClean(t.kind) ? 'dashed' : 'solid' }}>
+            {isNew ? null : <input type="checkbox" checked={on} onChange={() => setPicked(p => { const n = new Set(p); if (on) n.delete(t.id); else n.add(t.id); return n })} />}
+            <b className="text-ink" style={pend === 'cancel' ? { textDecoration: 'line-through' } : undefined}>{TAG[typeOf(t.kind)]}{t.unit}</b><span style={{ color: SLATE }}>· {pend === 'new' ? 'new, not pushed' : pend === 'cancel' ? 'cancel on Push' : pend === 'move' ? 'unassigned on Push' : arrivalWord(s)}</span>
+            {!isNew ? <button type="button" onClick={e => { e.preventDefault(); setSheet(t as PTask) }} className="font-semibold underline" style={{ color: NAVY }}>Edit</button> : null}
             {st ? st.state === 'staged' ? <span className="font-semibold" style={{ color: NAVY }}>→ {st.person.split(/\s+/)[0]}</span> : <StageNote st={st} onAnyway={() => give(t.id, st.person, true, null)} /> : null}
           </label>
         })}</div> : <p className="text-[12.5px] text-slate-600">Everything shown is assigned.</p>}
@@ -126,7 +176,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
             const vpos = (k: string): CSSProperties => !lane ? { top: 4, bottom: 4 } : lane[k] ? { top: '52%', bottom: 2 } : { top: 2, bottom: '52%' }
             const pct = Math.min(100, Math.round(100 * kpi / (shiftMin || 480)))
             return (
-              <li key={p} className="flex items-center gap-2 border-t border-line py-1.5" onDragOver={e => { e.preventDefault(); setOver(p) }} onDragLeave={() => setOver(o => (o === p ? null : o))} onDrop={e => { e.preventDefault(); setOver(null); const id = e.dataTransfer.getData('text/plain'); if (id) give(id, p) }} style={over === p ? { background: '#FBF7F4' } : undefined}>
+              <li key={p} className="flex items-center gap-2 border-t border-line py-1.5" onDragOver={e => { e.preventDefault(); setOver(p) }} onDragLeave={() => setOver(o => (o === p ? null : o))} onDrop={e => { e.preventDefault(); setOver(null); const mv = e.dataTransfer.getData('application/x-ops-move'); if (mv) { try { const d = JSON.parse(mv); if (d.id && d.from !== p) give(String(d.id), p, false, String(d.from)) } catch { /* not ours */ } return } const id = e.dataTransfer.getData('text/plain'); if (id) give(id, p, false, null) }} style={over === p ? { background: '#FBF7F4' } : undefined}>
                 <div className="w-[184px] shrink-0">
                   <div className="flex items-center gap-1.5"><span className="truncate text-[12.5px] font-bold text-ink">{p}</span>{lane ? <span className="shrink-0 rounded px-1 text-[10.5px] font-bold text-white" style={{ background: RED }}>Overlap</span> : null}</div>
                   {/* Piece 1: budget (their departure cleans, split when shared) · Homebase clocked · left / over (navy bold). */}
@@ -141,12 +191,18 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
                 <div className="relative h-12 flex-1 rounded-md" style={{ background: '#F7F8FA' }}>
                   {isToday ? <div className="absolute inset-y-0 w-px" style={{ left: pos(nowMin), background: RED }} aria-hidden /> : null}
                   {blocks.map(b => {
-                    const t = b.task as LTask, s = t.listingId ? stays[t.listingId] : undefined, bs = stateOf(b), st = STATE[bs], ty = typeOf(t.kind)
+                    const t = b.task as PTask, s = t.listingId ? stays[t.listingId] : undefined, bs = stateOf(b), st = STATE[bs], ty = typeOf(t.kind)
                     const more = t.assignees.slice(1).map(x => x.split(/\s+/)[0])
+                    // MOVE (piece 1): drag an assigned block to another lane (helpers stay), tap it for person, day, time,
+                    // note, Unassign or Cancel. Staged work shows with a dotted navy outline until Push.
+                    const canMove = !t.done && t.pending !== 'new' && t.pending !== 'cancel' && /^\d+$/.test(t.id)
+                    const pendLook: CSSProperties = t.pending ? { outline: `2px dotted ${NAVY}`, outlineOffset: 1 } : {}
                     return <div key={t.id}>
                       {b.waitFrom != null ? <div className="absolute inset-y-1 rounded" title="Waiting for checkout" style={{ left: pos(b.waitFrom), width: `calc(${pos(b.start)} - ${pos(b.waitFrom)})`, background: 'repeating-linear-gradient(135deg,#E7E9EF 0 4px,#F7F8FA 4px 8px)' }} /> : null}
-                      <div className={`absolute overflow-hidden rounded py-0.5 text-[11px] leading-[1.25] ${b.end - b.start < 45 ? 'px-1' : 'px-1.5'}`} title={`${TAG[ty]}${t.unit} · ${clock(b.start)}–${clock(b.end)} · ${arrivalWord(s)}`}
-                        style={{ ...vpos(t.id), left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: ty === 'clean' ? st.bg : bs === 'cleaning' ? SAND : '#EEF0F6', color: ty === 'clean' ? st.fg : NAVY, border: ty === 'clean' ? borderOf(bs, b.late) : `1.5px solid ${b.late ? RED : '#EEF0F6'}`, borderLeft: ty === 'clean' ? undefined : `4px solid ${ty === 'inspection' ? NAVY : SLATE}` }}>
+                      <div role="button" tabIndex={0} draggable={canMove} onDragStart={e => { e.dataTransfer.setData('application/x-ops-move', JSON.stringify({ id: t.id, from: p })) }}
+                        onClick={() => { if (t.pending !== 'new') setSheet(t) }} onKeyDown={e => { if (e.key === 'Enter' && t.pending !== 'new') setSheet(t) }}
+                        className={`absolute overflow-hidden rounded py-0.5 text-[11px] leading-[1.25] ${canMove ? 'cursor-grab' : 'cursor-pointer'} ${b.end - b.start < 45 ? 'px-1' : 'px-1.5'}`} title={`${TAG[ty]}${t.unit} · ${clock(b.start)}–${clock(b.end)} · ${t.pending === 'new' ? 'new, not pushed' : t.pending === 'cancel' ? 'cancel on Push' : t.pending ? 'staged, Push to send' : arrivalWord(s)}`}
+                        style={{ ...vpos(t.id), ...pendLook, ...(t.pending === 'cancel' ? { textDecoration: 'line-through', opacity: 0.7 } : {}), left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: ty === 'clean' ? st.bg : bs === 'cleaning' ? SAND : '#EEF0F6', color: ty === 'clean' ? st.fg : NAVY, border: ty === 'clean' ? borderOf(bs, b.late) : `1.5px solid ${b.late ? RED : '#EEF0F6'}`, borderLeft: ty === 'clean' ? undefined : `4px solid ${ty === 'inspection' ? NAVY : SLATE}` }}>
                         {b.end - b.start < 45 ? <div className="truncate font-bold">{tiny(t.short)}</div> : ty === 'clean' ? <>
                           <div className="truncate font-bold">{t.unit}{more.length ? ` + ${more.join(', ')}` : ''}</div>
                           <div className="truncate" style={{ opacity: 0.8 }}>{arrivalWord(s)}</div>
@@ -170,9 +226,29 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged }: { api: s
           })}</ul></div>) : <p className="text-[12.5px] text-slate-600">No one on shift or assigned for this day.</p>}
         </div></div>
       </Box>
+
+      {toast ? <div role="status" className="fixed bottom-20 left-1/2 z-40 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] shadow-lg" style={{ background: toast.error ? '#FFFFFF' : NAVY, color: toast.error ? RED : '#FFFFFF', border: toast.error ? `1px solid ${RED}` : undefined }}>
+        <span className="min-w-0">{toast.text}</span>
+        {toast.undo ? <button onClick={() => { const u = toast.undo!; setToast(null); u() }} className="shrink-0 font-bold underline">Undo</button> : null}
+        {toast.error ? <button onClick={() => setToast(null)} aria-label="Close" className="shrink-0 font-bold">×</button> : null}
+      </div> : null}
+
+      {sheet ? <TaskSheet task={{ id: sheet.id, unit: sheet.unit, name: sheet.name, kind: sheet.kind, date, done: sheet.done, started: sheet.started, listingId: sheet.listingId, assigneeIds: sheet.assigneeIds || [], assignees: sheet.assignees, note: (sheet as any).note }}
+        roster={roster} onShift={Object.keys(cc.onShift)} today={todayYmd()} onClose={() => setSheet(null)}
+        onSaved={(text, u) => { setSheet(null); changed(); setToast({ text, at: Date.now(), undo: u ? async () => { const x = await json('/api/one-page/move', { ...u, confirm: true }); setToast(x.r?.ok && x.j?.ok ? { text: 'Undone', at: Date.now() } : { text: 'Could not undo', error: true, at: Date.now() }); changed() } : undefined }) }}
+        remove={sheet.done ? null : <div className="flex flex-wrap items-center gap-2">
+          {sheet.pending === 'cancel' ? <button onClick={() => keepIt(sheet)} className="h-9 rounded-lg border px-3 text-[12.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Keep it (take back the cancel)</button> : <>
+            {sheet.assignees.length ? <button onClick={() => unassign(sheet)} className="h-9 rounded-lg border px-3 text-[12.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Unassign</button> : null}
+            {CANCEL_REFUSED_KINDS.includes(sheet.kind) ? <span className="text-[11.5px]" style={{ color: SLATE }}>A departure clean can only be unassigned.</span>
+              : sheet.started ? <span className="text-[11.5px]" style={{ color: SLATE }}>Started, so it can't be cancelled here.</span>
+              : <button onClick={() => cancel(sheet)} className="h-9 rounded-lg border px-3 text-[12.5px] font-semibold" style={{ borderColor: RED, color: RED }}>Cancel task</button>}
+          </>}
+          <span className="basis-full text-[11px]" style={{ color: SLATE }}>Waits for Push, with Undo.</span>
+        </div>} /> : null}
     </div>
   )
 }
+const todayYmd = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 
 /** "+ Add tasks" for every Schedule view (Day, Classic, Week, By property): Jon 12-19 "I should be able to add
  *  inspections, etc." from the Schedule tab whichever view is open. Same panel, guard and staging as before. */
