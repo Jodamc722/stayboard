@@ -20,7 +20,7 @@ import {
 } from './botanica-pacer-rules'
 
 const etToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-const RES_COLS = 'id,status,source,check_in,check_out,nights,room_revenue,total,room_names,booked_at,modified_at'
+const RES_COLS = 'id,status,source,check_in,check_out,nights,room_revenue,taxes_fees,total,room_names,booked_at,modified_at'
 
 /** Botanica-relevant reservation rows booked or changed since `from` (ET day; read a day wide on each side for the zone). */
 async function readRecent(from: string): Promise<Res[]> {
@@ -73,7 +73,7 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
   const P = periods(today), end = P[P.length - 1].toExcl
   const { rooms, stays, partial } = await loadStays(today, end)
   const sellable = sellableRooms(rooms)
-  const all: BookStay[] = stays.map(st => inScope(st, 'all')).filter(Boolean).map(st => ({ status: st!.status, checkIn: st!.checkIn, checkOut: st!.checkOut, nights: st!.nights, rent: st!.rent, parts: st!.parts }))
+  const all: BookStay[] = stays.map(st => inScope(st, 'all')).filter(Boolean).map(st => ({ status: st!.status, checkIn: st!.checkIn, checkOut: st!.checkOut, nights: st!.nights, rent: st!.rent, rateMissing: st!.rateMissing, parts: st!.parts }))
   const otb = P.map(p => ({ label: p.label, ...onTheBooks(all, sellable, p.from, p.toExcl) }))
   if (partial && !opts.preview) return { ok: true, skipped: 'Held: the on-the-books read was incomplete.' }
 
