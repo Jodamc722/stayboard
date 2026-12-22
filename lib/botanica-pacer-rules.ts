@@ -2,9 +2,12 @@
 // send this to Pacer every morning with the link to the Botanica report … pretty format like my onboarding emails";
 // card "Yes, daily at 7 AM from tomorrow"). Pure: the numbers and the HTML, so the plain-node tests load it.
 // Layout = the approved draft (/mnt/project-files/cloudbeds/pacer-daily, Mia reviewed). Botanica = Airbnb bookings,
-// never HotelTonight (lib/garden/botanica-rule). Money = Cloudbeds ROOM revenue, before cleaning and taxes, whole dollars.
+// never HotelTonight (lib/garden/botanica-rule). Money = the Botanica report's basis (Jon 12-22: "ADR includes the cleaning fee"):
+// Cloudbeds room revenue + the cleaning fee, spread over each stay's nights; Airbnb remits the tax. Built by
+// lib/garden/segment-stays fromCb, the same builder and NULL-room-revenue fallback as /report/botanica. Whole dollars.
 // NEVER a guest name, phone, email or code: rows carry room, dates, nights and money only.
 import { isBotanicaSource } from './garden/botanica-rule'
+import { fromCb } from './garden/segment-stays'
 
 export const PACER_KEY = 'botanica_pacer_daily'
 export type PacerSettings = { on?: boolean; to?: string[]; cc?: string[]; greeting?: string; from?: string; linkCode?: string; passcodeSentAt?: string; lastSent?: string }
@@ -15,9 +18,11 @@ export const MAX_SYNC_AGE_MIN = 120
 /** Under this a night is the known too-low Airbnb rate (rate issue with the Cloudbeds integration team). */
 export const LOW_RATE = 50
 
-export type Res = { id: string; status: string; source: string | null; check_in: string; check_out: string; nights?: number | null; room_revenue?: number | string | null; total?: number | string | null; room_names?: string[] | null; booked_at?: string | null; modified_at?: string | null }
+export type Res = { id: string; status: string; source: string | null; check_in: string; check_out: string; nights?: number | null; room_revenue?: number | string | null; taxes_fees?: number | string | null; total?: number | string | null; room_names?: string[] | null; booked_at?: string | null; modified_at?: string | null }
 /** A stay as lib/garden/segments gives it, just the fields the on-the-books rows need. */
-export type BookStay = { status: string; checkIn: string; checkOut: string; nights: number; rent: number; parts: { segment: string; rent: number; from?: string; to?: string }[] }
+export type BookStay = { status: string; checkIn: string; checkOut: string; nights: number; rent: number; rateMissing?: boolean; parts: { segment: string; rent: number; total?: number; from?: string; to?: string }[] }
+/** A booking's money on the report's basis (room + cleaning fee, or the reservation total while room revenue is NULL), and whether its rate is missing. */
+export function stayMoney(r: Res): { total: number; missing: boolean } { const st = fromCb(r); return { total: st ? st.total : 0, missing: !!st?.rateMissing } }
 
 const s = (v: unknown) => (v == null ? '' : String(v))
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
@@ -44,7 +49,7 @@ export type Pickup = { bookings: number; nights: number; revenue: number; adr: n
 /** Botanica bookings MADE on `day` (ET), live ones, as table rows, earliest arrival first. */
 export function newRows(rows: Res[], day: string): NewRow[] {
   return rows.filter(r => isBotanicaSource(r.source) && etDay(r.booked_at) === day && !dead(s(r.status)))
-    .map(r => { const n = nightsOf(r), t = num(r.room_revenue); return { room: roomOf(r), dates: span(s(r.check_in).slice(0, 10), s(r.check_out).slice(0, 10)), nights: n, nightly: t / n, total: t, ci: s(r.check_in) } })
+    .map(r => { const n = nightsOf(r), t = stayMoney(r).total; return { room: roomOf(r), dates: span(s(r.check_in).slice(0, 10), s(r.check_out).slice(0, 10)), nights: n, nightly: t / n, total: t, ci: s(r.check_in) } })
     .sort((a, b) => a.ci.localeCompare(b.ci) || a.room.localeCompare(b.room, 'en', { numeric: true }))
     .map(({ ci, ...x }) => x)
 }
@@ -56,14 +61,15 @@ export function cancelled(rows: Res[], day: string): { bookings: number; nights:
 /** Pickup over bookings made in [from, to] (ET days): bookings, nights, room revenue, ADR, and the too-low rates. */
 export function pickup(rows: Res[], from: string, to: string): Pickup {
   const L = rows.filter(r => { const d = etDay(r.booked_at); return isBotanicaSource(r.source) && d >= from && d <= to && !dead(s(r.status)) })
-  let nights = 0, revenue = 0, low = 0, okN = 0, okR = 0
-  for (const r of L) { const n = nightsOf(r), t = num(r.room_revenue); nights += n; revenue += t; if (t / n < LOW_RATE) low++; else { okN += n; okR += t } }
-  return { bookings: L.length, nights, revenue, adr: nights ? revenue / nights : null, low, adrWithoutLow: okN ? okR / okN : null }
+  // ADR leaves out stays with no rate (the report's rule); the low-rate count and "without them" use the same basis.
+  let nights = 0, revenue = 0, low = 0, okN = 0, okR = 0, pN = 0
+  for (const r of L) { const n = nightsOf(r), m = stayMoney(r), t = m.total; nights += n; revenue += t; if (!m.missing) pN += n; if (t / n < LOW_RATE) low++; else { okN += n; okR += t } }
+  return { bookings: L.length, nights, revenue, adr: pN ? revenue / pN : null, low, adrWithoutLow: okN ? okR / okN : null }
 }
 /** On the books for nights [from, toExcl): Botanica nights, room revenue (each room's share), ADR, Botanica share of the
  *  hotel's sellable room nights, and the hotel's occupancy, all channels. Same counting as the Botanica report (PR 579). */
 export function onTheBooks(stays: BookStay[], sellable: number, from: string, toExcl: string) {
-  let bn = 0, br = 0, hn = 0
+  let bn = 0, br = 0, hn = 0, pn = 0
   const lo = D(from), hi = D(toExcl)
   for (const x of stays) {
     if (dead(x.status)) continue
@@ -71,11 +77,11 @@ export function onTheBooks(stays: BookStay[], sellable: number, from: string, to
       const a = Math.max(lo, D(p.from || x.checkIn)), b = Math.min(hi, D(p.to || x.checkOut))
       const n = Math.max(0, Math.round((b - a) / 86400000)); if (!n) continue
       hn += n
-      if (p.segment === 'botanica') { bn += n; const own = Math.max(1, days(p.from || x.checkIn, p.to || x.checkOut)); br += (p.rent / own) * n }
+      if (p.segment === 'botanica') { bn += n; if (!x.rateMissing) pn += n; const own = Math.max(1, days(p.from || x.checkIn, p.to || x.checkOut)); br += ((p.total ?? p.rent) / own) * n }
     }
   }
   const avail = sellable * days(from, toExcl)
-  return { nights: bn, revenue: br, adr: bn ? br / bn : null, share: avail ? bn / avail : null, hotelOcc: avail ? hn / avail : null }
+  return { nights: bn, revenue: br, adr: pn ? br / pn : null, share: avail ? bn / avail : null, hotelOcc: avail ? hn / avail : null }
 }
 /** The three on-the-books periods from `today`: next 7 days, the rest of this month, next month. */
 export function periods(today: string): { label: string; from: string; toExcl: string; short: string }[] {
@@ -119,7 +125,7 @@ export type PacerData = {
   week: Pickup; weekFrom: string
   otb: { label: string; nights: number; adr: number | null; revenue: number; share: number | null; hotelOcc: number | null }[]
 }
-const tileSet = (p: Pickup): [string, string][] => [['Bookings', String(p.bookings)], ['Nights', String(p.nights)], ['Revenue', usd(p.revenue)], ['ADR', p.adr == null ? '—' : usd(p.adr)]]
+const tileSet = (p: Pickup): [string, string][] => [['Bookings', String(p.bookings)], ['Nights', String(p.nights)], ['Revenue (incl. cleaning)', usd(p.revenue)], ['ADR incl. cleaning', p.adr == null ? '—' : usd(p.adr)]]
 const plural = (n: number, w: string) => n + ' ' + w + (n === 1 ? '' : 's')
 
 export function buildPacerEmail(d: PacerData): { subject: string; html: string; text: string } {
@@ -131,7 +137,7 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
     + `<div style="${FONT}font-size:13px;line-height:20px;padding-top:6px;"><a href="tel:+19543912116" style="color:${INK};text-decoration:none;">(954)&nbsp;391-2116</a></div>`
     + `<div style="${FONT}font-size:13px;line-height:20px;"><a href="mailto:jon@stay-hospitality.com" style="color:${INK};text-decoration:none;">jon@stay-hospitality.com</a></div>`
     + `<div style="${FONT}font-size:13px;line-height:20px;"><a href="https://www.stay-hospitality.com/" style="color:${INK};text-decoration:none;font-weight:bold;">stay-hospitality.com</a></div></td></tr></table></td></tr></table>`
-  const notes = ['Rates are Cloudbeds room revenue, before cleaning and taxes.', 'Some Airbnb rates are coming through too low; we are fixing this with the Cloudbeds integration team.', 'The report opens with the passcode we sent separately.']
+  const notes = ["Revenue and ADR include the cleaning fee, spread over each stay's nights; taxes excluded.", 'Some Airbnb rates are coming through too low; we are fixing this with the Cloudbeds integration team.', 'The report opens with the passcode we sent separately.']
   const note = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 22px 0;"><tr><td bgcolor="${SAND}" style="background:${SAND};border-left:3px solid ${NAVY};border-radius:4px;padding:12px 16px;">${notes.map(x => `<p style="margin:0 0 4px 0;${FONT}font-size:13px;line-height:1.5;color:${COAL};">${esc(x)}</p>`).join('')}</td></tr></table>`
   const cxlLine = d.cxl.bookings ? `<strong>Cancellations:</strong> ${plural(d.cxl.bookings, 'booking')}, ${plural(d.cxl.nights, 'night')} (${esc(md(d.yday))}).` : '<strong>Cancellations:</strong> none.'
   const weekNote = d.week.low > 0 ? `${d.week.low} of the ${d.week.bookings} bookings came in under $${LOW_RATE} a night (rate issue under review).${d.week.adrWithoutLow != null ? ' Without them, ADR is ' + usd(d.week.adrWithoutLow) + '.' : ''}` : ''
@@ -142,7 +148,7 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
     + para(cxlLine)
     + label('Last 7 days, ' + span(d.weekFrom, d.yday)) + tiles(tileSet(d.week))
     + (weekNote ? small(esc(weekNote)) : '')
-    + label('On the books') + table(['Period', 'Nights', 'ADR', 'Revenue', 'Share'], d.otb.map(o => [o.label, String(o.nights), o.adr == null ? '—' : usd(o.adr), usd(o.revenue), o.share == null ? '—' : pct(o.share)]), ['left', 'center', 'right', 'right', 'right'])
+    + label('On the books') + table(['Period', 'Nights', 'ADR incl. cleaning', 'Revenue (incl. cleaning)', 'Share'], d.otb.map(o => [o.label, String(o.nights), o.adr == null ? '—' : usd(o.adr), usd(o.revenue), o.share == null ? '—' : pct(o.share)]), ['left', 'center', 'right', 'right', 'right'])
     + small('Share = Botanica nights as a share of the hotel&#39;s sellable rooms.' + (occ ? ' Hotel occupancy, all channels: ' + esc(occ) + '.' : ''))
     + btn('Open the Botanica report', d.link) + note
     + `<p style="margin:0 0 4px 0;${FONT}font-size:15px;line-height:1.6;color:${COAL};">Thanks,</p>` + sig
@@ -155,10 +161,10 @@ export function buildPacerEmail(d: PacerData): { subject: string; html: string; 
     + `<tr><td bgcolor="${NAVY}" align="center" style="background:${NAVY};padding:22px 32px;"><div style="${FONT}font-size:13px;font-weight:bold;color:#ffffff;">Stay Hospitality</div>`
     + `<div style="${FONT}font-size:12px;line-height:18px;padding-top:6px;"><a href="https://www.stay-hospitality.com/" style="color:${ON_NAVY};text-decoration:none;">stay-hospitality.com</a></div></td></tr>`
     + '</table></td></tr></table></body></html>'
-  const text = [`Botanica daily pickup, ${longDate(d.today)}`, '', `Yesterday (${shortDay(d.yday)}): ${d.yPick.bookings} bookings, ${d.yPick.nights} nights, ${usd(d.yPick.revenue)}, ADR ${d.yPick.adr == null ? '—' : usd(d.yPick.adr)}`]
+  const text = [`Botanica daily pickup, ${longDate(d.today)}`, '', `Yesterday (${shortDay(d.yday)}): ${d.yPick.bookings} bookings, ${d.yPick.nights} nights, ${usd(d.yPick.revenue)}, ADR incl. cleaning ${d.yPick.adr == null ? '—' : usd(d.yPick.adr)}`]
     .concat(d.yRows.map(r => `  ${r.room}  ${r.dates}  ${r.nights} nights  ${usd(r.nightly)}/night  ${usd(r.total)}`))
-    .concat([`Cancellations: ${d.cxl.bookings} bookings, ${d.cxl.nights} nights`, '', `Last 7 days: ${d.week.bookings} bookings, ${d.week.nights} nights, ${usd(d.week.revenue)}, ADR ${d.week.adr == null ? '—' : usd(d.week.adr)}`].concat(weekNote ? [weekNote] : []))
-    .concat(['', 'On the books:'], d.otb.map(o => `  ${o.label}: ${o.nights} nights, ADR ${o.adr == null ? '—' : usd(o.adr)}, ${usd(o.revenue)}, share ${o.share == null ? '—' : pct(o.share)}`))
+    .concat([`Cancellations: ${d.cxl.bookings} bookings, ${d.cxl.nights} nights`, '', `Last 7 days: ${d.week.bookings} bookings, ${d.week.nights} nights, ${usd(d.week.revenue)}, ADR incl. cleaning ${d.week.adr == null ? '—' : usd(d.week.adr)}`].concat(weekNote ? [weekNote] : []))
+    .concat(['', 'On the books:'], d.otb.map(o => `  ${o.label}: ${o.nights} nights, ADR incl. cleaning ${o.adr == null ? '—' : usd(o.adr)}, ${usd(o.revenue)}, share ${o.share == null ? '—' : pct(o.share)}`))
     .concat(['', 'Botanica report: ' + d.link, '', ...notes, '', 'Jon McGill · Stay Hospitality']).join('\n')
   return { subject: `Botanica daily pickup · ${shortDay(d.today).replace(/^\w+ /, '')}`, html, text }
 }
