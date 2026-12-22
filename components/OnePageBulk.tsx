@@ -21,7 +21,9 @@ async function j(url: string, init?: RequestInit) {
   return b
 }
 
-export function OnePageBulk({ market, onSwitchMarket, preselect, date }: { market: string; onSwitchMarket?: (boardMarket: string) => void; preselect?: string[]; date?: string }) {
+/** `onStaged` (the /ops preview, ops desk audit 12-22): Confirm STAGES the tasks (/api/ops-v3/add, Push sends them)
+ *  instead of creating them in Breezeway at once. /plan passes nothing and keeps the direct create with its Undo. */
+export function OnePageBulk({ market, onSwitchMarket, preselect, date, onStaged }: { market: string; onSwitchMarket?: (boardMarket: string) => void; preselect?: string[]; date?: string; onStaged?: () => void }) {
   const [units, setUnits] = useState<Unit[] | null>(null)
   const [presets, setPresets] = useState<BulkPreset[]>([])
   const [people, setPeople] = useState<Person[]>([])
@@ -133,6 +135,16 @@ export function OnePageBulk({ market, onSwitchMarket, preselect, date }: { marke
     if (!ids.length) return
     setBusy('confirm'); setErr('')
     try {
+      if (onStaged) {
+        // The guard check above was shown and confirmed, so its "check" units go in with confirm. Push sends them.
+        const who = task.assigneeId ? people.find(x => x.id === task.assigneeId)?.name || '' : ''
+        const b = await j('/api/ops-v3/add', { method: 'POST', body: JSON.stringify({ ...task, priority: 'normal', listingIds: ids, assignee: who, confirm: true }) })
+        const st: any[] = b.staged || [], bl: any[] = b.blocked || []
+        setDone({ text: st.length + ' staged · Push to send' + (bl.length ? ' · ' + bl.length + ' not staged (' + bl.slice(0, 3).map(f => f.unit + ': ' + f.reason).join(', ') + ')' : ''), runId: null })
+        setChecks(null); setPanel(''); setSel({})
+        if (st.length) onStaged()
+        setBusy(''); return
+      }
       const b = await j('/api/one-page/bulk-create', { method: 'POST', body: JSON.stringify({ ...task, priority: 'normal', listingIds: ids }) })
       const res: any[] = b.results || []
       const made = res.filter(r => r.ok).length, skipped = res.filter(r => r.skipped).length, failed = res.filter(r => r.error)
@@ -217,7 +229,7 @@ export function OnePageBulk({ market, onSwitchMarket, preselect, date }: { marke
                   : <button onClick={() => findEligible(task)} disabled={!task.name.trim()} className={btn + ' border border-line disabled:opacity-50'} style={{ color: NAVY }}>Find eligible units</button>)
                 : !checks
                 ? <button onClick={check} disabled={!task.name.trim() || !!busy} className={btn + ' text-white disabled:opacity-50'} style={{ background: NAVY }}>{busy === 'check' ? 'Checking…' : 'Check ' + chosen.length + ' unit' + (chosen.length === 1 ? '' : 's')}</button>
-                : <button onClick={confirm} disabled={!!busy || !ready} className={btn + ' text-white disabled:opacity-50'} style={{ background: NAVY }}>{busy === 'confirm' ? 'Creating…' : 'Confirm ' + ready}</button>}
+                : <button onClick={confirm} disabled={!!busy || !ready} className={btn + ' text-white disabled:opacity-50'} style={{ background: NAVY }}>{busy === 'confirm' ? (onStaged ? 'Staging…' : 'Creating…') : (onStaged ? 'Stage ' : 'Confirm ') + ready}</button>}
               <button onClick={() => { setPanel(''); setChecks(null) }} className={btn + ' border border-line text-slate-600'}>Cancel</button>
               {aiNote ? <p className="basis-full text-[11.5px] text-slate-600">{aiNote}</p> : null}
               {summary ? <p className="basis-full text-[12px] text-slate-600" aria-live="polite">{summary}{why.length ? <> · <button onClick={() => setShowWhy(v => !v)} className="font-semibold hover:underline" style={{ color: NAVY }} title={why.join('\n')}>{showWhy ? 'Hide units' : 'Which units'}</button></> : null}</p> : null}

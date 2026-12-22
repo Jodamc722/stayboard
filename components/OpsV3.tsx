@@ -12,7 +12,7 @@ import { CrewCard } from '@/components/OpsV3Board'
 import { OpsDeskToday, RoutinesWeek } from '@/components/OpsDeskToday'
 import { DashColumn } from '@/components/OnePageDash'
 import { kpiWeek } from '@/lib/one-page-dash-rules'
-import { NAVY, SAND, SLATE, RED, getJson, todayET, LABEL, Box, useDay, useStage } from '@/components/ops-v3-ui'
+import { NAVY, SAND, SLATE, RED, getJson, todayET, LABEL, Box, useDay, useStage, StageNote } from '@/components/ops-v3-ui'
 import { inspOrder, arrivalWord, isClean, type V3Tile, type V3Person } from '@/lib/ops-v3-rules'
 
 // SPEED (audit 12-21, C): the other tabs load only when opened (ScheduleBoard alone is ~1,900 lines).
@@ -98,7 +98,7 @@ export function OpsV3() {
       </div>
 
       {tab === 'today' && <OpsDeskToday day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />}
-      {tab === 'week' && <div className="flex flex-col gap-4"><RoutinesWeek api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} />)}</div>}
+      {tab === 'week' && <div className="flex flex-col gap-4"><RoutinesWeek api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} onStaged={onStaged} />)}</div>}
       {tab === 'maintenance' && <div className="flex flex-col gap-4"><Maintenance day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />{perDesk(d => <DeskUpkeep key={d} market={d} />)}</div>}
       {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
@@ -110,7 +110,7 @@ export function OpsV3() {
         </div>
         {adding ? <ScheduleAdd key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} onClose={() => setAdding(false)} /> : null}
         {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
-        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
+        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} onStaged={onStaged} /> : <OnePageByProperty key={d} market={d} ops={{ onStaged, refresh: pushed }} />)}
       </div>}
       {tab === 'inspections' && <div className="flex flex-col gap-3">
         <InspectionsDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} />
@@ -161,6 +161,7 @@ function InspectionsDay({ api, markets, date, onStaged }: { api: string; markets
           </select> : null}
           <a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-lg border px-3 text-[12.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Open</a>
           <span className="w-[86px] text-right text-[12px]" style={{ color: tag.color, fontWeight: tag.bold ? 700 : 600 }}>{wait && state !== 'late' ? 'Waiting on clean' : tag.label}</span>
+          {c && st && st.state !== 'staged' && st.state !== 'busy' ? <div className="basis-full"><StageNote st={st} onAnyway={() => give(c.id, st.person, true)} /></div> : null}
         </li>
       })}</ul>}
       {done.length ? <div className="border-t border-line pt-2">
