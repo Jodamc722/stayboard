@@ -58,6 +58,18 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
   const moves = useMemo(() => (stays ? suggestMoves(tasks, stays, rows, shiftMin, label, done) : []), [tasks, stays, rows, shiftMin, done])
   const strip = useMemo(() => (stays ? kpiStrip(rows, tasks, stays, shiftMin) : null), [rows, tasks, stays, shiftMin])
   const brief = useMemo(() => (stays ? briefToday(tasks as (LTask & { guestReported?: boolean })[], stays, label) : null), [tasks, stays])
+  // CLOCKED BY PERSON ID (ops desk audit 12-22): the dash's team table is keyed by first name, so two cleaners named
+  // Maria read each other's hours. Each row's Breezeway id goes to /api/ops-v3/lanes (person_xref -> Homebase).
+  const [byId, setById] = useState<Record<string, number | null> | null>(null)
+  const idKey = rows.map(r => r.person + ':' + (typeof idOf(r.person) === 'number' ? idOf(r.person) : '')).join(',')
+  useEffect(() => {
+    if (!idKey) return
+    let live = true
+    fetch('/api/ops-v3/lanes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date, people: rows.map(r => { const i = idOf(r.person); return { name: r.person, id: typeof i === 'number' ? i : null } }) }) })
+      .then(x => (x.ok ? x.json() : null)).catch(() => null)
+      .then(j => { if (!live || !j?.ok) return; const m: Record<string, number | null> = {}; for (const [k, v] of Object.entries(j.people || {}) as [string, { clockedMin: number | null }][]) m[k] = v.clockedMin == null ? null : Math.round(v.clockedMin / 6) / 10; setById(m) })
+    return () => { live = false }
+  }, [idKey, date]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (cc === false || stays === false) return <Box><p className="text-[13px] text-slate-600">Could not read the day. Try again in a minute.</p></Box>
   if (!cc || !stays || !strip || !brief) return <Box><p className="text-[13px] text-slate-400">Loading the day…</p></Box>
@@ -117,7 +129,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
           </div>
 
           <div className="mt-3 hidden grid-cols-[150px_1fr_150px] gap-3 border-b border-line pb-1.5 text-[12px] sm:grid" style={{ color: SLATE }}><span>Cleaner</span><span>Their day, in order</span><span className="text-right">KPI budget h · clocked</span></div>
-          {rows.length ? <ul className="flex flex-col">{rows.map(r => <CleanerRow key={r.person} r={r} shiftMin={shiftMin} clocked={today[first(r.person)]} staged={staged} adding={adding === r.person} onAdd={() => setAdding(adding === r.person ? null : r.person)}>
+          {rows.length ? <ul className="flex flex-col">{rows.map(r => <CleanerRow key={r.person} r={r} shiftMin={shiftMin} clocked={byId && r.person in byId ? byId[r.person] : today[first(r.person)]} staged={staged} adding={adding === r.person} onAdd={() => setAdding(adding === r.person ? null : r.person)}>
             {adding === r.person ? <OpsAddTasks desks={desks} date={date} people={cleaners} startPerson={r.person} shiftMin={shiftMin} idOf={idOf} onStaged={onStaged} onClose={() => setAdding(null)} kpiNow={p => rows.find(x => x.person === p)?.kpiMin ?? 0} /> : null}
           </CleanerRow>)}</ul> : <p className="py-3 text-[12.5px]" style={{ color: SLATE }}>Nobody on shift holds work in this market on this day.</p>}
 
