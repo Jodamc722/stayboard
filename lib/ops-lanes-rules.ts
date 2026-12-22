@@ -70,3 +70,37 @@ export function laneNames(onShift: string[], holding: string[], info: Record<str
 export function groupLanes<R extends { p: string; group: LaneGroup }>(rows: R[]): { k: LaneGroup; label: string; rows: R[] }[] {
   return LANE_GROUPS.map(g => ({ ...g, rows: rows.filter(r => r.group === g.k).sort((a, b) => a.p.localeCompare(b.p)) })).filter(g => g.rows.length)
 }
+
+// ---- What Push will send, drawn on the lanes (piece 1: "the screen = what Push sends") ----
+export type StagedView = {
+  moves: { taskId: string; ids: number[]; date: string; time: string; cancel: boolean }[]
+  deps: { listingId: string; date: string; ids: number[] }[]
+  creates: { key: string; listingId: string; unit: string; name: string; department: string; date: string; assigneeId: number | null }[]
+}
+export type Pending = 'move' | 'cancel' | 'new'
+type OT = { id: string; kind: string; listingId: string | null; assignees: string[]; assigneeIds?: number[]; done: boolean }
+/**
+ * The day's tasks with the staged changes on top: a staged move puts the task on its new people (and off this day if
+ * its day changed); a staged departure pick (the Scheduler's row) does the same for that unit's clean; a staged cancel
+ * stays where it is, marked; a staged new task joins. `nameOf` turns a Breezeway id into the name the lanes use.
+ * Done tasks are never changed (Push skips them too).
+ */
+export function applyStaged<T extends OT>(tasks: T[], st: StagedView | null, day: string, nameOf: (id: number) => string | null,
+  mkNew: (c: StagedView['creates'][number]) => T): (T & { pending?: Pending })[] {
+  if (!st) return tasks
+  const mv = new Map(st.moves.map(m => [m.taskId, m]))
+  const dep = new Map(st.deps.filter(d => d.date === day).map(d => [d.listingId, d]))
+  const named = (t: T, ids: number[]) => ids.map((id, i) => nameOf(id) || (t.assigneeIds && t.assigneeIds.indexOf(id) >= 0 ? t.assignees[t.assigneeIds.indexOf(id)] : null) || 'Someone ' + (i + 1))
+  const out: (T & { pending?: Pending })[] = []
+  for (const t of tasks) {
+    if (t.done) { out.push(t); continue }
+    const m = mv.get(t.id)
+    if (m?.cancel) { out.push({ ...t, pending: 'cancel' }); continue }
+    if (m) { if (m.date !== day) continue; out.push({ ...t, assigneeIds: m.ids, assignees: named(t, m.ids), pending: 'move' }); continue }
+    const d = t.kind === 'departures' && t.listingId ? dep.get(t.listingId) : undefined
+    if (d) { out.push({ ...t, assigneeIds: d.ids, assignees: named(t, d.ids), pending: 'move' }); continue }
+    out.push(t)
+  }
+  for (const c of st.creates) if (c.date === day) out.push({ ...mkNew(c), pending: 'new' })
+  return out
+}
