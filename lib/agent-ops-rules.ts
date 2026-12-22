@@ -20,7 +20,7 @@ export type CleanArgs =
   | { op: 'slack_update'; channel: string; ts: string; threadTs: string | null; text: string; agent: string }
   | { op: 'slack_delete'; channel: string; ts: string; threadTs: string | null; agent: string | null }
   | { op: 'garden_status'; room: string; from: string; to: string }
-  | { op: 'garden_member'; email: string; gardenRole: string; name: string }
+  | { op: 'garden_member'; email: string; gardenRole: string; name: string; resend?: boolean }
   | { op: 'guidebook_retag'; bookId: string }
   | { op: 'bz_task'; homeId: number; department: BzDept; name: string; description: string; scheduledDate: string; priority: BzPriority; assigneeIds: number[]; dueDate?: string; /** the Guesty listing, when the Breezeway home is not known yet (homeId 0): the runner finds it, live if the mirror lacks it */ listingId?: string }
   | { op: 'guesty_listing_create' } & GlArgs
@@ -566,7 +566,10 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!/^[^@\s]{1,64}@[^@\s]{1,100}\.[a-z]{2,}$/i.test(email)) return { ok: false, error: 'email is missing or malformed' }
       if (AGENT_GARDEN_ROLES.indexOf(gardenRole) < 0) return { ok: false, error: `gardenRole must be one of ${AGENT_GARDEN_ROLES.join(', ')}` }
       if (name.length > 80 || /[<>]/.test(name)) return { ok: false, error: 'name is over 80 characters or has < >' }
-      return { ok: true, args: { op, email, gardenRole, name } }
+      // RESEND (Eve 12-14, Margaux never signed in): an existing hotel login gets a fresh one-time sign-in email. Nothing
+      // else changes (the role is only checked against the login), and a new login is never made this way.
+      if (o.resend != null && typeof o.resend !== 'boolean') return { ok: false, error: 'resend must be true or false' }
+      return { ok: true, args: { op, email, gardenRole, name, ...(o.resend === true ? { resend: true } : {}) } }
     }
     case 'guidebook_retag': {
       // Re-tag one book's photos with the split text tags (Lucy 12-11). Only sections._photoMeta changes; the words never do.
