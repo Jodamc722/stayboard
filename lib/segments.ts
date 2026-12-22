@@ -37,7 +37,8 @@ const BUILDINGS: BuildingDef[] = [
   { label: 'Elser', market: 'Miami', lux: true, re: /\belser\b/ },
   { label: 'Nomad', market: 'Miami', lux: true, re: /\bnomad\b/ },
   { label: 'District 225', market: 'Miami', lux: true, re: /\bdistrict\s*-?\s*225\b|\bdist\s*-?\s*225\b|\bdistrict225\b/ },
-  { label: 'Park Towers', market: 'Miami', vendor: true, re: /\bpark\s*towers?\b|\bpt\b/ },
+  // In house since 2026-12-22 (Jon: "park towers is done in house right now").
+  { label: 'Park Towers', market: 'Miami', re: /\bpark\s*towers?\b|\bpt\b/ },
   { label: 'Miami House', market: 'Miami', re: /\bmiami\s*house\b/ },
   { label: 'Icon', market: 'Miami', re: /\bicon\b/ },
   // ── Broward ───────────────────────────────────────────────────────────────

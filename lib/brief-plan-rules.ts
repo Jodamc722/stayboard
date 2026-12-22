@@ -231,7 +231,8 @@ export function planEmailHtml(p: Plan): string {
 // ours (Jon, 2026-12-07: "We do them inhouse now"). Anything else is left to the caller.
 export function guessMarket(unit: any): string {
   const u = String(unit || '')
-  if (/botanica|amrit|\bPT\b|park tower/i.test(u)) return 'Vendor'
+  if (/botanica|amrit/i.test(u)) return 'Vendor'
+  if (/\bPT\b|park tower/i.test(u)) return 'Miami'   // in house since 2026-12-22
   if (/capri|luc[e]+rne|lucenre|surfside|boynton/i.test(u)) return 'North'
   if (/salato/i.test(u)) return 'Broward'
   return ''
