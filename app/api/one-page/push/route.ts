@@ -157,7 +157,8 @@ export async function POST(req: Request) {
   for (const id of sent) { const cur = now[id], was = batch.find(x => x.taskId === id); if (cur && was && cur.at === was.at) delete now[id] }
   const s1 = await setSetting(DESK_STAGED_KEY, now, by || null)
   const tried = batch.length + deps.length + creates.length
-  const entry = { at: new Date().toISOString(), by, market, tried, pushed: sent.length, failed: failed.length }
+  // Names were masked when the failure was recorded (safeName); the log keeps the reason per task (ops desk audit 12-22).
+  const entry = { at: new Date().toISOString(), by, market, tried, pushed: sent.length, failed: failed.length, fails: failed }
   const log = logPush(await getSettingFresh<unknown>(DESK_PUSH_LOG_KEY, null).catch(() => null), entry)
   await setSetting(DESK_PUSH_LOG_KEY, log, by || null)
   if (sent.length) bustBoards()

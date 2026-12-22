@@ -19,7 +19,10 @@ export type StagedEntry = {
   taskId: string; listingId: string | null; name: string; kind: string; market: string
   before: StageState; after: StageState; names: string[]; by: string; at: string
 }
-export type PushLogEntry = { at: string; by: string; market: string; tried: number; pushed: number; failed: number }
+/** `fails`: the reason for each task that did not go (ops desk audit 12-22: the counts alone lost why), at most PUSH_FAIL_CAP. */
+export type PushFail = { taskId: string; name: string; reason: string }
+export const PUSH_FAIL_CAP = 20
+export type PushLogEntry = { at: string; by: string; market: string; tried: number; pushed: number; failed: number; fails?: PushFail[] }
 
 const sameSet = (a: number[], b: number[]) => a.length === b.length && a.every(x => b.includes(x))
 const YMD = /^\d{4}-\d{2}-\d{2}$/
@@ -80,7 +83,8 @@ export function pushBatch(store: Record<string, StagedEntry>, market: string, ta
 /** Add one push to the log (newest first, capped). */
 export function logPush(log: unknown, e: PushLogEntry, cap = DESK_PUSH_LOG_CAP): PushLogEntry[] {
   const cur = Array.isArray(log) ? log.filter(x => x && typeof x === 'object' && typeof x.at === 'string') as PushLogEntry[] : []
-  return [e, ...cur].slice(0, cap)
+  const fails = (e.fails || []).slice(0, PUSH_FAIL_CAP).map(f => ({ taskId: String(f.taskId).slice(0, 80), name: String(f.name).slice(0, 120), reason: String(f.reason).slice(0, 200) }))
+  return [{ ...e, ...(fails.length ? { fails } : { fails: undefined }) }, ...cur].slice(0, cap)
 }
 
 /** The stamp under the Push button: "Last push 3:12 PM by Ana · 14 of 15 in Breezeway". */

@@ -485,7 +485,9 @@ function sinceFilter(iso: string): string {
 // raw.guestsCount / raw.numberOfGuests (guestSplit, the registration notices, the Salato verify
 // board, the occupancy export) was reading a field the pull never asked for, so adults and children
 // were blank on every row. Rows pick them up on their next pull; the bookings export can backfill.
-const FIELDS = encodeURIComponent('status guest listing checkIn checkOut checkInDateLocalized checkOutDateLocalized nightsCount guestsCount numberOfGuests money source customFields confirmationCode createdAt lastUpdatedAt note tags')
+// plannedArrival + plannedDeparture (2026-12-22, ops desk audit): the guest's expected check-in/out times, read-only, so
+// we can measure how often they are filled before the desk uses them. Nothing reads them yet.
+const FIELDS = encodeURIComponent('status guest listing checkIn checkOut checkInDateLocalized checkOutDateLocalized nightsCount guestsCount numberOfGuests money source customFields confirmationCode createdAt lastUpdatedAt note tags plannedArrival plannedDeparture')
 
 /**
  * Targeted re-pull: refresh specific reservations from Guesty RIGHT NOW (folio edits, fee
