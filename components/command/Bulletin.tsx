@@ -18,14 +18,15 @@
 //                 reviews, announcements — with reactions
 // Rules: lib/bulletin.ts. Data: /api/command/bulletin (+ /stats), /api/command/scoreboard,
 // /api/eve/review (plans), the day already loaded (d.tiles).
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Trash2, X, Check, Loader2, ChevronLeft, ChevronRight, Pin, ImagePlus, Crop } from 'lucide-react'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import type { CommandDay } from '@/lib/command-day'
 import { TODAY_URL, type TodayRes } from './BulletinSections'
 import { Screensaver } from './Screensaver'
+import { BulletinV3 } from './BulletinV3'
 import { IDLE_KEY, IDLE_AFTER_MIN, idleMinutes } from '@/lib/bulletin-saver'
-import { changeText, type Lang } from '@/lib/bulletin-today'
+import type { Lang } from '@/lib/bulletin-today'
 import { KINDS, REACTIONS, MAX_PHOTOS, DEFAULT_FRAME, dueState, type Frame, type Post, type PostKind, type ReviewRef } from '@/lib/bulletin'
 
 export const BULLETIN_URL = '/api/command/bulletin'
@@ -104,34 +105,7 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
     catch (e: any) { setErr(e?.message || String(e)) }
   }, [q.data])
 
-  // ── the band's one rotating line: a guest quote, an auto shout-out, a birthday, a new hire, a leader post
-  const lines = useMemo(() => {
-    const out: { key: string; text: string }[] = []
-    const posts = (data?.posts || []).filter(p => p.kind !== 'reminder')
-    for (const p of posts.filter(p => p.pinned || p.kind === 'eotm').slice(0, 2)) out.push({ key: 'p:' + p.id, text: postLine(p) })
-    for (const b of (t?.birthdays || []).filter(b => b.inDays === 0)) out.push({ key: 'b:' + b.name, text: (lang === 'es' ? '🎂 Feliz cumpleaños, ' : '🎂 Happy birthday, ') + b.name })
-    if (t?.hires?.length) out.push({ key: 'h', text: (lang === 'es' ? '👋 Bienvenidos: ' : '👋 Welcome to the team: ') + t.hires.map(h => h.name).join(', ') })
-    for (const n of (t?.named || []).slice(0, 2)) out.push({ key: 'n:' + n.who + n.unit, text: (lang === 'es' ? 'Un huésped mencionó a ' + n.who : n.who + ' got a shout-out in a 5★ review') + ' · ' + n.unit })
-    for (const l of (t?.love || []).slice(0, 4)) out.push({ key: 'l:' + l.id, text: '“' + l.quote + '” — ' + l.guest + ', ' + l.unit })
-    for (const p of posts.filter(p => !p.pinned && p.kind !== 'eotm').slice(0, 3)) out.push({ key: 'p:' + p.id, text: postLine(p) })
-    if (!out.length && data?.quote?.q) out.push({ key: 'q', text: '“' + data.quote.q + '” — ' + data.quote.a })
-    return out
-  }, [data, t, lang])
-  const [paused, setPaused] = useState(false)
-  const [tick, setTick] = useState(0)
-  useEffect(() => { if (paused || lines.length < 2) return; const id = setInterval(() => setTick(n => n + 1), 10_000); return () => clearInterval(id) }, [paused, lines.length])
-  const line = lines.length ? lines[tick % lines.length] : null
-
-  const num = (v: ReactNode, label: string) => (
-    <div className="min-w-0 shrink-0">
-      <div className="lh-display text-[24px] leading-none text-ink tabular-nums">{v}</div>
-      <div className="text-[11px] text-muted mt-1 truncate">{label}</div>
-    </div>
-  )
   const es = lang === 'es'
-  const third = t?.band?.five
-    ? num(<>{t.band.five.now}<span className="text-[12px] text-muted font-sans"> {changeText(t.band.five.now, t.band.five.prev, lang).split(' ')[0]}</span></>, es ? '5★ esta semana' : '5★ this week')
-    : num(t ? t.band.answered : '–', es ? 'chats respondidos hoy' : 'guest chats answered today')
   const me = data?.me || '', canPost = !!data?.canPost
   const shown = (data?.posts || []).filter(p => p.kind !== 'quote')
   const reminders = data?.haveTo || []
@@ -168,33 +142,10 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   const ctl = 'inline-flex items-center gap-1.5 rounded-lg px-2.5 h-8 text-[12.5px] font-medium text-muted hover:text-ink hover:bg-app whitespace-nowrap'
   return (
     <div>
-      <div
-        onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}
-        className="w-full rounded-2xl border border-line bg-white px-4 py-3.5 sm:px-5 sm:py-4 flex flex-wrap items-center gap-x-8 gap-y-3">
-        <div className="order-1 shrink-0 flex items-baseline gap-2.5">
-          <span className="lh-display text-[22px] leading-none text-ink">Bulletin</span>
-          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-muted"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden />{es ? 'Hoy, en vivo' : 'Today, live'}</span>
-        </div>
-        <div className="order-3 xl:order-2 basis-full xl:basis-0 grow min-w-0 flex flex-wrap sm:flex-nowrap items-center gap-x-8 gap-y-3">
-          <div className="flex items-center gap-7 sm:gap-8 shrink-0">
-            {num(t ? <>{t.band.cleans.done}<span className="text-muted text-[15px]"> / {t.band.cleans.due}</span></> : '–', es ? 'limpiezas hoy' : 'cleans done today')}
-            {num(t ? t.band.issuesOpen : '–', es ? 'problemas abiertos' : 'guest issues open')}
-            {third}
-          </div>
-          <div className="basis-full sm:basis-auto flex-1 min-w-0 sm:border-l sm:border-line sm:pl-8 text-[13.5px] leading-snug text-ink/80 line-clamp-2 sm:line-clamp-1" aria-live="polite">
-            {line ? <span key={line.key} className="lh-fade">{line.text}</span> : null}
-          </div>
-        </div>
-        <div className="order-2 xl:order-3 ml-auto flex items-center gap-0.5 -mr-1.5">
-          <label className="inline-flex items-center gap-1.5 px-2 h-8 text-[12px] text-muted cursor-pointer hover:text-ink" title={es ? 'Abrir el protector solo tras ' + IDLE_AFTER_MIN + ' min sin actividad en Hoy' : 'Start the screensaver by itself after ' + IDLE_AFTER_MIN + ' minutes with no activity on Today'}>
-            <input type="checkbox" checked={idleMin > 0} onChange={e => pickIdle(e.target.checked)} className="accent-ink" />
-            {es ? 'Auto' : 'Auto-start'}
-          </label>
-          <button type="button" onClick={() => startSaver(true)} className={ctl + ' !text-ink border border-line hover:border-ink/40 hover:!bg-white'} title={es ? 'Abrir el protector de pantalla a pantalla completa' : 'Open the screensaver, full screen'}>{es ? 'Protector' : 'Screensaver'}<span className="hidden sm:inline">{es ? '' : ' mode'}</span></button>
-          {canPost && <button type="button" onClick={() => setPosting(p => !p)} aria-expanded={posting} className={ctl + (posting ? ' !text-ink bg-app' : '')}>{es ? 'Publicar' : 'Post'}</button>}
-          {canPost && <button type="button" onClick={openLive} title="Open Live in its own window, for a second screen" className={ctl}>Live</button>}
-        </div>
-      </div>
+      {/* BULLETIN v3 (Jon 2026-12-21): KPIs, alerts and one highlight replace the band; screensaver, Live and
+          Auto-start moved into its ··· menu. Posting and the screensaver are unchanged below. */}
+      <BulletinV3 today={t} posts={data?.posts || []} canPost={canPost} posting={posting} onPost={() => setPosting(x => !x)}
+        onSaver={() => startSaver(true)} onLive={openLive} autoStart={idleMin > 0} onAutoStart={pickIdle} />
 
       {/* LEADER POSTING, BACK UNDER THE BAND (no pop-up any more): the composer and the posts, inline. */}
       {posting && canPost && data && (

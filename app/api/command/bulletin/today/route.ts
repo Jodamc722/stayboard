@@ -91,7 +91,7 @@ async function build(today: string) {
   const staff = ((staffR.data || []) as any[]).filter(s => s.active !== false)
   const idx = firstNameIndex(staff)
   const fresh21 = five.filter(r => at(r) >= Date.parse(d21) && String(r.content || '').trim().length >= 30)
-  const named: { who: string; unit: string; quote: string }[] = []
+  const named: { who: string; unit: string; quote: string; guest: string }[] = []
   const love: { id: string; quote: string; guest: string; unit: string; channel: string; date: string }[] = []
   for (const r of fresh21) {
     // Security (12-10): the house scrubber too, which catches "door 4821"-style codes cleanQuote misses.
@@ -100,7 +100,7 @@ async function build(today: string) {
     if (!q) continue
     const unit = unitName[String(r.listing_id)] || 'a Stay home'
     if (love.length < 12) love.push({ id: String(r.id), quote: q, guest: guestFirst(r.guest_name), unit, channel: String(r.channel || '').replace(/\b\w/g, c => c.toUpperCase()), date: String(r.created_at).slice(0, 10) })
-    for (const c of namedIn(String(r.content || ''), idx)) if (named.length < 8 && !named.some(n => n.who === c.who && n.unit === unit)) named.push({ who: c.who, unit, quote: wall(r.content, 140) })
+    for (const c of namedIn(String(r.content || ''), idx)) if (named.length < 8 && !named.some(n => n.who === c.who && n.unit === unit)) named.push({ who: c.who, unit, quote: wall(r.content, 140), guest: guestFirst(r.guest_name) })
   }
 
   // v2 reviews scene (spec PR A item 4): 30-day average by Guesty's own date, buildings with 8+ reviews, one fresh 5★ quote.
