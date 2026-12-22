@@ -99,6 +99,9 @@ export function firstItems(description: string | null | undefined): { first: str
   const parts = s.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i).map(x => x.replace(/^(?:a|an|the|some|more|additional|extra|new)\s+/i, '').trim()).filter(x => x && x.length <= 40)
   if (!parts.length) return null
   s = parts[0]
+  // GUEST DATA GUARD (Vic 591): the description is free text and command-center serves every schedule:view user. No digits
+  // (phones, codes), no '@' or links, and no capitalised word after the first (a person's name): else no short name at all.
+  if (/[\d@]|http|www\./i.test(s) || s.split(/\s+/).slice(1).some(w => /^[A-Z]/.test(w))) return null
   return { first: s.charAt(0).toUpperCase() + s.slice(1), more: parts.length - 1 }
 }
 /** "Guest request · Towels and 2 more" (or the name as it was). */
