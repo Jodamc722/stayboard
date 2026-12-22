@@ -933,6 +933,16 @@ async function refStates(refs: SlackRef[]): Promise<Record<string, RefState>> {
         out[key] = t ? (isDoneStatus('bz_task', t.status, { finishedAt: t.finished_at }) ? 'done' : 'open') : 'unknown'
         return
       }
+      if (r.kind === 'reservation') {
+        // Agents name a booking by its CONFIRMATION CODE (HM…), not the Guesty object id, so match either (12-22: every
+        // post with a code was held as "could not check"). Several rows for one code: done only when all are done.
+        const id = String(r.id || '')
+        let { data, error } = await db.from('guesty_reservations').select('status').eq('id', id).limit(5)
+        if (!error && !(data || []).length && /^[A-Za-z0-9-]{4,40}$/.test(id)) ({ data, error } = await db.from('guesty_reservations').select('status').eq('confirmation_code', id).limit(5))
+        if (error || !(data || []).length) { out[key] = 'unknown'; return }
+        out[key] = (data as any[]).every(x => isDoneStatus('reservation', x.status)) ? 'done' : 'open'
+        return
+      }
       const table = r.kind === 'glitch' ? 'glitches' : r.kind === 'claim' ? 'claims' : 'guesty_reservations'
       const col = r.kind === 'claim' ? 'stage' : 'status'
       const { data, error } = await db.from(table).select(col).eq('id', r.id).maybeSingle()
