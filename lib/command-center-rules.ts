@@ -34,6 +34,9 @@ export type CcTask = {
   finishedAt?: string | null
   /** The newest team NOTE on the Breezeway task (lib/one-page-today-rules noteOf; codes masked). */
   note?: string
+  /** A "... multiple items" guest task's short name: "Guest request · Towels and 2 more" (lib/ops-today-rules multiName; codes
+   *  masked). Only /ops shows it (Mia 12-21); /plan keeps `name`. */
+  shortName?: string
 }
 export type CcLane = { person: string; market: string; onShift: boolean; shift: string; tasks: CcTask[]; flag: string }
 export type CcFilter = { market: string; person: string; kind: string }

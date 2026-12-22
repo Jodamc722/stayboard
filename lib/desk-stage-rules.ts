@@ -20,6 +20,8 @@ export type StageState = { date: string; ids: number[]; time: string }
 export type StagedEntry = {
   taskId: string; listingId: string | null; name: string; kind: string; market: string
   before: StageState; after: StageState; names: string[]; by: string; at: string; op?: 'cancel'
+  /** A team move that took the place of the owner's staged cancel (Vic 589): the owner's board says so. */
+  replacedCancel?: boolean
 }
 /** `fails`: the reason for each task that did not go (ops desk audit 12-22: the counts alone lost why), at most PUSH_FAIL_CAP. */
 export type PushFail = { taskId: string; name: string; reason: string }
@@ -39,7 +41,7 @@ export function readStaged(v: unknown): Record<string, StagedEntry> {
     const before = st(e.before), after = st(e.after)
     if (!before || !after) continue
     out[k] = { taskId: k, listingId: e.listingId ? String(e.listingId) : null, name: String(e.name || ''), kind: String(e.kind || ''), market: String(e.market || ''),
-      before, after, names: Array.isArray(e.names) ? e.names.map(String).slice(0, 3) : [], by: String(e.by || ''), at: String(e.at || ''), ...(e.op === 'cancel' ? { op: 'cancel' as const } : {}) }
+      before, after, names: Array.isArray(e.names) ? e.names.map(String).slice(0, 3) : [], by: String(e.by || ''), at: String(e.at || ''), ...(e.op === 'cancel' ? { op: 'cancel' as const } : {}), ...(e.replacedCancel === true && e.op !== 'cancel' ? { replacedCancel: true } : {}) }
   }
   return out
 }
@@ -66,6 +68,8 @@ export function stageChange(store: Record<string, StagedEntry>, x: { taskId: str
   const before = prev ? prev.before : x.mirror
   delete out[x.taskId]
   const entry: StagedEntry = { taskId: x.taskId, listingId: x.listingId, name: x.name, kind: x.kind, market: x.market, before, after: x.after, names: x.names.slice(0, 3), by: x.by, at: x.at }
+  // A move over a staged cancel replaces it (the move is what goes); the owner sees a hint, and it stays on later moves.
+  if (prev && (prev.op === 'cancel' || prev.replacedCancel)) entry.replacedCancel = true
   if (!Object.keys(patchOf(entry)).length) return { store: out, staged: false }
   const keys = Object.keys(out).sort((a, b) => out[a].at.localeCompare(out[b].at))
   for (const k of keys.slice(0, Math.max(0, keys.length - cap + 1))) delete out[k]

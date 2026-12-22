@@ -7,6 +7,7 @@
 import { extensionFlags } from '@/lib/extension-moves'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { noteOf } from '@/lib/one-page-today-rules'
+import { MULTI, multiName } from '@/lib/ops-today-rules'
 import { cleanText } from '@/lib/api-v1-text'
 import { NextRequest, NextResponse } from 'next/server'
 import { unstable_cache } from 'next/cache'
@@ -115,7 +116,7 @@ export async function GET(req: NextRequest) {
       const done = isDoneStatus(t.status, t.finished_at)
       // Vic rule: task names leaving the server go through noCodes(cleanText()) (titles like "change door code to ####").
       // guestReported: Customer Care made the task (Mia 12-18: guest issues belong in Needs you).
-      tasks.push({ id: str(t.id), name: noCodes(cleanText(str(t.name)) || '') || 'Task', guestReported: /customer care/i.test(str(t.cby)), note: noCodes(cleanText(noteOf(t.dsc)) || '') || undefined, kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
+      tasks.push({ id: str(t.id), name: noCodes(cleanText(str(t.name)) || '') || 'Task', guestReported: /customer care/i.test(str(t.cby)), note: noCodes(cleanText(noteOf(t.dsc)) || '') || undefined, ...(MULTI.test(str(t.name)) ? { shortName: noCodes(cleanText(multiName(str(t.name), str(t.dsc))) || '') || undefined } : {}), kind, unit: place.unit, building: place.building, market: place.market, listingId: lid || null,
         assignees: asg, status: str(t.status), done, started: !done && (!!t.started_at || /progress|start/i.test(str(t.status))),
         sameDay: kind === 'departures' && !!lid && arriving.has(lid), movedFrom: ext[str(t.id)]?.from || null, ai: !!made[str(t.id)], aiSource: made[str(t.id)] ? (AI_SOURCE_LABEL[made[str(t.id)]] || made[str(t.id)]) : null,
         offShift: shiftNames.length ? off : [], reportUrl: reportOk(kind) ? t.report_url || null : null,
