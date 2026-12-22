@@ -15,6 +15,7 @@ import {
 } from '@/lib/vault'
 import { snapshotVault } from '@/lib/vault-backup'
 import { pageRows } from '@/lib/db-page'
+import { BANK } from '@/lib/vault-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -99,13 +100,15 @@ export async function POST(req: NextRequest) {
         name = String((col as any).name)
       }
 
-      const { data: rows } = await db.from(ITEMS).select('id, owner_email, collection_id, title').in('id', ids).is('deleted_at', null)
+      const { data: rows } = await db.from(ITEMS).select('id, owner_email, collection_id, title, category').in('id', ids).is('deleted_at', null)
       const mineCols = await collectionsFor(me, access.accessRole, isSuperadmin(access.email))
       const allowed: string[] = []
       const refused: string[] = []
       for (const r of (rows || []) as any[]) {
         const owner = isSuperadmin(access.email) || String(r.owner_email || '').toLowerCase() === me.toLowerCase()
         const viaCol = r.collection_id ? mineCols.get(String(r.collection_id)) === 'manage' : false
+        // Bank details are shared by name only, never through a group vault.
+        if (target && r.category === BANK) { refused.push(String(r.title || r.id)); continue }
         if (owner || viaCol) allowed.push(String(r.id)); else refused.push(String(r.title || r.id))
       }
       if (!allowed.length) {
@@ -144,7 +147,7 @@ export async function POST(req: NextRequest) {
         }
         await logAccess({ itemId: null, email: me, action: 'grant', detail: who + ' → vault ' + (col as any).name, ip: ipOf(req) })
       } else {
-        const { error } = await db.from(COLLECTION_MEMBERS).delete().eq('collection_id', id).ilike('email', who)
+        const { error } = await db.from(COLLECTION_MEMBERS).delete().eq('collection_id', id).eq('email', who)
         if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
         await logAccess({ itemId: null, email: me, action: 'revoke', detail: who + ' ✕ vault ' + (col as any).name, ip: ipOf(req) })
       }

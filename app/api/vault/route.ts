@@ -13,6 +13,7 @@ import {
 } from '@/lib/vault'
 import { snapshotVault } from '@/lib/vault-backup'
 import { currentVaultCode } from '@/lib/shareAuth'
+import { BANK, BANK_HINT, bankTouched, cleanBank, looksLikeAccountNumber } from '@/lib/vault-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -143,6 +144,28 @@ export async function POST(req: NextRequest) {
   const title = trimmed(b.title, 160)
   if (!title) return NextResponse.json({ ok: false, error: 'Give it a name you would recognise in a year.' }, { status: 400 })
 
+  // BANK DETAILS (2026-12-22, lib/vault-rules): every field is sealed as one value, nothing typed is kept
+  // beside it, and the item is always private to its owner and the people named on it.
+  const isBank = trimmed(b.category, 40) === BANK
+  if (isBank) {
+    const va = await vaultAccessFor(me, isSuperadmin(access.email))
+    if (!va || !va.enabled) return NextResponse.json({ ok: false, error: 'You do not have vault access.' }, { status: 403 })
+    if (looksLikeAccountNumber(title)) return NextResponse.json({ ok: false, error: 'Keep numbers out of the name: it shows on the list. Something like "Operating account" is enough.' }, { status: 400 })
+    if (!vaultKeyReady()) return NextResponse.json({ ok: false, error: 'VAULT_KEY is not set on the server, so secrets cannot be stored yet.' }, { status: 503 })
+    const bank = cleanBank(b.bank)
+    if (!bank.ok) return NextResponse.json({ ok: false, error: bank.error }, { status: 400 })
+    try {
+      const { data, error } = await supabaseAdmin().from(ITEMS).insert({
+        kind: 'secret', category: BANK, title, tags: [], collection_id: null, owner_email: me, created_by: me,
+        secret_cipher: encryptSecret(JSON.stringify(bank.value)), secret_hint: BANK_HINT,
+      }).select('*').single()
+      if (error || !data) return NextResponse.json({ ok: false, error: 'Could not store that. Nothing was saved.' }, { status: 500 })
+      await logAccess({ itemId: (data as any).id, email: me, action: 'create', detail: 'bank details: ' + title, ip: ipOf(req) })
+      await snapshotVault('create', me)
+      return NextResponse.json({ ok: true, item: publicItem(data, 'manage') })
+    } catch { return NextResponse.json({ ok: false, error: 'Could not store that. Nothing was saved.' }, { status: 500 }) }
+  }
+
   const secret = typeof b.secret === 'string' ? b.secret : ''
   if (kind === 'secret' && !secret) return NextResponse.json({ ok: false, error: 'Nothing to store — type the code or password.' }, { status: 400 })
   if (secret && !vaultKeyReady()) {
@@ -195,13 +218,39 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const db = supabaseAdmin()
-    const { data: item } = await db.from(ITEMS).select('id, owner_email, collection_id, title').eq('id', id).is('deleted_at', null).maybeSingle()
+    const { data: item } = await db.from(ITEMS).select('id, owner_email, collection_id, title, category').eq('id', id).is('deleted_at', null).maybeSingle()
     if (!item) return NextResponse.json({ ok: false, error: 'That item no longer exists.' }, { status: 404 })
 
     const level = await accessFor(item as any, me, isSuperadmin(access.email), { accessRole: access.accessRole })
     if (level !== 'manage') {
       await logAccess({ itemId: id, email: me, action: 'denied', detail: 'edit', ip: ipOf(req) })
       return NextResponse.json({ ok: false, error: 'You cannot edit this item.' }, { status: 403 })
+    }
+
+    const wasBank = (item as any).category === BANK
+    if (b.category !== undefined && (trimmed(b.category, 40) === BANK) !== wasBank) {
+      return NextResponse.json({ ok: false, error: wasBank ? 'Bank details stay bank details. Delete this and add a new item instead.' : 'Add bank details as a new item, with the Add bank details button.' }, { status: 400 })
+    }
+    if (wasBank) {
+      // Only two things change on a bank item: its name, and the whole sealed value.
+      const p: any = { updated_at: new Date().toISOString() }
+      if (b.title !== undefined) {
+        const t = trimmed(b.title, 160)
+        if (!t) return NextResponse.json({ ok: false, error: 'Give it a name.' }, { status: 400 })
+        if (looksLikeAccountNumber(t)) return NextResponse.json({ ok: false, error: 'Keep numbers out of the name: it shows on the list.' }, { status: 400 })
+        p.title = t
+      }
+      if (bankTouched(b.bank)) {
+        if (!vaultKeyReady()) return NextResponse.json({ ok: false, error: 'VAULT_KEY is not set on the server.' }, { status: 503 })
+        const bank = cleanBank(b.bank)
+        if (!bank.ok) return NextResponse.json({ ok: false, error: bank.error }, { status: 400 })
+        p.secret_cipher = encryptSecret(JSON.stringify(bank.value)); p.secret_hint = BANK_HINT
+      }
+      const { data, error } = await db.from(ITEMS).update(p).eq('id', id).select('*').single()
+      if (error || !data) return NextResponse.json({ ok: false, error: 'Could not save. Nothing was changed.' }, { status: 500 })
+      await logAccess({ itemId: id, email: me, action: 'update', detail: Object.keys(p).filter(k => k !== 'updated_at').map(k => k === 'secret_cipher' ? 'bank details' : k).filter(k => k !== 'secret_hint').join(', ') || 'no change', ip: ipOf(req) })
+      await snapshotVault('update', me)
+      return NextResponse.json({ ok: true, item: publicItem(data, 'manage') })
     }
 
     const patch: any = { updated_at: new Date().toISOString() }

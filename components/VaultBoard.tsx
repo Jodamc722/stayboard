@@ -10,12 +10,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Loader2, Plus, Search, Trash2, X, Check, AlertTriangle, Eye, EyeOff, Copy, Download,
   Upload, Users, Clock, KeyRound, FileText, StickyNote, ShieldCheck, History, RefreshCw, Lock,
-  Database, Unlock, ChevronRight, ChevronDown, MoreHorizontal, FolderLock, ArrowRightLeft, UserCheck, UserX,
+  Database, Unlock, ChevronRight, ChevronDown, MoreHorizontal, FolderLock, ArrowRightLeft, UserCheck, UserX, Landmark,
 } from 'lucide-react'
+import { BankForm, BankReveal, PinSetup, personLabel, sharedMessage, useVaultPeople } from '@/components/VaultBank'
+import { BANK } from '@/lib/vault-rules'
 import { LeanHead, Pill, Tag, LeanTabs, IconBtn, Tip } from '@/components/lean'
 
 // Keep in sync with CATEGORIES in lib/vault.ts — this order is the order the shelves render in.
 const CATEGORIES = [
+  { id: 'bank', label: 'Bank details' },
   { id: 'building', label: 'Building & access' },
   { id: 'channel', label: 'Channel logins' },
   { id: 'email', label: 'Email accounts' },
@@ -286,6 +289,9 @@ export function VaultBoard() {
   const [editing, setEditing] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [openShare, setOpenShare] = useState<string | null>(null)
+  // Bank details have their own form: 'new', or the item being changed (components/VaultBank).
+  const [bankForm, setBankForm] = useState<'new' | Item | null>(null)
+  const [pinForm, setPinForm] = useState(false)
 
   // Revealed plaintext lives ONLY here, in memory, keyed by item, and is wiped on a timer. It is
   // never written to state that gets persisted, to localStorage, or to the URL.
@@ -375,7 +381,7 @@ export function VaultBoard() {
   // Collapsed unless the person opened it, unless they are searching — a search that hides its own
   // hits behind closed shelves is worse than no search.
   const searching = !!q.trim() || !!cat
-  const isOpen = (id: string) => searching || !!openShelves[id]
+  const isOpen = (id: string) => searching || (openShelves[id] ?? (id === BANK || items.length <= 8))
   const pickedIds = Object.keys(picked).filter(k => picked[k])
   const vaultName = (id?: string | null) =>
     !id ? 'Private' : (collections.find(c => c.id === id)?.name || 'Vault')
@@ -443,7 +449,7 @@ export function VaultBoard() {
       timers.current[i.id] = setTimeout(() => {
         setRevealed(r => { const n = { ...r }; delete n[i.id]; return n })
         delete timers.current[i.id]
-      }, 45000)
+      }, i.category === BANK ? 90000 : 45000)
     } catch (e: any) { setErr(e.message || String(e)) }
   }
 
@@ -507,7 +513,7 @@ export function VaultBoard() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: itemId || undefined, name: file.name, mime: file.type || 'application/octet-stream',
-          fileBase64: b64, category: form?.category || cat || 'company',
+          fileBase64: b64, category: form?.category || (cat !== BANK && cat) || 'company',
           title: form?.title || file.name, property_id: form?.property_id || '', unit_no: form?.unit_no || '',
           expires_on: form?.expires_on || '',
         }),
@@ -561,6 +567,8 @@ export function VaultBoard() {
   }
 
   function startEdit(i: Item) {
+    if (i.category === BANK) { setForm(null); setEditing(null); setBankForm(i); return }
+    setBankForm(null)
     setEditing(i.id)
     setForm({
       kind: i.kind, category: i.category, title: i.title, description: i.description || '',
@@ -583,11 +591,11 @@ export function VaultBoard() {
         <Pill title="Items you can open. Nothing is visible to the rest of the team unless shared, and every open is recorded.">{items.length} items</Pill>
         {expiring.length > 0 ? <Pill tone="amber" title="Expired or expiring within 30 days">{expiring.length} expiring</Pill> : null}
         {!access.enabled
-          ? <Pill tone="rose" title="An admin switches vault access on per person, under Access">No access</Pill>
+          ? <Pill tone="rose" title="Vault access is per person: the owner shares an item with you, or switches you on under Access">No access</Pill>
           : canOpen ? (openFor > 0
             ? <Pill tone="emerald" title="Unlock window — every reveal is still a click, and still recorded">Unlocked {fmtLeft(openFor)}</Pill>
             : <Pill title={'Enter your PIN once for ' + unlockMin + ' minutes of access. Every reveal is still a click, and still recorded.'}>Locked</Pill>)
-          : <Pill tone="amber" title="You have access but no PIN yet — an admin sets one for you under Access">No PIN yet</Pill>}
+          : <Pill tone="amber" title="You have access but no PIN yet. Choose one below.">No PIN yet</Pill>}
       </LeanHead>
       {/* Vault = the locked shelf · Records = the verification paper trail · Activity = who did what · Access = who may open it */}
       <LeanTabs
@@ -605,18 +613,22 @@ export function VaultBoard() {
         <div className="rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-[13px] text-rose-900">
           <div className="font-semibold flex items-center gap-1.5"><Lock size={14} /> You do not have vault access</div>
           <p className="mt-1">
-            The vault opens per person, not by role. Ask an admin to switch it on for you{isAdmin ? <> — or do it yourself under <button onClick={() => setView('access')} className="underline font-semibold">Access</button></> : ''}.
-            Every reveal is a click recorded against your name.
+            The vault opens per person, not by role. The owner lets you in by sharing an item with you.
           </p>
         </div>
       )}
-      {access.enabled && !canOpen && !needsMigration && (
+      {access.enabled && !isOwner && !access.hasPin && !needsMigration && !loading && (
+        <PinSetup needsCurrent={null} onDone={() => { setMsg('Your PIN is set. Press Open on anything shared with you.'); load() }} />
+      )}
+      {pinForm && (
+        <PinSetup needsCurrent={access.hasPin ? 'PIN' : codeSet ? 'vault code' : null} onCancel={() => setPinForm(false)}
+          onDone={() => { setPinForm(false); hideAll(); setUntil(0); setMsg('Your PIN is saved.'); load() }} />
+      )}
+      {isOwner && !canOpen && !needsMigration && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-900">
-          <div className="font-semibold flex items-center gap-1.5"><Lock size={14} /> {isOwner ? 'No PIN and no vault code yet' : 'You have access, but no PIN yet'}</div>
+          <div className="font-semibold flex items-center gap-1.5"><Lock size={14} /> No PIN and no vault code yet</div>
           <p className="mt-1">
-            {isOwner
-              ? <>Set your PIN under <button onClick={() => setView('access')} className="underline font-semibold">Access</button> (or the shared vault code at <a href="/users" className="underline font-semibold">Users &amp; admin</a>). Nothing can be revealed until one exists.</>
-              : <>An admin sets your PIN under Access. Until then the list is readable, but nothing can be revealed or opened.</>}
+            <button onClick={() => setPinForm(true)} className="underline font-semibold">Choose your PIN</button>. Nothing can be opened until one exists.
           </p>
         </div>
       )}
@@ -667,6 +679,7 @@ export function VaultBoard() {
               <span className="text-[13px] font-semibold text-ink">Locked</span>
               <span className="text-[12px] text-muted">{access.hasPin ? 'your PIN' : 'vault code'} once = {unlockMin} minutes · each reveal logged</span>
               <span className="grow" />
+              {!pinForm && <button onClick={() => setPinForm(true)} className="text-[12px] font-semibold text-brand-700 hover:underline">{access.hasPin ? 'Change my PIN' : 'Choose my own PIN'}</button>}
               <button onClick={unlock} title={'Enter ' + (access.hasPin ? 'your PIN' : 'the vault code') + ' for ' + unlockMin + ' minutes of access'}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 text-white px-2.5 py-1 text-[12px] font-semibold hover:bg-brand-700">
                 <Unlock size={13} /> Unlock
@@ -703,8 +716,14 @@ export function VaultBoard() {
       )}
 
       <div className="flex items-center gap-2 flex-wrap">
-        <button onClick={() => { setForm({ ...EMPTY, category: cat || 'building' }); setEditing(null) }}
-          className="inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white px-2.5 py-1 text-[12px] font-semibold hover:bg-brand-700">
+        {access.enabled && (
+          <button onClick={() => { setForm(null); setEditing(null); setMsg(null); setBankForm('new') }}
+            className="inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white px-2.5 py-1 text-[12px] font-semibold hover:bg-brand-700">
+            <Landmark size={13} /> Add bank details
+          </button>
+        )}
+        <button onClick={() => { setForm({ ...EMPTY, category: (cat !== BANK && cat) || 'building' }); setEditing(null); setBankForm(null) }}
+          className="inline-flex items-center gap-1 rounded-lg border border-line bg-white text-ink px-2.5 py-1 text-[12px] font-semibold hover:border-brand-300">
           <Plus size={13} /> New item
         </button>
         {/* A 256px box wrapped onto its own line on a phone and then used two thirds of it. */}
@@ -790,6 +809,11 @@ export function VaultBoard() {
         </div>
       )}
 
+      {bankForm && (
+        <BankForm key={bankForm === 'new' ? 'new' : bankForm.id} editing={bankForm === 'new' ? null : bankForm}
+          onCancel={() => setBankForm(null)} onDone={m => { hideAll(); setBankForm(null); setMsg(m); load() }} />
+      )}
+
       {form && (
         <div className="rounded-2xl border border-line bg-white p-4 space-y-3">
           <div className="text-[13px] font-bold text-ink">{editing ? 'Edit item' : 'New vault item'}</div>
@@ -797,7 +821,7 @@ export function VaultBoard() {
             <div>
               <span className={lbl}>Type</span>
               <select value={form.kind} onChange={e => setForm({ ...form, kind: e.target.value })} className={field}>
-                <option value="secret">Secret — code, password, account number</option>
+                <option value="secret">Secret — code or password</option>
                 <option value="file">Document</option>
                 <option value="note">Note</option>
               </select>
@@ -805,7 +829,7 @@ export function VaultBoard() {
             <div>
               <span className={lbl}>Category</span>
               <select value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} className={field}>
-                {CATEGORIES.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+                {CATEGORIES.filter(c => c.id !== BANK).map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </div>
             <div>
@@ -873,7 +897,7 @@ export function VaultBoard() {
           ))}
           <button onClick={() => setOpenShelves(Object.fromEntries(shelves.map(sh => [sh.id, true])))}
             className="px-2 py-1 font-semibold text-brand-700 hover:underline">Open all</button>
-          <button onClick={() => setOpenShelves({})}
+          <button onClick={() => setOpenShelves(Object.fromEntries(shelves.map(sh => [sh.id, false])))}
             className="px-2 py-1 font-semibold text-muted hover:text-ink">Collapse all</button>
         </div>
       )}
@@ -904,7 +928,7 @@ export function VaultBoard() {
           </div>
         ) : shelves.map(sh => (
           <div key={sh.id}>
-            <button onClick={() => setOpenShelves(o => ({ ...o, [sh.id]: !o[sh.id] }))}
+            <button onClick={() => setOpenShelves(o => ({ ...o, [sh.id]: !isOpen(sh.id) }))}
               className={'w-full flex items-center gap-2 px-4 py-2 border-b border-line/60 text-left ' +
                 (sh.id === 'archive' ? 'bg-neutral-100' : 'bg-app')}>
               {isOpen(sh.id) ? <ChevronDown size={14} className="text-muted" /> : <ChevronRight size={14} className="text-muted" />}
@@ -920,7 +944,8 @@ export function VaultBoard() {
             {isOpen(sh.id) && sh.items.map(i => {
               const mine = grants.filter(g => g.item_id === i.id)
               const d = daysUntil(i.expires_on)
-              const canMove = i.level === 'manage'
+              const isBank = i.category === BANK
+              const canMove = i.level === 'manage' && !isBank
               return (
                 <div key={i.id} className="border-b border-line/60 last:border-b-0">
                   <div className="flex items-center gap-2 px-3 sm:px-4 py-1.5 flex-wrap sm:flex-nowrap">
@@ -929,14 +954,14 @@ export function VaultBoard() {
                         onChange={e => setPicked(pk => ({ ...pk, [i.id]: e.target.checked }))}
                         className="shrink-0 accent-brand-600 w-3.5 h-3.5" />
                     )}
-                    <Tip label={i.kind === 'file' ? 'Document' : i.kind === 'note' ? 'Note' : 'Secret'}><span className="text-muted shrink-0"><KindIcon k={i.kind} /></span></Tip>
+                    <Tip label={i.kind === 'file' ? 'Document' : i.kind === 'note' ? 'Note' : 'Secret'}><span className="text-muted shrink-0">{isBank ? <Landmark size={13} /> : <KindIcon k={i.kind} />}</span></Tip>
 
                     {/* One line: name, username, masked hint (or the revealed value), tags. Notes open below. */}
                     <div onClick={i.description ? () => setOpenRow(openRow === i.id ? null : i.id) : undefined}
                       className={'min-w-0 flex-1 flex items-center gap-1.5 flex-wrap ' + (i.description ? 'cursor-pointer' : '')}>
                       <span className="text-[13px] font-semibold text-ink truncate max-w-[16rem]">{i.title}</span>
                       {i.username && <span className="font-mono text-[11.5px] text-muted truncate max-w-[12rem]">{i.username}</span>}
-                      {i.hasSecret && (
+                      {i.hasSecret && !isBank && (
                         <code className={'text-[12px] px-1.5 py-0.5 rounded border ' + (revealed[i.id]
                           ? 'border-emerald-300 bg-emerald-50 text-emerald-900 font-semibold'
                           : 'border-line bg-app text-muted')}
@@ -968,9 +993,9 @@ export function VaultBoard() {
                           <button onClick={() => reveal(i)}
                             className={'inline-flex items-center gap-1 text-[12px] font-semibold px-2 h-8 rounded-lg border ' +
                               (revealed[i.id] ? 'border-emerald-300 bg-emerald-50 text-emerald-800' : 'border-line text-muted hover:text-ink')}>
-                            {revealed[i.id] ? <><EyeOff size={13} /> Hide</> : <><Eye size={13} /> Reveal</>}
+                            {revealed[i.id] ? <><EyeOff size={13} /> Hide</> : <><Eye size={13} /> {isBank ? 'Open' : 'Reveal'}</>}
                           </button>
-                          <IconBtn title="Copy to clipboard (logged)" onClick={() => copySecret(i)}><Copy size={13} /></IconBtn>
+                          {!isBank && <IconBtn title="Copy to clipboard (logged)" onClick={() => copySecret(i)}><Copy size={13} /></IconBtn>}
                         </>
                       )}
                       {i.hasFile && (
@@ -986,7 +1011,7 @@ export function VaultBoard() {
                           </button>
                         </Tip>
                       )}
-                      <div className="relative">
+                      {(i.level === 'manage' || i.url) && <div className="relative">
                         <Tip label="Share, edit, move, delete">
                           <button onClick={() => setMenuFor(menuFor === i.id ? null : i.id)} aria-label="More"
                             className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-line text-muted hover:text-ink">
@@ -1004,6 +1029,7 @@ export function VaultBoard() {
                                 className="block w-full text-left px-3 py-1.5 hover:bg-app font-semibold text-ink">Share with someone…</button>
                               <button onClick={() => { startEdit(i); setMenuFor(null) }}
                                 className="block w-full text-left px-3 py-1.5 hover:bg-app font-semibold text-ink">Edit</button>
+                              {!isBank && <>
                               <div className="border-t border-line/60 my-1" />
                               <div className="px-3 py-1 text-[10.5px] uppercase tracking-wider text-muted font-bold">Move to vault</div>
                               {collections.map(c => (
@@ -1012,17 +1038,19 @@ export function VaultBoard() {
                               ))}
                               <button onClick={() => { setPicked({ [i.id]: true }); setMenuFor(null); moveTo(null) }}
                                 className="block w-full text-left px-3 py-1.5 hover:bg-app text-ink">Private (owner only)</button>
+                              </>}
                               <div className="border-t border-line/60 my-1" />
                               <button onClick={() => { setMenuFor(null); remove(i) }}
                                 className="block w-full text-left px-3 py-1.5 hover:bg-rose-50 font-semibold text-rose-700">Delete</button>
                             </>}
                           </div>
                         )}
-                      </div>
+                      </div>}
                     </div>
                   </div>
+                  {isBank && revealed[i.id] && <BankReveal plain={revealed[i.id]} onHide={() => reveal(i)} />}
                   {openRow === i.id && i.description && <div className="px-4 pb-2.5 text-[12px] text-ink/75 whitespace-pre-wrap">{i.description}</div>}
-                  {openShare === i.id && <SharePanel itemId={i.id} onClose={() => setOpenShare(null)} onChanged={load} />}
+                  {openShare === i.id && <SharePanel itemId={i.id} bank={isBank} onClose={() => setOpenShare(null)} onChanged={load} />}
                 </div>
               )
             })}
@@ -1031,7 +1059,7 @@ export function VaultBoard() {
       </div>
 
       <p className="text-[11px] text-muted flex items-center gap-1.5"
-        title="Secrets are encrypted before they are stored and never included when this list loads. The code opens a one-minute window; revealing is still a click per item, recorded against your name. A sealed backup is written after every change.">
+        title="Secrets are encrypted before they are stored and never included when this list loads. Your PIN opens a short window; opening is still a click per item, recorded against your name. A sealed backup is written after every change.">
         <ShieldCheck size={12} /> Encrypted · every reveal logged · backed up on change
       </p>
       </>}
@@ -1040,13 +1068,15 @@ export function VaultBoard() {
 }
 
 /** Who else can open this, and who already has. */
-function SharePanel({ itemId, onClose, onChanged }: { itemId: string; onClose: () => void; onChanged: () => void }) {
+function SharePanel({ itemId, bank, onClose, onChanged }: { itemId: string; bank: boolean; onClose: () => void; onChanged: () => void }) {
   const [data, setData] = useState<{ grants: any[]; log: any[] } | null>(null)
   const [email, setEmail] = useState('')
   const [level, setLevel] = useState('view')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  const [showLog, setShowLog] = useState(false)
+  const [showLog, setShowLog] = useState(bank)
+  const [msg, setMsg] = useState('')
+  const people = useVaultPeople(true)
 
   const load = useCallback(async () => {
     try {
@@ -1058,23 +1088,23 @@ function SharePanel({ itemId, onClose, onChanged }: { itemId: string; onClose: (
   useEffect(() => { load() }, [load])
 
   async function add() {
-    setBusy(true); setErr(null)
+    setBusy(true); setErr(null); setMsg('')
     try {
       const j = await fetch('/api/vault/grants', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: itemId, email, level }),
       }).then(r => r.json())
       if (!j.ok) throw new Error(j.error || 'Could not share.')
-      setEmail(''); load(); onChanged()
+      setMsg(sharedMessage(j)); setEmail(''); load(); onChanged()
     } catch (e: any) { setErr(e.message || String(e)) } finally { setBusy(false) }
   }
 
   async function revoke(who: string) {
-    setErr(null)
+    setErr(null); setMsg('')
     try {
       const j = await fetch('/api/vault/grants?id=' + encodeURIComponent(itemId) + '&email=' + encodeURIComponent(who), { method: 'DELETE' }).then(r => r.json())
       if (!j.ok) throw new Error(j.error || 'Could not revoke.')
-      load(); onChanged()
+      setMsg(who + ' can no longer open this.'); load(); onChanged()
     } catch (e: any) { setErr(e.message || String(e)) }
   }
 
@@ -1086,6 +1116,7 @@ function SharePanel({ itemId, onClose, onChanged }: { itemId: string; onClose: (
           <Tip label="Close sharing"><button onClick={onClose} aria-label="Close" className="p-1 rounded text-muted hover:text-ink"><X size={14} /></button></Tip>
         </div>
         {err && <div className="text-[12px] text-rose-700">{err}</div>}
+        {msg && <div className="text-[12px] text-emerald-800">{msg}</div>}
         {!data ? <div className="text-[12px] text-muted">Loading…</div> : (
           <>
             {data.grants.length === 0
@@ -1095,19 +1126,22 @@ function SharePanel({ itemId, onClose, onChanged }: { itemId: string; onClose: (
                   {data.grants.map(g => (
                     <li key={g.email} className="flex items-center gap-2 text-[12px]">
                       <span className="text-ink">{g.email}</span>
-                      <span className="text-muted">{g.level}</span>
-                      <button onClick={() => revoke(g.email)} className="text-muted hover:text-rose-600 ml-auto">Revoke</button>
+                      <span className="text-muted">{g.level === 'manage' ? 'can manage' : 'can open'}</span>
+                      <button onClick={() => revoke(g.email)} className="text-rose-700 font-semibold hover:underline ml-auto">Take access away</button>
                     </li>
                   ))}
                 </ul>
               )}
             <div className="flex items-center gap-2 flex-wrap pt-1">
-              <input value={email} onChange={e => setEmail(e.target.value)} placeholder="name@stay-hospitality.com"
-                className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-[12px] w-64 outline-none focus:border-brand-400" />
-              <select value={level} onChange={e => setLevel(e.target.value)} className="rounded-lg border border-line bg-white px-2 py-1.5 text-[12px]">
+              <select value={email} onChange={e => setEmail(e.target.value)} aria-label="Who to share with"
+                className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-[16px] sm:text-[12px] w-full sm:w-72 outline-none focus:border-brand-400">
+                <option value="">{people === null ? 'Loading the team…' : people.length ? 'Pick a person…' : 'Could not load the team'}</option>
+                {(people || []).filter(p => !data.grants.some(g => g.email === p.email)).map(p => <option key={p.email} value={p.email}>{personLabel(p)}</option>)}
+              </select>
+              {!bank && <select value={level} onChange={e => setLevel(e.target.value)} className="rounded-lg border border-line bg-white px-2 py-1.5 text-[12px]">
                 <option value="view">can open</option>
                 <option value="manage">can manage</option>
-              </select>
+              </select>}
               <button onClick={add} disabled={busy || !email.trim()}
                 className="inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40">
                 {busy ? <Loader2 size={12} className="animate-spin" /> : <Plus size={12} />} Share
@@ -1484,12 +1518,11 @@ type AccessPerson = {
 }
 function AccessView({ collections, me, onChanged }: { collections: Collection[]; me: string; onChanged: () => void }) {
   const [people, setPeople] = useState<AccessPerson[] | null>(null)
+  const [byOwner, setByOwner] = useState(false)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [open, setOpen] = useState<string | null>(null)
-  const [pinFor, setPinFor] = useState<string | null>(null)
-  const [pin, setPin] = useState('')
   const [log, setLog] = useState<any[] | null>(null)
   const [onlyOn, setOnlyOn] = useState(false)
   const [needsMigration, setNeedsMigration] = useState(false)
@@ -1499,7 +1532,7 @@ function AccessView({ collections, me, onChanged }: { collections: Collection[];
     try {
       const j = await fetch('/api/vault/access', { cache: 'no-store' }).then(r => r.json())
       if (!j.ok) { setNeedsMigration(!!j.needsMigration); setErr(j.error || 'Could not load access.'); setPeople([]); return }
-      setPeople(j.people || [])
+      setPeople(j.people || []); setByOwner(!!j.isOwner)
     } catch (e: any) { setErr(String(e?.message || e)); setPeople([]) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -1532,7 +1565,7 @@ function AccessView({ collections, me, onChanged }: { collections: Collection[];
     <div className="space-y-3">
       <div className="rounded-2xl border border-line bg-white px-3 sm:px-4 py-2.5 flex items-center gap-2.5 flex-wrap">
         <ShieldCheck size={15} className="text-emerald-700 shrink-0" />
-        <div className="text-[13px] text-ink"><span className="font-semibold">{on} {on === 1 ? 'person' : 'people'}</span> can open the vault <span className="text-muted">· per person, not by role · the owner is always in</span></div>
+        <div className="text-[13px] text-ink"><span className="font-semibold">{on} {on === 1 ? 'person' : 'people'}</span> can open the vault <span className="text-muted">· per person, not by role · {byOwner ? 'only you let people in' : 'only the owner lets people in'}</span></div>
         <span className="grow" />
         <label className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-muted cursor-pointer"><input type="checkbox" checked={onlyOn} onChange={e => setOnlyOn(e.target.checked)} /> only switched on</label>
         <IconBtn title="Refresh" onClick={load}><RefreshCw size={13} /></IconBtn>
@@ -1569,7 +1602,7 @@ function AccessView({ collections, me, onChanged }: { collections: Collection[];
                       : <Tag tone={p.revokedAt ? 'rose' : 'slate'} title={p.revokedAt ? 'Removed by ' + (p.revokedBy || '?') + ' ' + fmtAt(p.revokedAt) : 'Never switched on'}>{p.revokedAt ? 'removed' : 'off'}</Tag>}
                     {p.enabled && <Tag tone={p.level === 'manage' ? 'brand' : 'slate'} title="view = open and reveal · manage = also edit, move and re-file">{p.level || 'view'}</Tag>}
                     {p.enabled && <Tag title="Which vaults they may open">{vaultLabel(p)}</Tag>}
-                    {p.enabled && !p.owner && (p.hasPin ? <Tag tone="emerald" title="Has their own PIN">PIN set</Tag> : <Tag tone="amber" title="Cannot open anything until a PIN is set">no PIN</Tag>)}
+                    {p.enabled && !p.owner && (p.hasPin ? <Tag tone="emerald" title="Has their own PIN">PIN set</Tag> : <Tag tone="amber" title="They choose one the first time they open the Vault page">no PIN yet</Tag>)}
                     {p.owner && !p.hasPin && <Tag tone="amber" title="Opens with the shared vault code until a PIN is set">no PIN · uses code</Tag>}
                   </div>
                   <div className="text-[11.5px] text-muted tabular-nums sm:text-right basis-full sm:basis-auto sm:ml-auto" title={'Last unlock ' + fmtAt(p.lastUnlockAt) + ' · ' + p.unlockCount + ' unlocks all time'}>
@@ -1578,18 +1611,18 @@ function AccessView({ collections, me, onChanged }: { collections: Collection[];
                   </div>
                 </div>
                 <div className="mt-2 pl-9 flex items-center gap-1.5 flex-wrap">
-                  {!p.owner && (p.enabled
+                  {!p.owner && (byOwner || (p.enabled && p.role !== 'admin' && p.email !== me)) && (p.enabled
                     ? <button disabled={busy === p.email} onClick={() => post({ email: p.email, revoke: true }, 'Access removed for ' + name(p) + ' — any open window is closed.')}
                         className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white text-rose-700 px-2.5 py-1 text-[12px] font-semibold hover:bg-rose-50 disabled:opacity-50" title="Close the door now: they cannot open or reveal anything from the next click"><UserX size={12} /> Remove access</button>
-                    : <button disabled={busy === p.email} onClick={() => post({ email: p.email, enabled: true }, name(p) + ' can open the vault' + (p.hasPin ? '.' : ' — set their PIN next.'))}
+                    : <button disabled={busy === p.email} onClick={() => post({ email: p.email, enabled: true }, name(p) + ' can open the vault' + (p.hasPin ? '.' : ': they choose a PIN on the Vault page. They see only items shared with them by name.'))}
                         className="inline-flex items-center gap-1 rounded-lg bg-brand-600 text-white px-2.5 py-1 text-[12px] font-semibold hover:bg-brand-700 disabled:opacity-50"><UserCheck size={12} /> Give access</button>)}
-                  {p.enabled && !p.owner && (
+                  {byOwner && p.enabled && !p.owner && (
                     <select value={p.level || 'view'} disabled={busy === p.email} onChange={e => post({ email: p.email, level: e.target.value }, 'Level set.')}
                       className="rounded-lg border border-line bg-white px-2 py-1 text-[12px] text-ink" title="view = open and reveal · manage = also edit, move and re-file">
                       <option value="view">view</option><option value="manage">manage</option>
                     </select>
                   )}
-                  {p.enabled && !p.owner && collections.length > 0 && (
+                  {byOwner && p.enabled && !p.owner && collections.length > 0 && (
                     <select value={p.collections === null ? '*' : p.collections.length === 0 ? '-' : p.collections.length === 1 ? p.collections[0] : 'many'} disabled={busy === p.email}
                       onChange={e => { const v = e.target.value; if (v === 'many') return; post({ email: p.email, collections: v === '*' ? null : v === '-' ? [] : [v] }, 'Vaults set.') }}
                       className="rounded-lg border border-line bg-white px-2 py-1 text-[12px] text-ink" title="Which vaults open for them. Named items (shared on the item itself) always do.">
@@ -1599,16 +1632,10 @@ function AccessView({ collections, me, onChanged }: { collections: Collection[];
                       {p.collections && p.collections.length > 1 && <option value="many">{p.collections.length} vaults</option>}
                     </select>
                   )}
-                  {p.enabled && (pinFor === p.email ? (
-                    <form onSubmit={e => { e.preventDefault(); if (pin.trim().length >= 4) { post({ email: p.email, pin: pin.trim() }, 'PIN ' + (p.hasPin ? 'reset' : 'set') + ' for ' + name(p) + ' — tell them in person, never by message.'); setPinFor(null); setPin('') } }}
-                      className="inline-flex items-center gap-1.5">
-                      <input autoFocus type="password" autoComplete="off" inputMode="numeric" value={pin} onChange={e => setPin(e.target.value)} placeholder="New PIN (4+)" className="rounded-lg border border-line bg-white px-2 py-1 text-[12px] w-28" />
-                      <button type="submit" disabled={pin.trim().length < 4} className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-2.5 py-1 text-[12px] font-semibold disabled:opacity-40"><Check size={12} /> Save</button>
-                      <button type="button" onClick={() => { setPinFor(null); setPin('') }} className="text-[12px] font-semibold text-muted px-1">Cancel</button>
-                    </form>
-                  ) : (
-                    <button onClick={() => { setPinFor(p.email); setPin('') }} className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40" title={p.hasPin ? 'Give them a new PIN (their current window closes)' : 'They cannot open anything until they have one'}><KeyRound size={12} /> {p.hasPin ? 'Reset PIN' : 'Set PIN'}</button>
-                  ))}
+                  {byOwner && p.enabled && !p.owner && p.hasPin && (
+                    <button disabled={busy === p.email} onClick={() => post({ email: p.email, clearPin: true }, name(p) + ' chooses a new PIN the next time they open the Vault page.')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink/40" title="For a forgotten PIN: clears it and closes any open window"><KeyRound size={12} /> Clear PIN</button>
+                  )}
                 </div>
                 {isOpen && (
                   <div className="mt-2 pl-9 text-[12px]">
@@ -1633,7 +1660,7 @@ function AccessView({ collections, me, onChanged }: { collections: Collection[];
           {shown.length === 0 && <div className="p-8 text-center text-[13px] text-muted">Nobody here yet.</div>}
         </div>
       )}
-      <p className="text-[11.5px] text-muted px-1">A PIN is hashed before it is stored and never shown again — hand it over in person. Removing access closes any unlock window that person holds, immediately. Every switch, PIN and removal is its own line in the log, under the admin who did it.</p>
+      <p className="text-[11.5px] text-muted px-1">Everyone chooses their own PIN; it is hashed before it is stored and nobody else can see it. Removing access closes any unlock window that person holds, immediately. Every switch, PIN and removal is its own line in the log, under the person who did it.</p>
     </div>
   )
 }

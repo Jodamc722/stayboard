@@ -50,8 +50,11 @@ export type Proposal = DataProposal | CodeProposal
 /** Tables the agent may never propose to change: who may sign in and with what role, secrets, its own log. */
 export const NO_WRITE_TABLES = [
   'app_users', 'app_roles', 'garden_roles', 'app_settings', 'api_keys', 'api_key_log', 'fix_requests',
-  'eve_memories', 'eve_chats', 'eve_conversations', 'ai_usage', 'audit_log', 'door_code_audit',
+  'eve_memories', 'eve_chats', 'eve_conversations', 'ai_usage', 'audit_log', 'door_code_audit', 'share_settings',
 ]
+
+/** The vault keeps its own rules (lib/vault): the fix agent neither reads nor changes any of its tables. */
+export const isVaultTable = (table: string): boolean => /^vault_/i.test(table)
 
 /** Tables filled from another system by a sync. A change here is overwritten on the next sync, so the
  *  real fix is in that system or in the sync code — the agent says so and the approver sees a warning. */
@@ -76,7 +79,9 @@ export function sqlProblem(q: any): string | null {
   if (body.indexOf(';') >= 0) return 'One statement only.'
   if (/\b(insert|update|delete|merge|alter|drop|create|grant|revoke|truncate|copy|call|execute|lock|vacuum|analyze|refresh|listen|notify|pg_sleep|dblink|lo_import|lo_export|pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|set_config)\b/i.test(body)) return 'Reads only: that statement is not allowed.'
   if (/\b(auth|vault|storage|net|supabase_functions|extensions|cron|pgsodium|graphql|realtime)\s*\./i.test(body)) return 'That schema is off limits.'
-  if (/\b(app_settings|api_keys|api_key_log)\b/i.test(body)) return 'That table holds secrets and is off limits to the fix agent.'
+  if (/\bvault_\w/i.test(body)) return 'The vault is off limits to the fix agent.'
+  if (/\b(query|table|cursor|schema|database)_to_xml|\bu&['"]/i.test(body)) return 'That form of query is not allowed.'
+  if (/\b(app_settings|api_keys|api_key_log|share_settings)\b/i.test(body)) return 'That table holds secrets and is off limits to the fix agent.'
   return null
 }
 
@@ -87,7 +92,7 @@ const scalar = (v: any) => v === null || typeof v === 'string' || typeof v === '
 export function dataProposalProblem(p: { table?: any; match?: any; set?: any }): string | null {
   const table = String(p.table || '')
   if (!isIdent(table)) return 'Name one table in the public schema (lower case, no schema prefix).'
-  if (NO_WRITE_TABLES.indexOf(table) >= 0) return `"${table}" cannot be changed by a fix (access, secrets or logs).`
+  if (NO_WRITE_TABLES.indexOf(table) >= 0 || isVaultTable(table)) return `"${table}" cannot be changed by a fix (access, secrets or logs).`
   const m = p.match && typeof p.match === 'object' && !Array.isArray(p.match) ? p.match : null
   const s = p.set && typeof p.set === 'object' && !Array.isArray(p.set) ? p.set : null
   if (!m || !Object.keys(m).length) return 'Pick the rows with at least one column = value (the row id is best).'
@@ -124,17 +129,20 @@ export function cleanApis(list: any): string[] {
   for (const raw of Array.isArray(list) ? list : []) {
     let s = String(raw || '').trim()
     try { if (/^https?:\/\//i.test(s)) { const u = new URL(s); s = u.pathname + u.search } } catch { continue }
-    if (!s.startsWith('/api/') || s.startsWith('/api/fix')) continue
+    if (!s.startsWith('/api/') || s.startsWith('/api/fix') || s.startsWith('/api/vault')) continue
     if (s.length > 300) s = s.slice(0, 300)
     if (out.indexOf(s) < 0) out.push(s)
   }
   return out.slice(-15)
 }
 
+/** Pages whose contents are never captured for a report: what is on screen there can be an opened secret. */
+export const isSealedPage = (path: any): boolean => /^\/vault(\/|\?|#|$)/i.test(String(path || ''))
+
 /** A GET the agent may replay to see what the page saw: our own API, no write-ish flags. */
 export function replayable(path: any): boolean {
   const s = String(path || '')
-  if (!s.startsWith('/api/') || s.startsWith('/api/fix') || s.startsWith('/api/cron') || s.startsWith('/api/auth')) return false
+  if (!s.startsWith('/api/') || s.startsWith('/api/fix') || s.startsWith('/api/cron') || s.startsWith('/api/vault') || s.startsWith('/api/auth')) return false
   if (/[?&](refresh|run|force|send|apply|push|sync|rebuild|delete)=/i.test(s)) return false
   return !/\.\.|\/\//.test(s.slice(1))
 }

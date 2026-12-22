@@ -13,6 +13,7 @@ import {
   ITEMS, accessFor, decryptSecret, logAccess, vaultKeyReady, checkVaultEntry, vaultAccessFor, codeFrom, codeEntered,
   unlockValid, UNLOCK_COOKIE,
 } from '@/lib/vault'
+import { BANK } from '@/lib/vault-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 20
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
   try {
     const db = supabaseAdmin()
     const { data: item } = await db.from(ITEMS)
-      .select('id, owner_email, collection_id, title, secret_cipher').eq('id', id).is('deleted_at', null).maybeSingle()
+      .select('id, owner_email, collection_id, title, category, secret_cipher').eq('id', id).is('deleted_at', null).maybeSingle()
     if (!item) return NextResponse.json({ ok: false, error: 'That item no longer exists.' }, { status: 404 })
 
     const level = await accessFor(item as any, me, isSuperadmin(access.email), { accessRole: access.accessRole })
@@ -57,7 +58,9 @@ export async function POST(req: NextRequest) {
     }
 
     // Log BEFORE answering: if the response never arrives, the attempt still happened.
-    await logAccess({ itemId: id, email: me, action: 'reveal', detail: open ? 'in unlock window' + (reason ? ' · ' + reason : '') : codeEntered(reason), ip: ipOf(req) })
+    const logged = await logAccess({ itemId: id, email: me, action: 'reveal', detail: open ? 'in unlock window' + (reason ? ' · ' + reason : '') : codeEntered(reason), ip: ipOf(req) })
+    // Bank details open only with a record of who opened them: no row, no answer.
+    if (!logged && (item as any).category === BANK) return NextResponse.json({ ok: false, error: 'This could not be recorded in the log, so it was not opened. Try again.' }, { status: 503 })
 
     let secret: string
     try {
