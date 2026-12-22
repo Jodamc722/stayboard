@@ -2,8 +2,9 @@
 // Owner-only while /ops is a preview (schedule:edit + superadmin).
 //   POST { taskId }               → stage the cancel (Push cancels it in Breezeway, read back). { ok, staged, undo }
 //   POST { taskId, undo: true }   → take back a staged cancel before Push.
-//   POST { taskId, reopen: true } → Undo AFTER Push: reopenBreezewayTask (read back). Only a task Lighthouse saw
-//                                   cancelled (mirror status), so this can't reopen anything else.
+//   POST { taskId, reopen: true } → Undo AFTER Push: reopenBreezewayTask (read back). Only a task the BOARD cancelled
+//                                   on Push in the last 14 days (app_settings desk_cancelled, Vic 589), never one
+//                                   staff or Upkeep cancelled in Breezeway.
 // A departure clean is never cancelled (unassign only; deleting stays admin-only in Classic). A done or started task is
 // refused too. Rules: lib/desk-stage-rules (stageCancel, unstageCancel); the pattern is Eve's task_cancel.
 import { NextResponse } from 'next/server'
@@ -15,7 +16,7 @@ import { breezewayConfigured, reopenBreezewayTask } from '@/lib/breezeway'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
 import { bustBoards } from '@/lib/bust'
-import { DESK_STAGED_KEY, readStaged, stageCancel, unstageCancel, CANCEL_REFUSED_KINDS } from '@/lib/desk-stage-rules'
+import { DESK_STAGED_KEY, readStaged, stageCancel, unstageCancel, CANCEL_REFUSED_KINDS, DESK_CANCELLED_KEY, readCancelled } from '@/lib/desk-stage-rules'
 import { taskTabOf, isDoneStatus } from '@/lib/task-tabs-rules'
 import { hhmm } from '@/lib/one-page-move-rules'
 
@@ -49,10 +50,13 @@ export async function POST(req: Request) {
 
   if (body?.reopen === true) {
     if (!breezewayConfigured()) return NextResponse.json({ ok: false, error: 'Breezeway not configured.' }, { status: 503 })
-    if (!/cancel/i.test(str(row.status))) return NextResponse.json({ ok: false, error: 'Only a task cancelled from the board can be reopened here.' }, { status: 409 })
+    const mineList = readCancelled(await getSettingFresh<unknown>(DESK_CANCELLED_KEY, null).catch(() => null))
+    if (!mineList[taskId] || !/cancel/i.test(str(row.status))) return NextResponse.json({ ok: false, error: 'Only a task cancelled from the board in the last 14 days can be reopened here.' }, { status: 409 })
     const r = await reopenBreezewayTask(taskId)
     if (!r.ok) { console.error('desk reopen', taskId, r.status, str(r.text).slice(0, 200)); return NextResponse.json({ ok: false, error: 'Breezeway did not reopen it. Reopen it in Breezeway.' }, { status: 502 }) }
     await db.from('breezeway_tasks_sync').update({ status: 'created' }).eq('id', taskId)
+    const rest = { ...mineList }; delete rest[taskId]
+    await setSetting(DESK_CANCELLED_KEY, rest, by || null)
     bustBoards()
     return NextResponse.json({ ok: true, reopened: true })
   }

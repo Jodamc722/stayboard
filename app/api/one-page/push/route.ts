@@ -20,7 +20,7 @@ import { bustBoards } from '@/lib/bust'
 import { checkTasks } from '@/lib/task-guard'
 import { resolveGuardType, GUARD_TYPES, type GuardType } from '@/lib/task-guard-rules'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
-import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine, CANCEL_REFUSED_KINDS } from '@/lib/desk-stage-rules'
+import { DESK_STAGED_KEY, DESK_PUSH_LOG_KEY, readStaged, pushBatch, patchOf, logPush, lastPushLine, CANCEL_REFUSED_KINDS, DESK_CANCELLED_KEY, recordCancelled } from '@/lib/desk-stage-rules'
 import { taskTabOf } from '@/lib/task-tabs-rules'
 import { DESK_CREATES_KEY, readCreates, createsFor } from '@/lib/ops-v3-add-rules'
 
@@ -175,6 +175,11 @@ export async function POST(req: Request) {
   const now = readStaged(await getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null))
   for (const id of sent) { const cur = now[id], was = batch.find(x => x.taskId === id); if (cur && was && cur.at === was.at) delete now[id] }
   const s1 = await setSetting(DESK_STAGED_KEY, now, by || null)
+  // Only what the board itself cancelled can be reopened from the board (Vic 589).
+  if (cancelled.length) {
+    const w = await setSetting(DESK_CANCELLED_KEY, recordCancelled(await getSettingFresh<unknown>(DESK_CANCELLED_KEY, null).catch(() => null), cancelled.map(c => c.taskId), by, new Date().toISOString()), by || null)
+    if (!w.ok) console.error('desk push: cancelled list', w.error)
+  }
   const tried = batch.length + deps.length + creates.length
   // Names were masked when the failure was recorded (safeName); the log keeps the reason per task (ops desk audit 12-22).
   const entry = { at: new Date().toISOString(), by, market, tried, pushed: sent.length, failed: failed.length, fails: failed }

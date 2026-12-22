@@ -91,6 +91,26 @@ export function unstageCancel(store: Record<string, StagedEntry>, taskId: string
   return { store: out, removed: true }
 }
 
+/** Tasks the BOARD cancelled on Push (app_settings desk_cancelled, Vic 589): only these can be reopened from the board,
+ *  never a task staff or Upkeep cancelled in Breezeway. Kept 14 days. */
+export const DESK_CANCELLED_KEY = 'desk_cancelled'
+export const CANCELLED_KEEP_DAYS = 14
+export type CancelledMap = Record<string, { by: string; at: string }>
+export function readCancelled(v: unknown, now = Date.now()): CancelledMap {
+  const out: CancelledMap = {}
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  for (const [k, e] of Object.entries(v as Record<string, any>)) {
+    const t = Date.parse(String(e?.at || ''))
+    if (/^\d{1,15}$/.test(k) && Number.isFinite(t) && now - t < CANCELLED_KEEP_DAYS * 86400000) out[k] = { by: String(e?.by || ''), at: String(e.at) }
+  }
+  return out
+}
+export function recordCancelled(v: unknown, ids: string[], by: string, at: string, now = Date.now()): CancelledMap {
+  const out = readCancelled(v, now)
+  for (const id of ids) out[id] = { by, at }
+  return out
+}
+
 /** The entries a Push takes: one market (or All), optionally only some tasks, oldest first, at most DESK_PUSH_MAX. */
 export function pushBatch(store: Record<string, StagedEntry>, market: string, taskIds?: string[] | null, withCancels = false): StagedEntry[] {
   const want = taskIds && taskIds.length ? new Set(taskIds) : null
