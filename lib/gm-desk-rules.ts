@@ -276,6 +276,11 @@ export function archivedNoReply(labelIds: unknown, lastFrom: unknown, mailbox: s
 }
 export const ARCHIVED_NOTE = 'Archived, no reply seen.'
 
+/** A related thread may be shown to the sorter only if no From line and not its subject is private (Vic, PR 621). */
+export function relatedSafe(froms: unknown[], subject: unknown, list: PrivateList): boolean {
+  return !froms.some(f => isPrivateMail(f, subject, list)) && !isPrivateMail('', subject, list)
+}
+
 /** A message's time in Jon's zone, with the weekday, so the model counts "today"/"tomorrow" from the message's date. */
 export function etStamp(ms: number): string {
   const d = new Date(ms || 0)

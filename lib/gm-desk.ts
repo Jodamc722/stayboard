@@ -24,7 +24,7 @@ import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
-  ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, type Lesson,
+  ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
@@ -308,9 +308,16 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
         const others = rl.ok ? ((rl.data?.threads || []) as any[]).filter(x => str(x.id) !== id).slice(0, 4) : []
         const lines: string[] = []
         for (const x of others) {
-          const m = await gmailGet(token, '/threads/' + encodeURIComponent(str(x.id)) + '?format=metadata&metadataHeaders=From')
-          const lm = m.ok ? ((m.data?.messages || []) as any[]).slice(-1)[0] : null
-          if (lm && Number(lm.internalDate) > Date.parse(lastAt) - 3600_000) lines.push('- ' + etStamp(Number(lm.internalDate)) + ' · from ' + hdr(lm, 'From') + ': ' + str(lm.snippet || x.snippet).slice(0, 240))
+          // A private thread is never shown, however it was found: every From, its subject, and the desk's own flag.
+          const known = byKey.get('gmail:' + str(x.id))
+          if (known?.private) continue
+          const m = await gmailGet(token, '/threads/' + encodeURIComponent(str(x.id)) + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
+          if (!m.ok) continue
+          const rm = (m.data?.messages || []) as any[]
+          const lm = rm.slice(-1)[0]
+          if (!lm || !relatedSafe(rm.map(y => hdr(y, 'From')), hdr(rm[0], 'Subject'), priv)) continue
+          if (!known) { const { data: pv } = await sb.from('gm_desk_items').select('private').eq('source_key', 'gmail:' + str(x.id)).maybeSingle(); if ((pv as any)?.private) continue }
+          if (Number(lm.internalDate) > Date.parse(lastAt) - 3600_000) lines.push(maskSecrets('- ' + etStamp(Number(lm.internalDate)) + ' · from ' + hdr(lm, 'From') + ': ' + str(lm.snippet || x.snippet).slice(0, 240)))
         }
         if (lines.length) related = '\n\nLater mail with the same person or subject, in OTHER threads (newest message of each):\n' + lines.join('\n')
       }
