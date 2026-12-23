@@ -16,6 +16,8 @@ import { billingMonth, billingRange, type BillingTask } from '@/lib/billing'
 import { getSetting, setSetting } from '@/lib/app-settings'
 import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H, STAY_LOGO_PNG_BASE64 } from '@/lib/brand-logo'
 import { buildBillingPdf, type PdfOwner } from '@/lib/billing-pdf'
+import { noCodes } from '@/lib/briefs/field-recap'
+import { cleanText } from '@/lib/api-v1-text'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -395,8 +397,10 @@ function ownerLines(ts: BillingTask[], chargeRate: number): { out: OwnerLine[]; 
     for (const l of linesOf(t)) {
       if (l.amount <= 0) continue
       total += l.amount
-      let service = l.kind === 'labor' || l.kind === 'override' ? l.task : l.task + ' — ' + l.description
-      if (l.note) service += ' (' + l.note + ')'
+      // Owner-facing: Breezeway names and notes can carry door codes typed by staff (Vic, PR 611), so they are masked.
+      const safe = (v: any) => noCodes(cleanText(v) || '')
+      let service = l.kind === 'labor' || l.kind === 'override' ? safe(l.task) : safe(l.task) + ' — ' + safe(l.description)
+      if (l.note) service += ' (' + safe(l.note) + ')'
       const dept = String(t.department || 'labor')
       const typeLabel = l.kind === 'supply' ? 'Supply' : (dept.charAt(0).toUpperCase() + dept.slice(1))
       // Hours and a rate only where they are real. A price set by hand has no hours behind it, and
