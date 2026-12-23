@@ -168,6 +168,7 @@ export const DESKS: Desk[] = [
       { to: '/reservations', label: 'Reservations', hint: 'Arriving, departing, in-house and upcoming bookings' },
       { to: '/glitches', label: 'Glitches', hint: 'Guest-reported problems: fix, refund advice, vendor, history and patterns', match: ['/refunds'] },
       { to: '/cs-review', label: 'CS review', hint: 'Claims and glitches waiting on Customer Service, and its Flags and Denies to override or act on' },
+      { to: '/guest-agent', label: 'Customer service agents', hint: 'The three agents in practice: the guest replies, the Slack coordination and the process checks, beside what the team did', jump: true },
       { to: '/claims', label: 'Claims', hint: 'Damage claims with the filing countdown per channel' },
       // BACK ON THE SIDEBAR (Jon, 2026-12-16: "Also ensure the Lost and Found tab is in the panel"). It went to Jump
       // only on 2026-12-07; it is a Guests row again, for everyone (lib/features EVERYONE_EDIT_PAGES).
