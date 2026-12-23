@@ -7,6 +7,8 @@
 // The code decides whether the coordinator may speak at all and which moves are open to it. The model picks one of those
 // moves and writes the words. The code then checks the words. Pure, so lib/__tests__/cs-desk.test.mjs runs it.
 import { spLint } from './agent-ops-rules'
+import { isCodeRequest, looksLikeCodeReply } from './eve/code-nudge-rules'
+import { noCodes } from './briefs/field-recap'
 
 export const DESK_KEY = 'cs_desk'
 /** The names the two would sign with. Carmen already runs claims and glitch oversight; Nina is the new coordinator. */
@@ -367,4 +369,21 @@ export function waitedMinutes(sinceIso: string, now: number): number {
   let n = 0
   for (let t = ms(sinceIso); t && t < now && n < 24 * 60; t += 5 * MIN) { const h = etParts(t).hour; if (h >= 8 && h < 23) n += 5 }
   return n
+}
+
+/**
+ * Door codes out of a conversation before the model reads it or a table keeps it. People paste a bare number under
+ * "code please" (Vic, 12-22), so a line is read with the lines before it. The case's own unit number stays when the line
+ * says something about it ("2204 fixed"); alone under a request it goes, because it could be the code.
+ */
+export function maskCodes<T extends { text: string }>(lines: T[], unit?: string | null): T[] {
+  const own = new Set(String(unit || '').match(/\d{3,8}/g) || [])
+  let asked = false
+  return lines.map(l => {
+    const raw = String(l.text || ''), code = looksLikeCodeReply(raw, asked)
+    const words = /[a-z\u00c0-\u024f]{3,}/i.test(raw) && !/\b(codes?|c[oó]digos?|lock ?box|keypad|access|acceso|pin)\b|#/i.test(raw)
+    if (isCodeRequest(raw)) asked = true
+    const text = code ? raw.replace(/<[^>]*>|(?<!\d)\d(?:[\s-]?\d){3,7}(?!\d)/g, d => (d[0] === '<' || (words && own.has(d)) ? d : '••••')) : raw
+    return { ...l, text: noCodes(text) }
+  })
 }
