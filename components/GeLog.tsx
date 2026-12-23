@@ -519,15 +519,16 @@ export default function GeLog({ date }: { date: string }) {
     )
   }
 
-  async function moveTask(r: Row, to: string) {
+  async function moveTask(r: Row, to: string, confirm = false) {
     if (!r.taskId || !to) return
     setBusy(b => ({ ...b, [r.key]: true })); setErr('')
     try {
       const res = await fetch('/api/breezeway/move', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ taskId: r.taskId, date: to }),
+        body: JSON.stringify({ taskId: r.taskId, date: to, confirm }),
       })
       const j = await res.json().catch(() => null)
+      if (j?.needsConfirm && !confirm) { if (window.confirm(j.error + ' Move the clean there anyway?')) return await moveTask(r, to, true); return }
       if (!res.ok) throw new Error((j && j.error) || 'Breezeway would not take that date.')
       setNoteFor(''); setTick(t => t + 1)
     } catch (e: any) { setErr(e.message || String(e)) } finally { setBusy(b => ({ ...b, [r.key]: false })) }

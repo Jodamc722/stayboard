@@ -74,7 +74,7 @@ async function loggedAsCreated(id: string): Promise<boolean> {
 }
 
 /** Has anybody touched this task? Read from a Breezeway task object (live) or a mirror row's `raw`. */
-function touched(t: any): string | null {
+export function touched(t: any): string | null {
   if (!t || typeof t !== 'object') return 'could not read the task'
   if (t.started_at) return 'it was started'
   if (t.finished_at) return 'it was finished'

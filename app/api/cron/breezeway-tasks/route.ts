@@ -8,6 +8,7 @@ import { bustBoards } from '@/lib/bust'
 import { withRouteReceipt, withReceipt as receipted } from '@/lib/automation-runs'
 import { assignVendorTasks } from '@/lib/vendor-assign'
 import { runExtensionMoves } from '@/lib/extension-moves'
+import { runCleanFix } from '@/lib/clean-fix'
 import { syncGarden } from '@/lib/garden/sync'
 import { requireCron, tooSoon } from '@/lib/cron-auth'
 
@@ -47,6 +48,13 @@ async function run(req: NextRequest) {
   // An extension that pushed a clean later takes its cleaner off (lib/extension-moves; Jon, 2026-12-17).
   let extension: any = null
   try { extension = await runExtensionMoves() } catch (e) { extension = { error: String((e as any)?.message || e).slice(0, 120) } }
+  // Cleans on canceled or changed bookings follow the booking; second copies go (lib/clean-fix; Jon, 2026-12-23).
+  // It saves its own receipt and never throws; it stops itself in time for the steps below.
+  let cleanFix: any = outOfTime
+  if (left() > MIN_STEP_MS * 2) {
+    const r = await runCleanFix({ deadline: Math.min(Date.now() + 60_000, deadline - MIN_STEP_MS) })
+    cleanFix = { ok: r.ok, off: r.off, waiting: r.waiting, changed: r.changed.length, flags: r.flags.length, error: r.error }
+  }
   let alert: any = null
   try { alert = await runBehindAlert() } catch (e) { alert = { error: String((e as any)?.message || e).slice(0, 120) } }
   // Vendor buildings go to the vendor (Jon, 2026-09-23: Capri, Lucerne and Amrit are Opal's). Any
@@ -85,7 +93,7 @@ async function run(req: NextRequest) {
   // is following that task. Best effort - a comment failure must never fail the task mirror.
   let comments: any = null
   try { comments = await syncBreezewayComments(120, { deadline }) } catch (e) { comments = { error: String((e as any)?.message || e).slice(0, 120) } }
-  return NextResponse.json({ ranAt: new Date().toISOString(), ...result, comments, extension, alert, vendors, garden, ms: Date.now() - started })
+  return NextResponse.json({ ranAt: new Date().toISOString(), ...result, comments, extension, cleanFix, alert, vendors, garden, ms: Date.now() - started })
 }
 
 const withReceipt = withRouteReceipt<NextRequest>('breezeway-tasks', run)

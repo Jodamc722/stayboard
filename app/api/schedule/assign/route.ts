@@ -11,6 +11,8 @@ import { loadIntel, renderIntel, INTEL_STRIP_RE, type IntelCtx } from '@/lib/lis
 import { requireLevel } from '@/lib/access'
 import { bustOpsDay } from '@/lib/ops-day'
 import { neverAssignRefusal } from '@/lib/never-assign'
+import { guestsStaying } from '@/lib/clean-fix'
+import { occupiedWarning } from '@/lib/clean-fix-rules'
 
 // STAY INTEL now lives in lib/listingIntel.ts and is written FOR THE CLEANER: the deadline, how
 // long the stay that just ended was, what guests keep saying about this unit, and what the last
@@ -110,6 +112,9 @@ async function handlePost(req: NextRequest) {
   const CONC = 6
   for (let i = 0; i < items.length; i += CONC) { await Promise.all(items.slice(i, i + CONC).map(handleItem)) }
   const pushed = results.filter(r => r.ok).length
+  // A GUEST IS IN THE UNIT (Jon, 2026-12-23): the push goes through, and the person pushing is told nobody leaves that day.
+  const staying = await guestsStaying(results.filter(r => r.ok))
+  for (const r of results as any[]) { const until = r.ok && staying[r.listingId + '|' + r.date]; if (until) r.warning = occupiedWarning(until) }
   // Bust the schedule cache so the next load reflects the fresh assignment right away.
   if (pushed > 0) { try { revalidateTag('schedule') } catch (e) { console.error('assign: revalidateTag failed', e) } }
   return NextResponse.json({ ok: true, pushed, failed: results.length - pushed, results })

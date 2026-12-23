@@ -864,6 +864,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     const errs: Record<string, string> = {}
     const okRes: { key: string; taskId: string | null }[] = []
     let notesMissed = 0
+    const occupied: string[] = []
     try {
       // 25 AT A TIME. One request for a whole day could run past the route's 60 seconds, and the
       // board then said "Push failed" over a push that had half landed.
@@ -877,7 +878,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
           for (const x of ((j.results || []) as any[])) {
             const k = `${x.listingId}__${x.date}`
             answered[k] = true
-            if (x.ok) { okRes.push({ key: k, taskId: x.taskId ? String(x.taskId) : null }); if (x.descriptionSaved === false) notesMissed++ }
+            if (x.ok) { okRes.push({ key: k, taskId: x.taskId ? String(x.taskId) : null }); if (x.descriptionSaved === false) notesMissed++; if (x.warning) occupied.push(cleanByKey[k]?.unit || 'a unit') }
             else errs[k] = String(x.error || 'Breezeway did not take it.')
           }
           for (const x of chunk) if (!answered[x.key]) errs[x.key] = 'No answer for this clean.'
@@ -887,8 +888,8 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       setPushErrors(errs)
       const failed = Object.keys(errs).length
       const pushed = okRes.length
-      if (pushed || failed) setPushMsg(`Pushed ${pushed} clean${pushed === 1 ? '' : 's'} to Breezeway (assignment + door code + notes)${failed ? ` · ${failed} did NOT go — the reason is on each row` : ''}${notesMissed ? ` · ${notesMissed} assigned but the notes did not save` : ''}.`)
-      setPushWarn(failed > 0 || notesMissed > 0)
+      if (pushed || failed) setPushMsg(`Pushed ${pushed} clean${pushed === 1 ? '' : 's'} to Breezeway (assignment + door code + notes)${failed ? ` · ${failed} did NOT go — the reason is on each row` : ''}${notesMissed ? ` · ${notesMissed} assigned but the notes did not save` : ''}.${occupied.length ? ` A guest is staying past this day in ${occupied.join(', ')}: check before anyone goes in.` : ''}`)
+      setPushWarn(failed > 0 || notesMissed > 0 || occupied.length > 0)
       if (failed && !pushed) setError(errs[Object.keys(errs)[0]])
       if (pushed) { setOfferSheet(true); setRefreshTick(t => t + 1); load(view, date, { silent: true }) }
     } finally { setPushing(false); busyRef.current.push = false }
@@ -905,12 +906,12 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     const k = keyOf(c)
     setData(prev => prev ? { ...prev, days: prev.days.map(d => d.date !== c.date ? d : { ...d, markets: Object.fromEntries(Object.entries(d.markets).map(([mk, list]) => [mk, (list || []).map(x => keyOf(x) === k ? { ...x, assignedIds: ids, assignedNames: names, breezewayTaskId: taskId || x.breezewayTaskId } : x)])) as any }) } : prev)
   }
-  async function weekSend(c: Clean, ids: number[]): Promise<{ ok: boolean; taskId: string | null; error?: string }> {
+  async function weekSend(c: Clean, ids: number[]): Promise<{ ok: boolean; taskId: string | null; error?: string; warning?: string }> {
     const r = await fetch('/api/schedule/assign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ listingId: c.listingId, date: c.date, assigneeIds: ids, description: descFor(c), taskId: c.breezewayTaskId || null, sameDayTurn: c.sameDayTurn }] }) })
     const j: any = await r.json().catch(() => null)
     const x = j && Array.isArray(j.results) ? j.results[0] : null
     if (!r.ok || !x || !x.ok) return { ok: false, taskId: null, error: (x && x.error) || (j && j.error) || 'Breezeway did not take it.' }
-    return { ok: true, taskId: x.taskId ? String(x.taskId) : null }
+    return { ok: true, taskId: x.taskId ? String(x.taskId) : null, warning: x.warning }
   }
   async function weekAssign(c: Clean, p: Person) {
     const k = keyOf(c)
@@ -922,7 +923,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       if (!res.ok) { setWeekToast({ msg: c.unit + ': not assigned. ' + res.error, warn: true }); return }
       setWeekPeople(c, [p.id], [p.name], res.taskId)
       const fresh = { ...c, breezewayTaskId: res.taskId || c.breezewayTaskId }
-      setWeekToast({ msg: tidyName(p.name) + ' is on ' + c.unit + ' (' + fmtDate(c.date) + ').', undo: async () => {
+      setWeekToast({ msg: tidyName(p.name) + ' is on ' + c.unit + ' (' + fmtDate(c.date) + ').' + (res.warning ? ' ' + res.warning : ''), warn: !!res.warning, undo: async () => {
         setWeekToast(null); setWeekBusy(b => ({ ...b, [k]: true }))
         try {
           const u = await weekSend(fresh, before.ids)
@@ -1029,22 +1030,32 @@ async function pushOne(c: Clean) {
       if (j.pushed) {
         applyPushed([{ key: k, taskId: res && res.taskId ? String(res.taskId) : null }], { [k]: sent })
         const noNotes = !!res && res.descriptionSaved === false
-        setPushWarn(noNotes)
-        setPushMsg('Pushed ' + c.unit + ' to Breezeway' + (noNotes ? ' — assigned, but the notes did not save.' : '.'))
+        setPushWarn(noNotes || !!res?.warning)
+        setPushMsg('Pushed ' + c.unit + ' to Breezeway' + (noNotes ? ' — assigned, but the notes did not save.' : '.') + (res?.warning ? ' ' + res.warning : ''))
         setRefreshTick(t => t + 1)
       }
       else throw new Error((res && res.error) || 'Could not resolve the clean yet.')
     } catch (e: any) { const msg = e?.message || String(e); setPushErrors(prev => ({ ...prev, [k]: msg })); setError(c.unit + ': ' + msg) } finally { busyRef.current.push = false; setTaskAct(prev => { const n = { ...prev }; delete n[k]; return n }) }
   }
+// A guest is staying in the unit that day: say so and ask before the clean is made (Jon, 2026-12-23). No = r is null.
+async function createCleanAsking(item: Record<string, any>): Promise<{ r: Response | null; j: any; res: any }> {
+for (const confirm of [false, true]) {
+const r = await fetch('/api/breezeway/create-clean', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ ...item, confirm }] }) })
+const j = await r.json().catch(() => null)
+const res = j && j.results && j.results[0]
+if (!res?.needsConfirm) return { r, j, res }
+if (!window.confirm(res.error + ' Add the clean anyway?')) break
+}
+return { r: null, j: null, res: null }
+}
     // EXPLICIT push of a Guesty clean that Breezeway is missing - never automatic (Jon's rule).
 async function pushMissingClean(c: Clean) {
 if (!window.confirm('Create the departure clean for ' + c.unit + ' (' + c.date + ') in Breezeway?')) return
 const k = keyOf(c)
 setTaskAct(prev => ({ ...prev, [k]: true }))
 try {
-const r = await fetch('/api/breezeway/create-clean', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ listingId: c.listingId, date: c.date, guest: c.guestOut || undefined, description: descFor(c) }] }) })
-const j = await r.json().catch(() => null)
-const res = j && j.results && j.results[0]
+const { r, j, res } = await createCleanAsking({ listingId: c.listingId, date: c.date, guest: c.guestOut || undefined, description: descFor(c) })
+if (!r) return
 if (!r.ok || !j || !res || !res.ok) throw new Error((res && res.error) || (j && j.error) || 'Could not create the clean.')
 await load(view, date)
 } catch (e: any) { setError(e.message || String(e)) } finally { setTaskAct(prev => { const n = { ...prev }; delete n[k]; return n }) }
@@ -1072,9 +1083,8 @@ const d = data?.weekStart || date
 if (!window.confirm('Add a clean for ' + u.name + ' on ' + d + ' in Breezeway?')) return
 // The input stays open until the clean exists: closing it first threw away what was typed on a failure.
 try {
-const r = await fetch('/api/breezeway/create-clean', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ listingId: u.id, date: d }] }) })
-const j = await r.json().catch(() => null)
-const res = j && j.results && j.results[0]
+const { r, j, res } = await createCleanAsking({ listingId: u.id, date: d })
+if (!r) return
 if (!r.ok || !res || !res.ok) throw new Error((res && res.error) || (j && j.error) || 'Could not add the clean.')
 setAddUnit('')
 setAdding(false)

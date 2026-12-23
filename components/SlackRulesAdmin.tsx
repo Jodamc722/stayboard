@@ -102,6 +102,8 @@ const ALERTS: { key: string; title: string; blurb: string; dest: Dest }[] = [
     blurb: 'Someone pushed a task from the Ops board onto a unit with a guest staying and confirmed it. The team is asked to confirm PTE (permission to enter) with customer service first. Said once per push.' },
   { key: 'extension_move', title: 'Clean moved by an extension', dest: { kind: 'area', note: 'the market housekeeping room' },
     blurb: 'A guest extended, Breezeway moved the departure clean to the new check-out, and the cleaner on it was taken off so the day can be planned again. Said once per move.' },
+  { key: 'clean_fix', title: 'Clean on a canceled or changed booking', dest: { kind: 'area', note: 'the market housekeeping room' },
+    blurb: 'A departure clean sat on a day nobody checks out, or a checkout had two. It was moved to the next checkout or the extra was removed. Cleans that need a person to decide (the same guest booked again, a guest canceled during the stay) are asked about here. Each is said once.' },
   { key: 'unpaid_reservations', title: 'Unpaid reservations', dest: { kind: 'area', note: 'customer care room (#vr-customercareteam)' },
     blurb: 'Direct, Vrbo and Google reservations with money still owed, tagging @ccs and Bernadette. Said the first time a reservation needs collecting, the moment one passes its 48 hours, and once each morning while anything is owed. A balance whose next payment is still ahead on Guesty\u2019s schedule is left alone. The list is the Unpaid page on Reservations.' },
   { key: 'expedia_promo', title: 'Expedia promotion or a jump in bookings', dest: { kind: 'channel', field: 'leadershipChannel' },
