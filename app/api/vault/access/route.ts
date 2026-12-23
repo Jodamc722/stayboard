@@ -38,12 +38,15 @@ export async function GET() {
   try {
     const db = supabaseAdmin()
     const since = new Date(Date.now() - 30 * 86400000).toISOString()
-    const [{ data: users }, rows, { data: log }, roles] = await Promise.all([
+    const [{ data: users }, rows, { data: log }, roles, { data: first }] = await Promise.all([
       db.from('app_users').select('email,profile,role,access_role,workspace,features,status,businesses').eq('status', 'active').limit(300),
       allVaultAccess(),
       db.from(LOG).select('email,action,detail,created_at').gte('created_at', since).limit(5000),
       getRoles(),
+      db.from('app_settings').select('value').eq('key', 'vault_let_in').maybeSingle(),
     ])
+    // Who starts ticked under "Let people in": the emails the owner named (app_settings vault_let_in), nobody else.
+    const named = new Set(String((first as any)?.value || '').split(/[\s,]+/).map(lower).filter(Boolean))
     const byEmail = new Map(rows.map(r => [r.email, r]))
     const use: Record<string, { unlocks: number; copies: number; opens: number; wrong: number; last: string | null }> = {}
     for (const l of (log || []) as any[]) {
@@ -63,6 +66,7 @@ export async function GET() {
       return {
         email, name: String((u.profile && (u.profile.name || u.profile.full_name)) || ''), role: u.role || null, owner,
         page: owner || (resolveLevels(u, roles).levels.vault || 'off') !== 'off',   // does Vault show in their menu
+        named: named.has(email),
         enabled: owner ? true : !!a?.enabled, level: owner ? 'manage' : (a?.level || null), collections: owner ? null : (a ? a.collections : null),
         hasRow: !!a, hasPin: !!a?.hasPin, grantedBy: a?.grantedBy || null, grantedAt: a?.grantedAt || null,
         revokedAt: a?.revokedAt || null, revokedBy: a?.revokedBy || null, note: a?.note || null,
@@ -73,7 +77,7 @@ export async function GET() {
     // Rows for people no longer in app_users (left the company, row never removed) — still shown so they can be revoked.
     const known = new Set(people.map(p => p.email))
     for (const a of rows) if (!known.has(a.email)) people.push({
-      email: a.email, name: '', role: null, page: false, owner: false, enabled: a.enabled, level: a.level, collections: a.collections, hasRow: true, hasPin: a.hasPin,
+      email: a.email, name: '', role: null, page: false, named: false, owner: false, enabled: a.enabled, level: a.level, collections: a.collections, hasRow: true, hasPin: a.hasPin,
       grantedBy: a.grantedBy, grantedAt: a.grantedAt, revokedAt: a.revokedAt, revokedBy: a.revokedBy, note: (a.note ? a.note + ' · ' : '') + 'no longer an app user',
       lastUnlockAt: a.lastUnlockAt, unlockCount: a.unlockCount, use30: use[a.email] || { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null },
     })

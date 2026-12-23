@@ -1,7 +1,7 @@
 'use client'
 // Who may open the vault, who did, and who can open one login. Admins see the log and the list of people;
 // letting someone in is the owner's alone (lib/vault-rules accessChangeProblem, checked again on the server).
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { sharedMessage, useVaultPeople, personLabel } from '@/components/VaultBank'
 import { Note, input, label, personName, primary, quiet, small, useBusy, when, type Group, type Login, type VaultCall } from '@/components/VaultBits'
@@ -56,7 +56,7 @@ export function LogView({ call, activity }: { call: VaultCall; activity: ReactNo
 }
 
 // ── People, groups and backups ───────────────────────────────────────────────────────────────────
-type Person = { email: string; name: string; role: string | null; page: boolean; owner: boolean; enabled: boolean; level: 'view' | 'manage' | null; collections: string[] | null; hasPin: boolean; lastUnlockAt: string | null; use30: { opens: number; copies: number; wrong: number } }
+type Person = { email: string; name: string; role: string | null; page: boolean; named: boolean; owner: boolean; enabled: boolean; level: 'view' | 'manage' | null; collections: string[] | null; hasPin: boolean; lastUnlockAt: string | null; use30: { opens: number; copies: number; wrong: number } }
 
 export function PeopleView({ call, groups, isOwner, me, reload }: { call: VaultCall; groups: Group[]; isOwner: boolean; me: string; reload: () => Promise<void> }) {
   const [people, setPeople] = useState<Person[] | null>(null)
@@ -111,10 +111,11 @@ export function PeopleView({ call, groups, isOwner, me, reload }: { call: VaultC
   )
 }
 
-/** Everyone who is not in yet, ticked and let in together. People whose menu has no Vault tab start unticked. */
-function LetIn({ people, groups, busy, onAdd }: { people: Person[]; groups: Group[]; busy: boolean; onAdd: (emails: string[], collections: string[]) => void }) {
+/** Everyone who is not in yet. The people the owner named start ticked, on top, and go in together. */
+function LetIn({ people: all, groups, busy, onAdd }: { people: Person[]; groups: Group[]; busy: boolean; onAdd: (emails: string[], collections: string[]) => void }) {
   const [open, setOpen] = useState(false), [off, setOff] = useState<Record<string, boolean>>({}), [cols, setCols] = useState<Record<string, boolean>>({})
-  const on = (p: Person) => off[p.email] === undefined ? p.page : !off[p.email]
+  const people = useMemo(() => [...all.filter(p => p.named), ...all.filter(p => !p.named)], [all])
+  const on = (p: Person) => off[p.email] === undefined ? p.named : !off[p.email]
   const picked = people.filter(on), tick = 'w-5 h-5 sm:w-4 sm:h-4 shrink-0 accent-brand-600'
   if (!open) return <button type="button" onClick={() => setOpen(true)} className={primary}>Let people in</button>
   return (
