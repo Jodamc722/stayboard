@@ -71,9 +71,10 @@ export async function loadGardenPace(): Promise<Pace | null> {
   } catch { return null }
 }
 
-/** `htmlWithRevenue` is the same email with Revenue and pace at the end, for the people allowed to see it. */
+/** `htmlWithRevenue` is the same email with Revenue and pace at the end, for the people allowed to see it. A slow
+ *  read gives up after a minute, so the hotel's email is never held back by it. */
 export async function buildGardenMorning(opts: { revenue?: boolean } = {}): Promise<{ subject: string; html: string; htmlWithRevenue?: string; counts: { checkouts: number; arrivals: number } }> {
-  const [{ model, syncAt }, pace] = await Promise.all([loadGardenModel(), opts.revenue ? loadGardenPace() : Promise.resolve(null)])
+  const [{ model, syncAt }, pace] = await Promise.all([loadGardenModel(), opts.revenue ? Promise.race([loadGardenPace(), new Promise<null>(r => setTimeout(() => r(null), 60_000))]) : Promise.resolve(null)])
   const r = renderGarden(model, syncAt)
   return { ...r, ...(pace ? { htmlWithRevenue: renderGarden(model, syncAt, pace).html } : {}), counts: { checkouts: model.counts.departures, arrivals: model.counts.arrivals } }
 }
