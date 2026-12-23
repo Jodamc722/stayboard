@@ -21,6 +21,8 @@ import { isTaskDone } from '@/lib/task-categories'
 import { updateBreezewayTask, breezewayConfigured } from '@/lib/breezeway'
 import { removeOwnDuplicate } from '@/lib/own-tasks'
 import { taskCreatorOn } from '@/lib/task-creators'
+import { marketKnown } from '@/lib/segments'
+import { autoPickOk } from '@/lib/home-market'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -168,9 +170,13 @@ export async function GET(req: NextRequest) {
       const { data: todays } = await db.from('breezeway_tasks_sync')
         .select('reference_property_id,name,status,type_department,assignees,finished_at')
         .eq('scheduled_date', date).limit(1000) // deliberate cap: one day of Breezeway tasks (~90–300) — the cap never bites, so the consolidation acts on exactly what it did before
-      const { data: ls } = await db.from('guesty_listings').select('id,nickname,title').limit(1000) // deliberate cap: one row per Guesty listing (~290, inactive included)
+      const { data: ls } = await db.from('guesty_listings').select('id,nickname,title,building,address_city').limit(1000) // deliberate cap: one row per Guesty listing (~290, inactive included)
       const nameOf: Record<string, string> = {}
-      for (const l of (ls || []) as any[]) nameOf[String(l.id)] = String(l.nickname || l.title || 'Unit')
+      const marketById: Record<string, string | null> = {}
+      for (const l of (ls || []) as any[]) {
+        nameOf[String(l.id)] = String(l.nickname || l.title || 'Unit')
+        marketById[String(l.id)] = marketKnown(l.building, l.address_city, l.nickname || l.title)
+      }
 
       // One visit per unit, and only where somebody is actually going: an unassigned open task is
       // not a visit, it is a hope, and dragging three more jobs onto it helps nobody.
@@ -179,12 +185,15 @@ export async function GET(req: NextRequest) {
         if (/delete|cancel/i.test(String(t.status || ''))) continue
         if (isTaskDone(t.status, t.finished_at)) continue
         if (deptOf(t.type_department) !== 'maintenance') continue
-        const who = Array.isArray(t.assignees)
-          ? (t.assignees.map((p: any) => String(p && typeof p === 'object' ? (p.name ?? '') : p).trim()).filter(Boolean)[0] || null)
-          : null
-        if (!who) continue
+        const names: string[] = Array.isArray(t.assignees)
+          ? t.assignees.map((p: any) => String(p && typeof p === 'object' ? (p.name ?? '') : p).trim()).filter(Boolean)
+          : []
+        if (!names.length) continue
         const lid = String(t.reference_property_id)
-        if (!(lid in visits)) visits[lid] = who
+        // SOMEBODY OUT OF THEIR HOME MARKET (lib/home-market, Jon 2026-12-23) was put on that one task by
+        // hand: the visit still counts, but the unit's other tasks do not follow them. The next person on
+        // the visit takes them, or they move to the day and keep whoever they had.
+        if (!visits[lid]) visits[lid] = names.find(n => autoPickOk(n, marketById[lid])) || null
       }
       for (const lid of Object.keys(visits).slice(0, 60)) {
         const r = await sweepUnit({
