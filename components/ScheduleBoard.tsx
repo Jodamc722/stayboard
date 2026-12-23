@@ -1327,14 +1327,17 @@ async function pushBlocks() {
    the strip is one swipeable row; from sm up it is the grid it was. Every number on a card comes
    from staffingFor() — the same call the rail makes for the day that is open. */
 <div className="flex gap-1.5 overflow-x-auto snap-x pb-0.5 sm:grid sm:grid-cols-4 sm:overflow-visible sm:pb-0 lg:grid-cols-7">
-{stripDays.map(d => { const sel = d.date === boardDate; const st = staffingFor(d.date, d); const past = !!d.isPast && !d.isToday; const hrs = Math.round(st.targetH * 10) / 10; const total = st.cleans + st.projCleans; const nb = (fc && fc.newBookings && fc.newBookings[d.date]) || []; const dot = nb.some(id => !seen[id]); return (
+{stripDays.map(d => { const sel = d.date === boardDate; const st = staffingFor(d.date, d); const past = !!d.isPast && !d.isToday; const hrs = Math.round(st.targetH * 10) / 10; const nb = (fc && fc.newBookings && fc.newBookings[d.date]) || []; const dot = nb.some(id => !seen[id]); return (
 <button key={d.date} onClick={() => load('day', d.date)} title={market === 'vendor' ? undefined : st.cleans + ' booked' + (st.projCleans ? ' + ' + st.projCleans + ' likely still to book' : '') + '\n' + fmtH(st.kpiH + st.projH) + ' KPI hours + ' + GROWTH + '% buffer = ' + fmtH(st.targetH) + ' → ' + st.need + ' cleaner' + (st.need === 1 ? '' : 's') + ' at ' + SHIFT_H + 'h\n' + st.working + ' working' + (st.onCall ? ' · ' + st.onCall + ' on call (not counted)' : '') + (dot ? '\nNew booking not seen yet' : '')} className={'shrink-0 w-[104px] snap-start sm:w-auto rounded-xl px-2.5 py-1.5 text-left bg-white transition ' + (sel ? 'border-2 border-neutral-900' : 'border border-line hover:border-neutral-400') + (past && !sel ? ' opacity-50' : '')}>
 <div className="flex items-baseline justify-between gap-1">
 <span className={'text-[10px] uppercase tracking-wide ' + (d.isToday ? 'font-bold text-neutral-900' : 'font-semibold text-muted')}>{d.day} {Number(d.date.slice(8, 10))}{dot && <span role="img" aria-label="New booking not seen yet" className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-fuchsia-500 align-middle" />}</span>
 {d.isToday && <span className="text-[9px] font-bold text-emerald-700">TODAY</span>}
 </div>
 <div className="flex items-baseline gap-1.5 flex-wrap">
-<span className="text-lg font-bold leading-tight">{market === 'vendor' ? vendorOn(d) : total}{market !== 'vendor' && !past && st.projCleans > 0 ? <span className="text-[10px] font-medium text-muted">*</span> : null}<span className="ml-1 text-[10px] font-medium text-muted">{market === 'vendor' ? 'vendor' : 'cleans'}</span></span>
+{/* BOOKED CLEANS ONLY (Jon, 2026-12-23: "the cleans are not matching what is showing in scheduler"). The big number
+    was booked + likely-still-to-book, so Fri read 13* over a board of 11. It is the board's own count now; the
+    forecast's extra sits beside it as "+N likely" and still feeds the hours and the cleaners needed. */}
+<span className="text-lg font-bold leading-tight">{market === 'vendor' ? vendorOn(d) : st.cleans}<span className="ml-1 text-[10px] font-medium text-muted">{market === 'vendor' ? 'vendor' : 'cleans'}</span>{market !== 'vendor' && !past && st.projCleans > 0 ? <span className="ml-1 text-[10px] font-medium text-muted" title={st.projCleans + ' more expected from what usually still books'}>+{st.projCleans} likely</span> : null}</span>
 {/* UNASSIGNED, NOT CREW/NEED (Jon, 2026-12-23: "that number should show how many cleans are unassigned"). The open
     day uses the board's own count (it includes picks staged in this browser); other days use the forecast's. */}
 {market !== 'vendor' && past && <span className="text-[10px] text-muted">{st.working} scheduled</span>}
