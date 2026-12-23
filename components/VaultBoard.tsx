@@ -125,13 +125,14 @@ function LockScreen({ b, onOpen }: { b: Board; onOpen: () => Promise<void> }) {
       <div className="text-center">
         <Lock size={26} className="mx-auto text-brand-600" />
         <h1 className="mt-3 text-[20px] font-bold text-ink">Vault</h1>
-        <p className="mt-1 text-[13px] text-muted">{code ? 'Enter the vault code to see the logins.' : 'Enter your Vault password to see the logins.'}</p>
+        <p className="mt-1 text-[13px] text-muted">{code ? 'Enter the vault code, or choose your own password below.' : 'Enter your Vault password to see the logins.'}</p>
       </div>
       <input type="password" autoFocus autoComplete="off" data-1p-ignore data-lpignore="true" aria-label={code ? 'Vault code' : 'Your Vault password'} value={pin} onChange={e => setPin(e.target.value)}
         className={input + ' mt-4 text-center !py-3'} placeholder={code ? 'Vault code' : 'Vault password'} />
       {err && <p role="alert" className="mt-2 text-[13px] text-rose-700 text-center">{err}</p>}
       <button type="submit" disabled={busy || !pin.trim()} className={primary + ' w-full mt-3'}>{busy ? <Loader2 size={14} className="animate-spin" /> : null} Open</button>
       <button type="button" onClick={() => setChange(true)} className="block mx-auto mt-3 text-[12.5px] font-semibold text-brand-700 hover:underline">{b.access.hasPin ? 'Change my password' : 'Choose my own password'}</button>
+      {b.isOwner && b.codeSet && <a href="/users?tab=settings&panel=share" className="block mt-2 text-center text-[12.5px] text-muted hover:underline">Forgot the vault code? Set a new one in Settings</a>}
       <p className="mt-4 pt-3 border-t border-line text-[12px] text-muted text-center">Everything you open or copy is logged with your name.{!b.isOwner && b.access.hasPin ? ' Forgot your password? The owner can clear it.' : ''}</p>
     </form>
   )
