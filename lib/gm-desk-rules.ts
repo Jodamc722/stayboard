@@ -21,9 +21,11 @@ import { maskCodeNearDigits } from './eve/redact'
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const low = (v: unknown) => str(v).trim().toLowerCase()
 
-export const KINDS = ['email', 'slack', 'text', 'bill', 'listing', 'task'] as const
+export const KINDS = ['email', 'slack', 'text', 'bill', 'listing', 'task', 'reminder', 'tracker'] as const
 export type Kind = typeof KINDS[number]
-export const KIND_LABEL: Record<Kind, string> = { email: 'Email', slack: 'Slack', text: 'Text', bill: 'Bill', listing: 'Listing change', task: 'Task' }
+export const KIND_LABEL: Record<Kind, string> = { email: 'Email', slack: 'Slack', text: 'Text', bill: 'Bill', listing: 'Listing change', task: 'Task', reminder: 'Reminder', tracker: 'Tracker' }
+/** Kinds Jon makes from the chat box that are not mail: they come back on their date, never from the inbox. */
+export const isOwnKind = (k: unknown) => k === 'reminder' || k === 'tracker'
 
 /** The piles, most urgent first. A disagreement between the two passes goes to the more urgent one. */
 export const BUCKETS = ['needs_you', 'look_into', 'waiting', 'close', 'notification', 'noise'] as const
@@ -49,23 +51,26 @@ export const STATUS_LABEL: Record<Status, string> = { open: 'Open', ready: 'Appr
 export type Draft = { to: string[]; cc: string[]; subject: string; body: string; at?: string }
 export type Audit = { bucket: Bucket; what: string; agreed: boolean } | null
 export type Receipt = { at: string; by: string; what: string }
+/** One open question on a tracker. asked_at is when a follow-up was SENT (sending is off, so only drafted_at moves). */
+export type Question = { id: string; q: string; who: string; drafted_at: string | null; asked_at: string | null; answer: string; source: string; answered_at: string | null }
 export type Item = {
   id: string; kind: Kind; source_key: string; bucket: Bucket; title: string; sender: string; what: string; todo: string
   plan: string; draft: Draft | null; contacts: string[]; owner: string | null; due: string | null; amount: number | null
   status: Status; reason: string; private: boolean; audit: Audit; receipt: Receipt[]; link: string | null; last_msg_at: string | null
   created_at: string; updated_at: string
+  questions: Question[]; follow_every: number; workdays: boolean
 }
 export type Version = { id: number; item_id: string; at: string; by: string; changes: Change[]; undone_at: string | null }
 export type Change = { field: Field; before: unknown; after: unknown }
 
 /** Every field a patch can name. 'draft.*' are the parts of the draft. */
-export const FIELDS = ['title', 'plan', 'owner', 'due', 'draft.subject', 'draft.body', 'draft.to', 'draft.cc', 'bucket', 'status', 'amount', 'reason'] as const
+export const FIELDS = ['title', 'plan', 'owner', 'due', 'draft.subject', 'draft.body', 'draft.to', 'draft.cc', 'bucket', 'status', 'amount', 'reason', 'what', 'questions', 'follow_every', 'workdays'] as const
 export type Field = typeof FIELDS[number]
 /** What the model may touch. Everything else is Jon's tap only. */
 export const MODEL_FIELDS: readonly Field[] = ['title', 'plan', 'owner', 'due', 'draft.subject', 'draft.body', 'draft.to', 'draft.cc']
 export const JON_ONLY_WHY = 'Only Jon can approve, set an amount or move an item between piles.'
 
-const LIMIT: Partial<Record<Field, number>> = { reason: 500, title: 200, plan: 2000, owner: 80, 'draft.subject': 300, 'draft.body': 8000 }
+const LIMIT: Partial<Record<Field, number>> = { reason: 500, what: 600, title: 200, plan: 2000, owner: 80, 'draft.subject': 300, 'draft.body': 8000 }
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i
 export const cleanEmail = (v: unknown): string | null => { const s = low(v).replace(/^.*<([^>]+)>.*$/, '$1').trim(); return EMAIL_RE.test(s) ? s : null }
 export const validDay = (v: unknown): string | null => {
@@ -143,6 +148,16 @@ export function applyPatch(actor: 'model' | 'jon', it: Item, patch: Record<strin
         if (gap) return { ok: false, why: 'Fill in ' + gap[0] + ' first.' }
       }
       val = raw
+    } else if (k === 'questions') {
+      const q = cleanQuestions(raw, it.questions)
+      if (!q.ok) return { ok: false, why: q.why }
+      val = q.list
+    } else if (k === 'follow_every') {
+      const n = Math.round(Number(raw))
+      if (!Number.isFinite(n) || n < 1 || n > 30) return { ok: false, why: 'Follow up every 1 to 30 days.' }
+      val = n
+    } else if (k === 'workdays') {
+      val = raw === true || raw === 'true'
     } else if (k === 'amount') {
       if (raw == null || str(raw).trim() === '') val = null
       else { const n = Number(str(raw).replace(/[$,\s]/g, '')); if (!Number.isFinite(n) || n < 0 || n > 10_000_000) return { ok: false, why: 'That amount is not a number.' }; val = Math.round(n * 100) / 100 }
@@ -168,7 +183,133 @@ export function applyPatch(actor: 'model' | 'jon', it: Item, patch: Record<strin
     changes.push({ field: k, before: before ?? null, after: val ?? null })
   }
   if (!changes.length) return { ok: false, why: 'Nothing changed.' }
+  if (next.kind === 'tracker' && changes.some(c => c.field === 'questions') && OPENISH.has(next.status) && allAnswered(next.questions)) {
+    changes.push({ field: 'status', before: next.status, after: 'done' })
+    next.status = 'done'
+  }
   return { ok: true, next, changes }
+}
+const OPENISH = new Set<string>(['open', 'snoozed', 'failed'])
+
+// ── Trackers ─────────────────────────────────────────────────────────────────────────────────────────────────────
+export const MAX_QUESTIONS = 30
+/** A question that asks for a code: its answer is never kept, only that it is in the vault. */
+const CODE_Q = /\b(door|gate|lock|lockbox|keypad|pass ?code|codes?|c[oó]digos?|pin|combo|entry|wi-?fi|alarm|password|garage opener)\b/i
+export const VAULT_ANSWER = 'Yes, in the vault'
+export function safeAnswer(q: string, answer: unknown): string {
+  const a = str(answer).replace(/\s+/g, ' ').trim().slice(0, 1000)
+  if (!a) return ''
+  if (CODE_Q.test(q) && /\d{3,}|\*\d|#/.test(a)) return VAULT_ANSWER
+  return maskSecrets(a)
+}
+export const allAnswered = (qs: Question[]) => qs.length > 0 && qs.every(q => !!q.answer.trim())
+const newId = () => Math.random().toString(36).slice(2, 10)
+/** Jon's list of questions: kept in his order, ids kept, answers made safe, answered_at set the moment one lands. */
+export function cleanQuestions(raw: unknown, before: Question[] = []): { ok: true; list: Question[] } | { ok: false; why: string } {
+  if (!Array.isArray(raw)) return { ok: false, why: 'Questions must be a list.' }
+  if (raw.length > MAX_QUESTIONS) return { ok: false, why: 'At most ' + MAX_QUESTIONS + ' questions on one tracker.' }
+  const had = new Map(before.map(q => [q.id, q]))
+  const now = new Date().toISOString()
+  const out: Question[] = []
+  for (const x of raw as any[]) {
+    const q = maskSecrets(str(x?.q).replace(/\s+/g, ' ').trim()).slice(0, 300)
+    if (!q) continue
+    const id = /^[a-z0-9]{4,16}$/.test(str(x?.id)) ? str(x.id) : newId()
+    const old = had.get(id)
+    const answer = safeAnswer(q, x?.answer)
+    const ts = (v: unknown) => (v && Number.isFinite(Date.parse(str(v))) ? new Date(str(v)).toISOString() : null)
+    out.push({
+      id, q, who: maskSecrets(str(x?.who).replace(/\s+/g, ' ').trim()).slice(0, 80),
+      drafted_at: ts(x?.drafted_at ?? old?.drafted_at), asked_at: ts(old?.asked_at),   // only the server's send would set asked_at
+      answer, source: answer ? (str(x?.source).trim().slice(0, 200) || (old?.answer === answer ? old.source : 'You typed it')) : '',
+      answered_at: answer ? (old?.answer === answer && old.answered_at ? old.answered_at : now) : null,
+    })
+  }
+  return { ok: true, list: out }
+}
+/** The day in Jon's time zone, as YYYY-MM-DD. */
+export const etDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
+export function addDays(day: string, n: number, workdays = false): string {
+  const d = new Date(day + 'T12:00:00Z')
+  let left = n
+  while (left > 0) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (!workdays || (w !== 0 && w !== 6)) left-- }
+  return d.toISOString().slice(0, 10)
+}
+/** A date Jon or the model gave, never in the past: none or a passed day becomes tomorrow, and says so. */
+export function clampDue(v: unknown, today: string = etDay()): { due: string; defaulted: boolean } {
+  const d = validDay(v)
+  if (d && d >= today) return { due: d, defaulted: false }
+  return { due: addDays(today, 1), defaulted: true }
+}
+/** Who to chase now: open questions grouped by person, skipping anyone already drafted for today (quiet rules). */
+export function chaseGroups(qs: Question[], today: string = etDay()): { who: string; questions: Question[] }[] {
+  const by = new Map<string, Question[]>()
+  for (const q of qs) {
+    if (q.answer.trim()) continue
+    if (q.drafted_at && etDay(new Date(q.drafted_at)) === today) continue
+    const who = q.who.trim() || 'Someone'
+    by.set(who, [...(by.get(who) || []), q])
+  }
+  return Array.from(by.entries()).map(([who, questions]) => ({ who, questions }))
+}
+/** One follow-up per person, only their open questions, in Jon's voice. No facts are added, so nothing is invented. */
+export function chaseDraft(title: string, who: string, qs: Question[]): { subject: string; body: string } {
+  const first = who.split(/\s+/)[0]
+  const lines = qs.map(q => '- ' + q.q).join('\n')
+  return {
+    subject: 'Following up: ' + title.slice(0, 120),
+    body: 'Hi ' + first + ',\n\nFollowing up on ' + title.slice(0, 120) + '. ' + (qs.length === 1 ? 'I still need an answer to this:' : 'I still need answers to these:') + '\n\n' + lines + '\n\nThank you,\nJon',
+  }
+}
+/** "1 of 4 answered. Next follow-up: Dec 24" */
+export function trackerLine(it: Pick<Item, 'questions' | 'due'>): string {
+  const done = it.questions.filter(q => q.answer.trim()).length
+  const day = it.due ? new Date(it.due + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
+  return done + ' of ' + it.questions.length + ' answered.' + (day ? ' Next follow-up: ' + day : '')
+}
+
+// ── Completed ────────────────────────────────────────────────────────────────────────────────────────────────────
+/** Statuses that finish an item and go in the Completed log. */
+export const FINISHED = new Set(['done', 'no', 'ready'])
+/** How it ended, in words, for the log. */
+export function finishLine(it: Pick<Item, 'kind' | 'questions' | 'draft'>, status: string): string {
+  if (status === 'ready') return it.kind === 'bill' ? 'Approved for payables, not sent.' : it.kind === 'task' ? 'Approved, task not created yet.' : 'Approved, not sent (sending is off).'
+  if (status === 'no') return 'Dropped.'
+  if (it.kind === 'tracker') return allAnswered(it.questions) ? 'Every question answered.' : 'Closed with ' + it.questions.filter(q => !q.answer.trim()).length + ' still open.'
+  if (it.kind === 'reminder') return 'Done.'
+  return 'Closed, nothing sent.'
+}
+
+// ── The chat box: "remind me ...", "follow up on ...", "track ..." ──────────────────────────────────────────────
+export const CHAT_PROMPT = `Jon, who runs Stay Hospitality, typed a line into his desk's chat box. Decide what it is and return ONLY a JSON object.
+- A reminder ("remind me to ...", "don't let me forget ..."): {"type":"reminder","title": the thing to do in under 70 characters,"due":"YYYY-MM-DD" or ""}
+- A tracker: something with open questions to chase until answered ("track building access ...", "follow up until ... answers", a list of questions): {"type":"tracker","title": under 70 characters,"what": one sentence on why it matters,"due": first follow-up "YYYY-MM-DD" or "","questions":[{"q": one question,"who": who owes the answer, or ""}]}
+- An email or a task he wants drafted ("email Ryan ...", "ask Gus to ..."): {"type":"draft","kind":"email" or "task","title": what Yes does, under 60 characters,"what": one sentence,"subject": the subject or task name,"body": the email in Jon's voice (short, warm, direct, no emoji, signed "Jon") or the task steps one per line,"plan": up to 3 short steps,"due":"YYYY-MM-DD" or ""}
+A plain "follow up on X" with no questions is a reminder. Dates: use the Today line to turn "Friday" or "next week" into a day; never a day before Today.
+Never invent a name, figure, date or promise he did not give. Never add an email address. Never write a door code, lock code or password: write "in the vault".`
+export type ChatAsk =
+  | { type: 'reminder'; title: string; due: string | null }
+  | { type: 'tracker'; title: string; what: string; due: string | null; questions: { q: string; who: string }[] }
+  | { type: 'draft'; ask: NewAsk }
+export function readChat(text: unknown): ChatAsk | null {
+  const j = parseJson(text)
+  if (!j) return null
+  const one = (v: unknown, n: number) => maskSecrets(str(v).replace(/\s+/g, ' ').trim()).slice(0, n)
+  if (j.type === 'reminder') { const title = one(j.title, 120); return title ? { type: 'reminder', title, due: validDay(j.due) } : null }
+  if (j.type === 'tracker') {
+    const title = one(j.title, 120)
+    const qs = (Array.isArray(j.questions) ? j.questions : []).slice(0, MAX_QUESTIONS).map((x: any) => ({ q: one(x?.q, 300), who: one(x?.who, 80) })).filter((x: any) => x.q)
+    return title ? { type: 'tracker', title, what: one(j.what, 400), due: validDay(j.due), questions: qs } : null
+  }
+  if (j.type === 'draft') { const a = readNewAsk(JSON.stringify(j)); return a ? { type: 'draft', ask: a } : null }
+  return null
+}
+/** The one line back under the chat box. */
+export function chatLine(kind: Kind, title: string, due: string | null, defaulted: boolean): string {
+  const day = due ? new Date(due + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
+  if (kind === 'reminder') return (defaulted ? 'No day given, so ' : 'Got it. ') + 'I\'ll remind you on ' + day + ': ' + title
+  if (kind === 'tracker') return 'Tracker made: ' + title + '. First follow-up ' + day + (defaulted ? ' (no day given, so tomorrow).' : '.')
+  return 'Drafted: ' + title + '. Nothing happens until your Yes.'
 }
 
 /**
@@ -185,7 +326,7 @@ export function undoPatch(it: Item, v: Pick<Version, 'changes' | 'undone_at'>): 
   return applyPatch('jon', it, patch)
 }
 
-export const fieldWord = (f: Field): string => ({ title: 'title', plan: 'plan', owner: 'owner', due: 'due date', 'draft.subject': 'subject', 'draft.body': 'draft', 'draft.to': 'To line', 'draft.cc': 'Cc line', bucket: 'pile', status: 'status', amount: 'amount', reason: 'reason' } as Record<Field, string>)[f] || f
+export const fieldWord = (f: Field): string => ({ title: 'title', plan: 'plan', owner: 'owner', due: 'due date', 'draft.subject': 'subject', 'draft.body': 'draft', 'draft.to': 'To line', 'draft.cc': 'Cc line', bucket: 'pile', status: 'status', amount: 'amount', reason: 'reason', what: 'why', questions: 'questions', follow_every: 'follow-up days', workdays: 'working days' } as Record<Field, string>)[f] || f
 
 // ── What may be stored, and what may go to the model ─────────────────────────────────────────────────────────────
 
@@ -291,11 +432,16 @@ export function isNeverShow(title: unknown, what: unknown = ''): boolean {
 }
 
 /** Where an item shows on the desk (display only; the stored pile is kept for the sorter and its checks). */
-export type DeskView = 'needs_you' | 'worth' | 'waiting' | 'filed' | 'private'
+export type DeskView = 'needs_you' | 'worth' | 'waiting' | 'filed' | 'private' | 'coming'
 export const WORTH_MAX = 7
 export const WORTH_DAYS = 3
-export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' | 'private' | 'last_msg_at' | 'kind'> & Partial<Pick<Item, 'todo' | 'draft'>>, now: Date = new Date()): { view: DeskView; why: string } {
+export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' | 'private' | 'last_msg_at' | 'kind'> & Partial<Pick<Item, 'todo' | 'draft' | 'due' | 'questions'>>, now: Date = new Date()): { view: DeskView; why: string } {
   if (it.private) return { view: 'private', why: '' }
+  // Jon's own reminders and trackers: For you on their date, Coming up before it.
+  if (isOwnKind(it.kind)) {
+    const why = it.kind === 'tracker' ? trackerLine({ questions: it.questions || [], due: null }) : ''
+    return !it.due || it.due <= etDay(now) ? { view: 'needs_you', why } : { view: 'coming', why }
+  }
   if (it.title === CODE_TITLE || isCodeMail(it.title)) return { view: 'filed', why: '' }
   if (isOwnSystemMail(it.title, it.sender)) return { view: 'filed', why: 'Our own system mail' }
   if (it.bucket !== 'needs_you' && isOwnAutomation(it.title, it.sender)) return { view: 'filed', why: '' }
@@ -368,7 +514,6 @@ export function etStamp(ms: number): string {
 }
 const ymdET = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
 const minET = (d: Date) => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(d); return Number(p.find(x => x.type === 'hour')?.value) * 60 + Number(p.find(x => x.type === 'minute')?.value) }
-const addDays = (ymd: string, n: number) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
 /** Has a date or time the draft offers already passed? Counted from when the draft was written, in ET. Returns the
@@ -554,6 +699,11 @@ export function itemFromRow(r: any): Item {
     private: !!r?.private, audit: r?.audit && isBucket(r.audit.bucket) ? { bucket: r.audit.bucket, what: str(r.audit.what), agreed: !!r.audit.agreed } : null,
     receipt: Array.isArray(r?.receipt) ? r.receipt.map((x: any) => ({ at: str(x?.at), by: str(x?.by), what: str(x?.what) })) : [],
     link: r?.link ? str(r.link) : null, last_msg_at: r?.last_msg_at ? str(r.last_msg_at) : null, created_at: str(r?.created_at), updated_at: str(r?.updated_at),
+    questions: Array.isArray(r?.questions) ? r.questions.map((q: any) => ({
+      id: str(q?.id), q: str(q?.q), who: str(q?.who), drafted_at: q?.drafted_at ? str(q.drafted_at) : null, asked_at: q?.asked_at ? str(q.asked_at) : null,
+      answer: str(q?.answer), source: str(q?.source), answered_at: q?.answered_at ? str(q.answered_at) : null,
+    })).filter((q: Question) => q.id && q.q) : [],
+    follow_every: Number(r?.follow_every) >= 1 ? Math.min(30, Math.round(Number(r.follow_every))) : 2, workdays: !!r?.workdays,
   }
 }
 
@@ -597,6 +747,8 @@ export function yesLine(it: Pick<Item, 'kind' | 'draft' | 'owner'>): string {
 }
 /** The list row's lead: what Yes does, in a few words. */
 export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount'>): string {
+  if (it.kind === 'reminder') return 'Reminder'
+  if (it.kind === 'tracker') return 'Follow up: ' + it.title
   if (it.kind === 'task') return 'Create a task for ' + (it.owner || 'someone')
   if (it.kind === 'bill') return it.amount != null ? 'Approve $' + it.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Approve a bill'
   if (it.kind === 'email' && it.draft) {

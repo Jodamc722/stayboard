@@ -8,12 +8,15 @@
 //   POST {action:'ask', id, text}        "change it to ...": the model edits under the model's rules
 //   POST {action:'new', text}           New ask: Jon's words become a draft item (nothing happens until his Yes)
 //   POST {action:'undo', version}        put a change back
+//   GET ?view=completed&q=      the Completed log (the desk's own, agent jobs that ran live, board tasks done)
+//   POST {action:'chat', text}           the chat box: saved first as a reminder, then made a reminder, tracker or draft
+//   POST {action:'chase', id}            a tracker's "Draft follow-up": one draft per person (sending stays off)
 //   POST {action:'sort', days?}          read received mail now (read-only Gmail; inbox and archived) and sort what changed
 // Nothing here sends, archives or labels mail.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { logAdmin } from '@/lib/activity'
-import { askEdit, newAsk, threadFor, deskState, itemById, listDesk, patchItem, sortMail, undoVersion, versionsFor, DeskNotReady } from '@/lib/gm-desk'
+import { askEdit, chatAsk, chaseTracker, completedList, newAsk, threadFor, deskState, itemById, listDesk, patchItem, sortMail, undoVersion, versionsFor, DeskNotReady } from '@/lib/gm-desk'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -27,6 +30,9 @@ export async function GET(req: NextRequest) {
   const g = await requireAdmin('owner')
   if (!g.ok) return g.res
   try {
+    if (req.nextUrl.searchParams.get('view') === 'completed') {
+      return NextResponse.json({ ok: true, lines: await completedList(req.nextUrl.searchParams.get('q') || '') })
+    }
     const id = req.nextUrl.searchParams.get('id')
     if (id) {
       if (!UUID.test(id)) return NextResponse.json({ ok: false, error: 'Bad id.' }, { status: 400 })
@@ -61,6 +67,10 @@ export async function POST(req: NextRequest) {
       const r = await newAsk(String(b?.text || ''), 'Jon')
       return r.ok ? NextResponse.json({ ok: true, item: r.item }) : NextResponse.json({ ok: false, error: r.why }, { status: 409 })
     }
+    if (act === 'chat') {
+      const r = await chatAsk(String(b?.text || ''), 'Jon')
+      return r.ok ? NextResponse.json({ ok: true, item: r.item, line: r.line }) : NextResponse.json({ ok: false, error: r.why }, { status: 409 })
+    }
     if (act === 'undo') {
       const v = Number(b?.version)
       if (!Number.isInteger(v) || v <= 0) return NextResponse.json({ ok: false, error: 'Bad change id.' }, { status: 400 })
@@ -73,6 +83,10 @@ export async function POST(req: NextRequest) {
       if (!b?.patch || typeof b.patch !== 'object' || Array.isArray(b.patch)) return NextResponse.json({ ok: false, error: 'Nothing to change.' }, { status: 400 })
       const r = await patchItem(id, b.patch, 'jon', 'Jon', typeof b?.expect === 'string' ? b.expect : undefined)
       return r.ok ? NextResponse.json({ ok: true, item: r.item }) : NextResponse.json({ ok: false, error: r.why, item: (r as any).item }, { status: 409 })
+    }
+    if (act === 'chase') {
+      const r = await chaseTracker(id, 'Jon')
+      return r.ok ? NextResponse.json({ ok: true, item: r.item, drafts: r.drafts }) : NextResponse.json({ ok: false, error: r.why, item: r.item }, { status: 409 })
     }
     if (act === 'ask') {
       const r = await askEdit(id, String(b?.text || ''), 'Jon')

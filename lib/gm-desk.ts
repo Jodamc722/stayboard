@@ -26,6 +26,7 @@ import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
   ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
+  CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 
@@ -41,6 +42,7 @@ const check = <T extends { error: any }>(r: T): T => {
   if (r.error) {
     const m = str(r.error?.message)
     if (/gm_desk_(items|versions)/.test(m) && /does not exist|schema cache|relation/i.test(m)) throw new DeskNotReady('The GM desk tables are not set up yet (migration 257).')
+    if (/gm_desk_log|questions|follow_every|workdays|kind_check/.test(m) && /does not exist|schema cache|relation|column|violates/i.test(m)) throw new DeskNotReady('The chat box, trackers and Completed need migration 258.')
     throw new Error(m || 'The desk could not be read.')
   }
   return r
@@ -84,7 +86,25 @@ async function save(it: Item, next: Item, changes: Change[], by: string): Promis
   const r = check(await sb.from('gm_desk_items').update({ ...rowPatch(next, changes), receipt, updated_at: at }).eq('id', it.id).eq('updated_at', it.updated_at).select('*'))
   if (!(r.data || []).length) return { ok: false, why: 'This item changed while you were editing. It has been reloaded.' }
   check(await sb.from('gm_desk_versions').insert({ item_id: it.id, by, changes }))
-  return { ok: true, item: itemFromRow((r.data as any[])[0]) }
+  const saved = itemFromRow((r.data as any[])[0])
+  await logFinish(it, saved, by)
+  return { ok: true, item: saved }
+}
+
+/**
+ * The Completed log, written here at the moment the status changes (never from the page). Finishing adds a line;
+ * bringing it back marks the line undone and keeps it.
+ */
+async function logFinish(before: Item, after: Item, by: string) {
+  if (before.status === after.status) return
+  const sb = supabaseAdmin()
+  if (FINISHED.has(before.status)) check(await sb.from('gm_desk_log').update({ undone_at: nowIso() }).eq('item_id', after.id).is('undone_at', null))
+  if (FINISHED.has(after.status)) {
+    check(await sb.from('gm_desk_log').insert({
+      item_id: after.id, kind: after.kind, title: after.private ? 'Private email' : after.title.slice(0, 200), outcome: finishLine(after, after.status),
+      by: by.replace(/ \(undo\)$/, ''), receipt: after.private ? [] : after.receipt.slice(-5),
+    }))
+  }
 }
 
 export async function patchItem(id: string, patch: Record<string, unknown>, actor: 'jon' | 'model', by: string, expect?: string) {
@@ -174,6 +194,104 @@ export async function newAsk(text: string, by: string) {
     receipt: [{ at: nowIso(), by, what: 'asked: ' + maskSecrets(ask).slice(0, 200) }], last_msg_at: nowIso(),
   }).select('*'))
   return { ok: true as const, item: itemFromRow((ins.data as any[])[0]) }
+}
+
+/**
+ * The chat box. Jon's words are saved FIRST, as a reminder for tomorrow, so nothing is lost if the model fails or the
+ * budget brake is on. Then the model decides: a reminder (with its day), a tracker (with its questions), or a draft.
+ * A day that has passed, or no day, becomes tomorrow and the line back says so.
+ */
+export async function chatAsk(text: string, by: string): Promise<{ ok: true; item: Item; line: string } | { ok: false; why: string }> {
+  const ask = str(text).replace(/\s+/g, ' ').trim().slice(0, 1500)
+  if (!ask) return { ok: false, why: 'Type what you need.' }
+  const sb = supabaseAdmin()
+  const today = etDay()
+  const first = clampDue(null, today)
+  const ins = check(await sb.from('gm_desk_items').insert({
+    kind: 'reminder', source_key: 'chat:' + crypto.randomUUID(), bucket: 'needs_you', title: maskSecrets(ask).slice(0, 200), sender: 'Your ask',
+    what: '', todo: '', plan: '', draft: null, contacts: [], owner: 'Jon', due: first.due, status: 'open',
+    receipt: [{ at: nowIso(), by, what: 'asked: ' + maskSecrets(ask).slice(0, 200) }], last_msg_at: nowIso(),
+  }).select('*'))
+  const saved = itemFromRow((ins.data as any[])[0])
+  const kept = (why: string) => ({ ok: true as const, item: saved, line: why + ' I kept it as a reminder for tomorrow: ' + saved.title })
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return kept('Claude is not set up.')
+  const brake = await budgetBlock('gm-desk-edit')
+  if (brake) return kept('Claude is paused for now.')
+  const { model, fallback } = await modelPairFor('gm-desk-edit')
+  const r = await anthropicMessages(key, { model, max_tokens: 1500, system: CHAT_PROMPT, messages: [{ role: 'user', content: nowLineET() + '\nToday: ' + today + '\nJon: ' + maskSecrets(ask) }] }, fallback, 'gm-desk-edit')
+  const a = r.ok ? readChat(textOf(r.data)) : null
+  if (!a) return kept(r.ok ? 'I could not tell what that was.' : 'Claude did not answer.')
+  let kind: Kind, row: Record<string, unknown>, due: string, defaulted: boolean
+  if (a.type === 'draft') {
+    const c = clampDue(a.ask.due, today); kind = a.ask.kind; due = c.due; defaulted = c.defaulted
+    row = { kind, title: a.ask.title, what: a.ask.what, plan: a.ask.plan, draft: { to: [], cc: [], subject: a.ask.subject, body: a.ask.body }, owner: kind === 'task' ? null : 'Jon', due: a.ask.due ? due : null }
+  } else if (a.type === 'tracker') {
+    const c = clampDue(a.due, today); kind = 'tracker'; due = c.due; defaulted = c.defaulted
+    const q = cleanQuestions(a.questions, [])
+    row = { kind, title: a.title, what: a.what, due, questions: q.ok ? q.list : [] }
+  } else {
+    const c = clampDue(a.due, today); kind = 'reminder'; due = c.due; defaulted = c.defaulted
+    row = { kind, title: a.title, due }
+  }
+  const up = check(await sb.from('gm_desk_items').update({ ...row, updated_at: nowIso() }).eq('id', saved.id).eq('updated_at', saved.updated_at).select('*'))
+  if (!(up.data || []).length) return kept('It changed while I was reading it.')
+  const item = itemFromRow((up.data as any[])[0])
+  check(await sb.from('gm_desk_versions').insert({ item_id: item.id, by: 'Claude', changes: [{ field: 'title', before: saved.title, after: item.title }, { field: 'due', before: saved.due, after: item.due }] }))
+  return { ok: true, item, line: chatLine(kind, item.title, item.due || due, defaulted && kind !== 'email' && kind !== 'task') }
+}
+
+/**
+ * "Draft follow-up" on a tracker: one draft per person with only their open questions, skipping anyone already drafted
+ * today. Drafts are ordinary desk items Jon edits and says yes to; sending stays off, so they go no further. The
+ * tracker's next follow-up moves on by its every-N-days (working days only when set).
+ */
+export async function chaseTracker(id: string, by: string): Promise<{ ok: true; item: Item; drafts: Item[] } | { ok: false; why: string; item?: Item }> {
+  const it = await itemById(id)
+  if (!it || it.kind !== 'tracker') return { ok: false, why: 'That tracker is gone.' }
+  if (it.status !== 'open') return { ok: false, why: 'This tracker is closed.' }
+  const today = etDay()
+  const groups = chaseGroups(it.questions, today)
+  if (!groups.length) return { ok: false, why: it.questions.some(q => !q.answer.trim()) ? 'Everyone with an open question already has a draft from today.' : 'Every question is answered.' }
+  const sb = supabaseAdmin()
+  const drafts: Item[] = []
+  for (const g of groups) {
+    const d = chaseDraft(it.title, g.who, g.questions)
+    const r = await sb.from('gm_desk_items').insert({
+      kind: 'email', source_key: 'chase:' + it.id + ':' + g.who.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + ':' + today, bucket: 'needs_you',
+      title: 'Follow up with ' + g.who + ': ' + it.title.slice(0, 120), sender: 'Your ask', what: 'From your tracker "' + it.title.slice(0, 120) + '": ' + g.questions.length + ' open.',
+      todo: 'Pick who it goes to, check it, then Yes.', plan: '', draft: { to: [], cc: [], subject: d.subject, body: d.body }, contacts: [], owner: 'Jon', due: today, status: 'open',
+      receipt: [{ at: nowIso(), by, what: 'drafted from the tracker' }], last_msg_at: nowIso(),
+    }).select('*')
+    if (r.error && /duplicate|unique/i.test(str(r.error.message))) continue
+    check(r)
+    drafts.push(itemFromRow((r.data as any[])[0]))
+  }
+  const at = nowIso()
+  const ids = new Set(groups.flatMap(g => g.questions.map(q => q.id)))
+  const p = applyPatch('jon', it, { questions: it.questions.map(q => (ids.has(q.id) ? { ...q, drafted_at: at } : q)), due: addDays(today, it.follow_every, it.workdays) })
+  if (!p.ok) return { ok: false, why: p.why, item: it }
+  const s = await save(it, p.next, p.changes, by)
+  return s.ok ? { ok: true, item: s.item, drafts } : { ok: false, why: s.why, item: it }
+}
+
+export type DoneLine = { key: string; at: string; title: string; outcome: string; by: string; itemId: string | null; source: 'desk' | 'agent' | 'board' }
+/** Completed: the desk's own log, plus agent jobs that ran live and board tasks marked done. Newest first. */
+export async function completedList(search = ''): Promise<DoneLine[]> {
+  const sb = supabaseAdmin()
+  const q = str(search).replace(/[%_,()]/g, ' ').trim().slice(0, 80)
+  let a = sb.from('gm_desk_log').select('id,at,item_id,title,outcome,by').is('undone_at', null).order('at', { ascending: false }).limit(200)
+  let b = sb.from('agent_ops').select('id,op,requested_by,approved_by,ran_at,created_at').eq('status', 'done').eq('dry', false).order('id', { ascending: false }).limit(100)
+  let c = sb.from('agent_desk_tasks').select('id,title,agent,done_at,updated_at').eq('state', 'done').order('done_at', { ascending: false, nullsFirst: false }).limit(100)
+  if (q) { a = a.ilike('title', '%' + q + '%'); b = b.ilike('op', '%' + q.replace(/\s+/g, '_') + '%'); c = c.ilike('title', '%' + q + '%') }
+  const [ra, rb, rc] = await Promise.all([a, b, c])
+  check(ra)
+  const out: DoneLine[] = []
+  for (const r of (ra.data || []) as any[]) out.push({ key: 'd' + r.id, at: str(r.at), title: str(r.title), outcome: str(r.outcome), by: str(r.by), itemId: r.item_id ? str(r.item_id) : null, source: 'desk' })
+  // The other two are read only if they answer; the desk's own log never waits on them.
+  for (const r of (rb.error ? [] : rb.data || []) as any[]) out.push({ key: 'o' + r.id, at: str(r.ran_at || r.created_at), title: 'Agent job: ' + str(r.op).replace(/_/g, ' '), outcome: 'Ran live. Job ' + r.id + '.', by: str(r.requested_by || 'agent').slice(0, 60), itemId: null, source: 'agent' })
+  for (const r of (rc.error ? [] : rc.data || []) as any[]) out.push({ key: 't' + r.id, at: str(r.done_at || r.updated_at), title: maskSecrets(str(r.title)).slice(0, 200), outcome: 'Marked done on the agent board.', by: str(r.agent || 'agent').slice(0, 60), itemId: null, source: 'board' })
+  return out.filter(x => x.at).sort((x, y) => y.at.localeCompare(x.at)).slice(0, 300)
 }
 
 /** "The email it answers": the thread's last few messages, read from Gmail when Jon opens the item, masked, never stored. */

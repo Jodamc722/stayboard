@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BUCKETS, BUCKET_LABEL, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems, draftTimePassed, deskView, groupKey, WORTH_MAX, type DeskView,
-  type Item, type Version,
+  isOwnKind, trackerLine, type Item, type Version, type Question,
 } from '@/lib/gm-desk-rules'
 
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -45,6 +45,7 @@ export function diffRuns(a: string, b: string): { t: string; new: boolean }[] {
 const grow = (e: { currentTarget: HTMLTextAreaElement }) => { const t = e.currentTarget; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px' }
 const growRef = (t: HTMLTextAreaElement | null) => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px' } }
 
+type Pile = DeskView | 'completed'
 type State = { on: boolean; lastRunAt: string | null; lastRun?: { at: string; failed: number; left: number; stopped: string | null } | null; mailbox: string | null; granted: boolean }
 
 export function GmDesk() {
@@ -52,7 +53,8 @@ export function GmDesk() {
   const [state, setState] = useState<State | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [notReady, setNotReady] = useState(false)
-  const [pile, setPile] = useState<DeskView>('needs_you')
+  const [pile, setPile] = useState<Pile>('needs_you')
+  const [toastOpen, setToastOpen] = useState<string | null>(null)  // the item the chat box just made, for the toast's Open
   const [picked, setPicked] = useState<Set<string> | null>(null)   // Select mode: the ticked items
   const [undoIds, setUndoIds] = useState<string[] | null>(null)    // the last Done, for the toast's Undo
   const [openId, setOpenId] = useState<string | null>(null)
@@ -81,12 +83,13 @@ export function GmDesk() {
   const live = useMemo(() => (items || []).filter(it => OPEN.has(it.status)), [items])
   // Where each open item shows (display only): Needs you, Worth a look (newest 7), Waiting, Filed, Private.
   const views = useMemo(() => {
-    const v: Record<DeskView, Item[]> = { needs_you: [], worth: [], waiting: [], filed: [], private: [] }
+    const v: Record<DeskView, Item[]> = { needs_you: [], worth: [], waiting: [], filed: [], private: [], coming: [] }
     const why: Record<string, string> = {}
     for (const it of live) { const d = deskView(it); v[d.view].push(it); if (d.why) why[it.id] = d.why }
     v.worth = [...v.worth].sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || ''))
     v.filed = [...v.filed, ...v.worth.slice(WORTH_MAX)]
     v.worth = v.worth.slice(0, WORTH_MAX)
+    v.coming = [...v.coming].sort((a, b) => (a.due || '').localeCompare(b.due || ''))
     // Rows about the same thing (time card reviews) show as one; Done on it closes them all.
     const group: Record<string, Item[]> = {}
     const firstOf: Record<string, string> = {}
@@ -98,7 +101,7 @@ export function GmDesk() {
     })
     return { v, why, group }
   }, [live])
-  const shown = useMemo(() => (pile === 'worth' ? views.v.worth : sortItems(views.v[pile])), [views, pile])
+  const shown = useMemo(() => (pile === 'completed' ? [] : pile === 'worth' || pile === 'coming' ? views.v[pile] : sortItems(views.v[pile])), [views, pile])
   const others = useMemo(() => (pile === 'needs_you' ? (items || []).filter(it => !OPEN.has(it.status) && deskView(it).view === 'needs_you').slice(0, 50) : []), [items, pile])
   const open = useMemo(() => (items || []).find(x => x.id === openId) || null, [items, openId])
   const replace = (it: Item) => setItems(list => { const l = list || []; return l.some(x => x.id === it.id) ? l.map(x => (x.id === it.id ? it : x)) : [it, ...l] })
@@ -143,12 +146,12 @@ export function GmDesk() {
 
   if (notReady) return <div className="gd"><Style /><p className="gd-none">The desk is built but its tables are not set up yet. It starts once the release is approved.</p></div>
 
-  const TITLE: Record<DeskView, string> = { needs_you: 'Needs you', worth: 'Worth a look', waiting: 'Waiting on others', filed: 'Filed', private: 'Private mail' }
+  const TITLE: Record<Pile, string> = { needs_you: 'Needs you', worth: 'Worth a look', waiting: 'Waiting on others', filed: 'Filed', private: 'Private mail', coming: 'Coming up', completed: 'Completed' }
   const heading = pile === 'needs_you'
     ? (shown.length ? `${shown.length} ${shown.length === 1 ? 'thing needs' : 'things need'} you` : 'Nothing needs you')
-    : `${TITLE[pile]}${shown.length ? ': ' + shown.length : ''}`
+    : pile === 'completed' ? 'Completed' : `${TITLE[pile]}${shown.length ? ': ' + shown.length : ''}`
   const unread = (state?.lastRun?.failed || 0) + (state?.lastRun?.left || 0)
-  const go = (v: DeskView) => { setPile(v); setOpenId(null); setPicked(null) }
+  const go = (v: Pile) => { setPile(v); setOpenId(null); setPicked(null) }
   const tick = (id: string) => setPicked(p => { const n = new Set(p || []); if (n.has(id)) n.delete(id); else n.add(id); return n })
 
   return (
@@ -168,8 +171,10 @@ export function GmDesk() {
           <div className="gd-chips" role="group" aria-label="Lists">
             <button type="button" aria-pressed={pile === 'needs_you'} onClick={() => go('needs_you')}>Needs you{views.v.needs_you.length ? <span className="gd-n">{views.v.needs_you.length}</span> : null}</button>
             <button type="button" aria-pressed={pile === 'worth'} onClick={() => go('worth')}>Worth a look{views.v.worth.length ? <span className="gd-n">{views.v.worth.length}</span> : null}</button>
+            <button type="button" aria-pressed={pile === 'completed'} onClick={() => go('completed')}>Completed</button>
           </div>
           <p className="gd-links">
+            {views.v.coming.length ? <button type="button" className="gd-text" aria-pressed={pile === 'coming'} onClick={() => go('coming')}>Coming up ({views.v.coming.length})</button> : null}
             <button type="button" className="gd-text" aria-pressed={pile === 'waiting'} onClick={() => go('waiting')}>Waiting on others ({views.v.waiting.length})</button>
             {views.v.private.length ? <button type="button" className="gd-text" aria-pressed={pile === 'private'} onClick={() => go('private')}>Private mail: {views.v.private.length}</button> : null}
             <button type="button" className="gd-text" aria-pressed={pile === 'filed'} onClick={() => go('filed')}>Filed</button>
@@ -185,7 +190,7 @@ export function GmDesk() {
               </>}
             </p>
           ) : null}
-          <div className="gd-rows">
+          {pile === 'completed' ? <Completed onBack={it => { replace(it); say('Brought back.') }} /> : <div className="gd-rows">
             {!items ? <p className="gd-none">Loading…</p> : null}
             {items && !shown.length ? <p className="gd-none">{pile === 'needs_you' ? 'Nothing needs you right now.' : 'Nothing here right now.'}</p> : null}
             {pile === 'private' ? shown.map(it => (
@@ -194,19 +199,21 @@ export function GmDesk() {
               more={(views.group[it.id]?.length || 1) - 1}
               members={views.group[it.id]}
               picked={picked ? picked.has(it.id) : undefined} onPick={() => tick(it.id)} onDone={pile === 'filed' ? undefined : (list?: Item[]) => doneMany(list || [it])} />)}
-          </div>
+          </div>}
           {others.length ? (
             <details className="gd-done"><summary>Handled ({others.length})</summary>
               <div className="gd-rows">{others.map(it => <Row key={it.id} it={it} why="" on={openId === it.id} onOpen={() => setOpenId(it.id)} />)}</div>
             </details>
           ) : null}
+          <ChatBox onMade={(it, line) => { replace(it); setToastOpen(it.id); setUndoIds(null); say(line, 12000) }} />
         </main>
         <section className="gd-item" aria-label="Selected item">
-          {open ? <ItemPane key={open.id} item={open} onChange={replace} onClose={() => setOpenId(null)} say={say} onDone={() => doneMany([open])} />
+          {open && isOwnKind(open.kind) ? <OwnPane key={open.id} item={open} onChange={it => { replace(it) }} onClose={() => setOpenId(null)} say={say} onDone={() => doneMany([open])} />
+            : open ? <ItemPane key={open.id} item={open} onChange={replace} onClose={() => setOpenId(null)} say={say} onDone={() => doneMany([open])} />
             : <div className="gd-scroll"><p className="gd-none">Pick something from the list.</p></div>}
         </section>
       </div>
-      {toast ? <div className="gd-toast" role="status"><span>{toast}</span>{undoIds?.length ? <button type="button" onClick={undoDone}>Undo</button> : null}<button type="button" onClick={() => { setToast(null); setUndoIds(null) }}>OK</button></div> : null}
+      {toast ? <div className="gd-toast" role="status"><span>{toast}</span>{undoIds?.length ? <button type="button" onClick={undoDone}>Undo</button> : null}{toastOpen && !undoIds?.length ? <button type="button" onClick={() => { const id = toastOpen; setToastOpen(null); setToast(null); const it = (items || []).find(x => x.id === id); if (it) go(deskView(it).view); setOpenId(id) }}>Open</button> : null}<button type="button" onClick={() => { setToast(null); setUndoIds(null) }}>OK</button></div> : null}
       {asking ? <NewAsk onClose={() => setAsking(false)} onMade={it => { replace(it); go('needs_you'); setOpenId(it.id); setAsking(false); say('Drafted. Nothing happens until your Yes.') }} /> : null}
     </div>
   )
@@ -435,6 +442,172 @@ function Editable({ value, before, onSave, placeholder }: { value: string; befor
   )
 }
 
+/** The chat box: "remind me ...", "follow up on ...", "track ...". Jon's words are saved on the server before Claude reads them. */
+function ChatBox({ onMade }: { onMade: (it: Item, line: string) => void }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const send = async () => {
+    const t = text.trim()
+    if (!t || busy) return
+    setBusy(true); setErr(null)
+    try {
+      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'chat', text: t }) })
+      const j = await r.json().catch(() => ({}))
+      if (j?.ok && j.item) { setText(''); onMade(j.item, j.line || 'Saved.') } else setErr(j?.error || 'That did not save. Your words are still here.')
+    } catch { setErr('That did not save. Your words are still here.') } finally { setBusy(false) }
+  }
+  return (
+    <form className="gd-chat" onSubmit={e => { e.preventDefault(); send() }}>
+      {err ? <p role="alert" className="gd-err">{err}</p> : null}
+      <div><input value={text} onChange={e => setText(e.target.value)} autoComplete="off" aria-label="Remind me, or follow up on" placeholder={busy ? 'Saving…' : 'Remind me, or follow up on…'} disabled={busy} maxLength={1500} />
+        <button type="submit" className="gd-main" aria-label="Save it" disabled={!text.trim() || busy}>&uarr;</button></div>
+    </form>
+  )
+}
+
+type DoneLine = { key: string; at: string; title: string; outcome: string; by: string; itemId: string | null; source: 'desk' | 'agent' | 'board' }
+/** Completed: everything finished, newest first, by day. Desk lines can be brought back. */
+function Completed({ onBack }: { onBack: (it: Item) => void }) {
+  const [lines, setLines] = useState<DoneLine[] | null>(null)
+  const [q, setQ] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const load = useCallback(async (search: string) => {
+    const r = await fetch('/api/gm/desk?view=completed&q=' + encodeURIComponent(search), { cache: 'no-store' })
+    const j = await r.json().catch(() => ({}))
+    if (j?.ok) { setLines(j.lines || []); setErr(null) } else setErr(j?.error || 'Completed could not be read just now.')
+  }, [])
+  useEffect(() => { const t = setTimeout(() => load(q), q ? 300 : 0); return () => clearTimeout(t) }, [q, load])
+  const back = async (l: DoneLine) => {
+    if (!l.itemId) return
+    const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'patch', id: l.itemId, patch: { status: 'open' } }) })
+    const j = await r.json().catch(() => ({}))
+    if (j?.ok && j.item) { onBack(j.item); load(q) } else setErr(j?.error || 'That could not be brought back.')
+  }
+  const days: { day: string; list: DoneLine[] }[] = []
+  for (const l of lines || []) {
+    const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(l.at))
+    const word = d === todayET() ? 'Today' : new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
+    if (days[days.length - 1]?.day !== word) days.push({ day: word, list: [] })
+    days[days.length - 1].list.push(l)
+  }
+  return (
+    <div className="gd-done-log">
+      <input className="gd-search" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search finished work" aria-label="Search finished work" />
+      {err ? <p className="gd-meta" role="alert">{err}</p> : null}
+      {!lines ? <p className="gd-none">Loading…</p> : !lines.length ? <p className="gd-none">{q ? 'Nothing finished matches that.' : 'Nothing finished yet.'}</p> : days.map(d => (
+        <section key={d.day}><h3>{d.day}</h3>
+          <div className="gd-rows">{d.list.map(l => (
+            <div key={l.key} className="gd-row"><div className="gd-rowtext">
+              <span className="gd-r1"><b>{l.title}</b><em>{when(l.at)}</em></span>
+              <span className="gd-r2">{l.outcome} {l.source === 'desk' ? 'Closed by ' + (l.by === 'Jon' ? 'you' : l.by) + '.' : 'By ' + l.by + '.'}</span></div>
+              {l.itemId ? <button type="button" className="gd-rdone" onClick={() => back(l)}>Bring back</button> : null}
+            </div>
+          ))}</div>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/** A reminder or a tracker Jon made from the chat box: edit it in place; a tracker keeps its questions and answers. */
+function OwnPane({ item, onChange, onClose, say, onDone }: { item: Item; onChange: (it: Item) => void; onClose: () => void; say: (m: string, ms?: number) => void; onDone: () => void }) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [versions, setVersions] = useState<Version[] | null>(null)
+  const [nq, setNq] = useState(''); const [nwho, setNwho] = useState('')
+  const isT = item.kind === 'tracker'
+  const open = item.status === 'open' || item.status === 'snoozed' || item.status === 'failed'
+  const loadVersions = useCallback(async () => {
+    const r = await fetch('/api/gm/desk?id=' + item.id, { cache: 'no-store' })
+    const j = await r.json().catch(() => ({}))
+    if (j?.ok) setVersions(j.versions || [])
+  }, [item.id])
+  useEffect(() => { loadVersions() }, [loadVersions])
+  const post = async (label: string, body: any, quiet = false): Promise<any> => {
+    setBusy(label)
+    try {
+      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const j = await r.json().catch(() => ({}))
+      if (j?.item) onChange(j.item)
+      await loadVersions()
+      if (!j?.ok) { say(j?.error || 'That did not save. Your words are kept.', 6000); return null }
+      if (!quiet) say('Saved. You can undo it.')
+      return j
+    } finally { setBusy(null) }
+  }
+  const patch = (label: string, p: Record<string, unknown>, quiet = true) => post(label, { action: 'patch', id: item.id, patch: p, expect: item.updated_at }, quiet)
+  const setQs = (qs: Question[], label = 'questions') => patch(label, { questions: qs })
+  const chase = async () => { const j = await post('chase', { action: 'chase', id: item.id }, true); if (j?.ok) say((j.drafts?.length || 0) === 1 ? 'One follow-up drafted. It is in Needs you; nothing is sent.' : (j.drafts?.length || 0) + ' follow-ups drafted, one a person. They are in Needs you; nothing is sent.', 8000) }
+  const lastUndo = versions?.find(v => !v.undone_at)
+  const dayOf = (d: string | null) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '')
+  const ago = (iso: string | null) => { if (!iso) return ''; const n = Math.floor((Date.now() - Date.parse(iso)) / 86400_000); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n + ' days ago' }
+  const state = (q: Question) => q.answer.trim() ? (q.source ? q.source : 'Answered') + (q.who ? ' · ' + q.who : '')
+    : 'Waiting on ' + (q.who || 'someone') + '. ' + (q.asked_at ? 'Last asked ' + ago(q.asked_at) : q.drafted_at ? 'Follow-up drafted ' + ago(q.drafted_at) + ', not sent' : 'Not asked yet')
+  return (
+    <>
+      <div className="gd-scroll"><div className="gd-in">
+        <div className="gd-bar">
+          <button type="button" className="gd-text gd-back" onClick={onClose}>Back to the list</button>
+          <span>{lastUndo ? <button type="button" className="gd-text" disabled={!!busy} onClick={() => post('undo', { action: 'undo', version: lastUndo.id })}>Undo</button> : null}</span>
+        </div>
+        <div>
+          <p className="gd-meta">{isT ? 'Tracker' : 'Reminder'} from your ask</p>
+          <textarea rows={1} className="gd-grow gd-h" key={'t' + item.updated_at} defaultValue={item.title} onInput={grow} ref={growRef} aria-label="Title" onBlur={e => { if (e.target.value.trim() && e.target.value !== item.title) patch('title', { title: e.target.value }) }} />
+          {isT ? <textarea rows={1} className="gd-grow gd-why" key={'w' + item.updated_at} defaultValue={item.what} placeholder="Why it matters (optional)" onInput={grow} ref={growRef} aria-label="Why it matters" onBlur={e => { if (e.target.value !== item.what) patch('what', { what: e.target.value }) }} /> : null}
+          <p className="gd-does">{!open ? STATUS_LABEL[item.status] + '.' : isT ? 'I keep following up until every question has an answer. ' + trackerLine(item) : item.due ? 'This comes back to you on ' + dayOf(item.due) + '.' : 'This stays in Needs you until you mark it done.'}</p>
+        </div>
+        {isT ? (
+          <div>
+            <h3>What we need to know</h3>
+            <div className="gd-qs">
+              {item.questions.map(q => (
+                <div key={q.id} className={'gd-q' + (q.answer.trim() ? ' gd-qdone' : '')}>
+                  <div className="gd-qhead"><b>{q.q}</b><button type="button" className="gd-x" aria-label={'Remove: ' + q.q} disabled={!!busy || !open} onClick={() => setQs(item.questions.filter(x => x.id !== q.id), 'remove')}>&times;</button></div>
+                  <p className="gd-meta">{state(q)}</p>
+                  <input key={'a' + q.id + item.updated_at} defaultValue={q.answer} disabled={!open} placeholder="Type the answer when you have it" aria-label={'Answer: ' + q.q}
+                    onBlur={e => { const v = e.target.value.trim(); if (v !== q.answer) setQs(item.questions.map(x => (x.id === q.id ? { ...x, answer: v, source: v ? 'You typed it' : '' } : x)), 'answer') }} />
+                </div>
+              ))}
+              {open ? (
+                <form className="gd-q" onSubmit={e => { e.preventDefault(); if (!nq.trim()) return; setQs([...item.questions, { id: '', q: nq, who: nwho, drafted_at: null, asked_at: null, answer: '', source: '', answered_at: null }], 'add').then(j => { if (j) { setNq(''); setNwho('') } }) }}>
+                  <b>Add a question</b>
+                  <input value={nq} onChange={e => setNq(e.target.value)} placeholder="Who holds the garage key?" aria-label="New question" />
+                  <input value={nwho} onChange={e => setNwho(e.target.value)} placeholder="Who should answer it?" aria-label="Who should answer it" />
+                  <button type="submit" disabled={!nq.trim() || !!busy}>Add it</button>
+                </form>
+              ) : null}
+            </div>
+            <p className="gd-meta" style={{ marginTop: 8 }}>A door or lock code is never kept here. It is saved as &ldquo;{'Yes, in the vault'}&rdquo;.</p>
+          </div>
+        ) : null}
+        <div className="gd-set">
+          <label>{isT ? 'Next follow-up' : 'Comes back on'}<input type="date" min={todayET()} value={item.due || ''} disabled={!open} onChange={e => { if (e.target.value && e.target.value >= todayET()) patch('due', { due: e.target.value }, false) }} /></label>
+          {isT ? <label>Follow up every<select value={item.follow_every} disabled={!open} onChange={e => patch('every', { follow_every: Number(e.target.value) }, false)}>{[1, 2, 3, 5, 7, 14].map(n => <option key={n} value={n}>{n === 1 ? 'day' : n + ' days'}</option>)}</select></label> : null}
+          {isT ? <label className="gd-check"><input type="checkbox" checked={item.workdays} disabled={!open} onChange={e => patch('workdays', { workdays: e.target.checked }, false)} /> Working days only (building offices)</label> : null}
+        </div>
+        <details className="gd-details"><summary>Changes ({versions?.length || 0})</summary>
+          <ul className="gd-log">
+            {(versions || []).map(v => (
+              <li key={v.id}><span className={v.undone_at ? 'gd-gone' : ''}><b>{v.by}</b> changed the {v.changes.map(c => fieldWord(c.field)).join(', ')} · {when(v.at)}</span>
+                {!v.undone_at ? <button type="button" className="gd-text" disabled={!!busy} onClick={() => post('undo', { action: 'undo', version: v.id })}>Undo</button> : <span className="gd-meta">undone</span>}</li>
+            ))}
+          </ul>
+        </details>
+      </div></div>
+      <div className="gd-dock">
+        {open ? (
+          <div className="gd-go">
+            {isT ? <button type="button" className="gd-main" disabled={!!busy || !item.questions.some(q => !q.answer.trim())} onClick={chase}>{busy === 'chase' ? 'Drafting…' : 'Draft follow-up'}</button>
+              : <button type="button" className="gd-main" disabled={!!busy} onClick={onDone}>Done</button>}
+            {isT ? <button type="button" disabled={!!busy} onClick={onDone}>Close it</button> : null}
+            <button type="button" className="gd-text" disabled={!!busy} onClick={() => patch('later', { due: tomorrowET() }, true).then(j => { if (j) say('Moved to tomorrow.') })}>Later</button>
+          </div>
+        ) : <div className="gd-go"><button type="button" style={{ flex: 1 }} disabled={!!busy} onClick={() => patch('reopen', { status: 'open' }, false)}>Bring it back</button></div>}
+      </div>
+    </>
+  )
+}
+
 function NewAsk({ onClose, onMade }: { onClose: () => void; onMade: (it: Item) => void }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -486,7 +659,7 @@ function Style() {
 .gd-head h2{font-size:20px}
 .gd-headbtns{display:flex;gap:6px;flex:none}.gd-headbtns button{white-space:nowrap;padding:0 14px}
 .gd-plus{font:500 22px/1 Montserrat,sans-serif}
-.gd-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px;margin-bottom:14px}
+.gd-chips{display:flex;flex-wrap:wrap;gap:8px;scrollbar-width:none;padding:3px;margin-bottom:14px}
 .gd-chips button{flex:none;font-weight:500}
 .gd-links{display:flex;flex-wrap:wrap;gap:0 14px;margin:-6px 0 8px}
 .gd-links .gd-text,.gd-bulk .gd-text{min-height:36px}
@@ -556,6 +729,27 @@ function Style() {
 .gd-reason{padding-right:16px;flex:1}
 .gd-go{display:flex;gap:8px;align-items:center}
 .gd .gd-go .gd-main{flex:1;min-height:48px;border-radius:26px;font-size:17px}
+.gd-chat{position:sticky;bottom:0;background:var(--sand);padding:10px 0 4px;margin-top:12px}
+.gd-chat>div{display:flex;gap:8px;align-items:center;background:#fff;border:1px solid #A9A08D;border-radius:28px;padding:4px 4px 4px 16px}
+.gd-chat input{flex:1;border:0;background:none;font-size:16px;min-height:44px;outline:none}
+.gd .gd-chat .gd-main{width:44px;height:44px;min-height:44px;border-radius:22px;padding:0;font-size:18px}
+.gd-chat>div:focus-within{box-shadow:0 0 0 3px rgba(10,23,95,.25)}
+.gd-search{width:100%;min-height:46px;border:1px solid #A9A08D;border-radius:24px;padding:0 16px;font-size:16px;background:#fff;margin-bottom:12px}
+.gd-done-log h3{margin:14px 0 6px}
+.gd-rowtext{flex:1 1 0;padding:12px 16px;display:flex;flex-direction:column}
+.gd .gd-done-log .gd-row{flex-wrap:nowrap}.gd .gd-done-log .gd-row>button{flex:none;width:auto;text-align:center;padding:0 14px;border-left:1px solid var(--sand2);font-weight:600;color:var(--navy)}
+.gd-h{font-size:24px;font-weight:700;padding:2px 0}
+.gd-why{font-weight:400;padding:2px 0}
+.gd-qs{border:1px solid var(--line);border-radius:12px;background:#fff;overflow:hidden}
+.gd-q{padding:12px 16px;border-top:1px solid var(--sand2);display:flex;flex-direction:column;gap:6px}
+.gd-q:first-child{border-top:0}
+.gd-qdone{background:#FBF8F2}
+.gd-qhead{display:flex;justify-content:space-between;gap:8px}
+.gd .gd-x{border:0;background:none;min-height:32px;padding:0 6px;color:var(--soft);font-size:20px}
+.gd-q input{width:100%;min-height:46px;border:1px solid #A9A08D;border-radius:8px;padding:0 12px;font-size:16px}
+.gd-q button[type=submit]{align-self:flex-start}
+.gd-check{display:flex;gap:8px;align-items:center;grid-column:1/-1}
+.gd-check input{width:auto;min-height:0;display:inline}
 .gd-toast{position:fixed;left:16px;right:16px;bottom:22px;max-width:520px;margin:auto;background:var(--ink);color:#fff;border-radius:14px;padding:10px 10px 10px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;z-index:50}
 .gd .gd-toast button{background:#fff;color:var(--navy);border:0}
 .gd-modal{position:fixed;inset:0;background:#171d3a99;display:grid;place-items:center;z-index:60;padding:16px}
