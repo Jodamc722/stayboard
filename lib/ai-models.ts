@@ -325,6 +325,16 @@ export const AI_TASKS: AiTask[] = [
   { key: 'guest-reply-auto', title: 'Eve — guest reply drafts (written by a watch)', group: 'Background', def: 'sonnet', background: true, inherit: 'guest-reply',
     what: 'The draft the guest_unanswered_1h watch writes on its own every half hour. "Draft with Eve" on a thread is a person asking and stays on the key above.',
     matters: 'Counts against the automatic daily cap. Past the cap the watch still flags the waiting guest; it just does not write the draft.' },
+  // THE GUEST MESSAGE AGENT (Jon, 2026-12-23, lib/guest-agent.ts). All three are automatic, so the daily cap stops them.
+  { key: 'guest-agent', title: 'Guest agent — writes the reply', group: 'Guests', def: 'sonnet', background: true, inherit: 'guest-reply',
+    what: 'For a guest question inside the pilot, writes the reply it would send from the booking, the property FAQ, the listing and the house answers, or says the facts do not answer it.',
+    matters: 'Practice only: nothing is sent. Its record decides whether it ever will be.' },
+  { key: 'guest-agent-check', title: 'Guest agent — the second check', group: 'Guests', def: 'sonnet', background: true,
+    what: 'Reads the reply against the facts alone and fails it unless every statement is supported and the question is fully answered.',
+    matters: 'The last gate before a reply counts as ready. Keep it on a full-size model.' },
+  { key: 'guest-agent-judge', title: 'Guest agent — compared with the team', group: 'Background', def: 'haiku', background: true, inherit: 'practice-judge',
+    what: 'Compares the reply it would have sent with the one the team did send: same, close or different.',
+    matters: 'Produces the pilot score. Nothing reaches a person or a guest.' },
   // SHE PRACTISES ON REAL CASES (2026-12-03, lib/eve/practice.ts). Each night she privately answers
   // guest questions the team already answered, and a separate small call compares the two. Then the
   // lines waiting to be confirmed are checked against what the team actually sends
