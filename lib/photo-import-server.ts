@@ -92,9 +92,13 @@ export async function deliveryImages(link: string): Promise<{ ok: true; images: 
 export type PushOut = { ok: true; count: number; own: number; amenity: number; failed: string[] } | { ok: false; status: number; error: string; failed?: string[] }
 /** Host the unit's photos (own first, then the picked building amenity photos from a sibling), write Guesty's pictures,
  *  mirror them, and put "optimize" on Revenue's desk lane. The caller has already passed the push guard. */
-export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awaited<ReturnType<typeof unitOf>>>; own: string[]; amenity: string[]; who: string }): Promise<PushOut> {
+export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awaited<ReturnType<typeof unitOf>>>; own: string[]; amenity: string[]; who: string
+  /** captions in the same order as own (agent op replace, Ray 12-23); default none */ captions?: string[]
+  /** scale any photo whose long edge is bigger down to this many px, as JPEG (full-size originals) */ longEdge?: number
+  /** every photo must load, or nothing is written (a replace never leaves a short set) */ strict?: boolean }): Promise<PushOut> {
   const { listingId, u } = x
-  const own = x.own.map(imageUrl).filter(Boolean).slice(0, MAX_IMPORT) as string[]
+  const pairs = x.own.map((v, i) => ({ url: imageUrl(v), caption: String(x.captions?.[i] || '') })).filter(p => p.url).slice(0, MAX_IMPORT) as { url: string; caption: string }[]
+  const own = pairs.map(p => p.url)
   if (!own.length) return { ok: false, status: 400, error: 'Pick at least one of the unit’s photos.' }
   const b = { amenity: x.amenity }
   const sib = await siblingAmenities(listingId, u.row.building || null)
@@ -107,21 +111,36 @@ export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awai
   const failed: string[] = []
   const stamp = Date.now()
   let next = 0
-  await Promise.all(Array.from({ length: 6 }, async () => {
+  const edge = x.longEdge && x.longEdge > 0 ? x.longEdge : 0
+  await Promise.all(Array.from({ length: edge ? 3 : 6 }, async () => {
     while (next < own.length) {
       const k = next++
-      const f = await grab(own[k], 25_000, /^image\/(jpeg|jpg|png|webp)/, MAX_IMAGE_BYTES)
+      const f = await grab(own[k], edge ? 60_000 : 25_000, /^image\/(jpeg|jpg|png|webp)/, edge ? 2 * MAX_IMAGE_BYTES : MAX_IMAGE_BYTES)
       if (!f.ok) { failed.push('photo ' + (k + 1) + ': ' + f.error); continue }
-      const ext = /png/.test(f.type) ? 'png' : /webp/.test(f.type) ? 'webp' : 'jpg'
+      let bytes = f.bytes, type = f.type
+      if (edge) {
+        try {
+          const sharp = (await import('sharp')).default
+          const img = sharp(bytes, { limitInputPixels: 80_000_000 }).rotate()
+          const m = await img.metadata()
+          // Always re-encode (Vic 12-23): sharp drops EXIF, so no GPS from the photographer's camera reaches a public listing.
+          const big = Math.max(m.width || 0, m.height || 0) > edge
+          bytes = await (big ? img.resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true }) : img).jpeg({ quality: 85, mozjpeg: true }).toBuffer()
+          type = 'image/jpeg'
+        } catch { failed.push('photo ' + (k + 1) + ': could not be resized'); continue }
+      }
+      const ext = /png/.test(type) ? 'png' : /webp/.test(type) ? 'webp' : 'jpg'
       const path = `${listingId}/${stamp}-${String(k + 1).padStart(2, '0')}.${ext}`
-      const up = await sb.storage.from(BUCKET).upload(path, f.bytes, { contentType: f.type.split(';')[0], upsert: true })
+      const up = await sb.storage.from(BUCKET).upload(path, bytes, { contentType: type.split(';')[0], upsert: true })
       if (up.error) { failed.push('photo ' + (k + 1) + ': could not be stored'); continue }
       hosted[k] = sb.storage.from(BUCKET).getPublicUrl(path).data?.publicUrl || ''
     }
   }))
   const kept = hosted.filter(Boolean)
   if (!kept.length) return { ok: false, status: 502, error: 'None of the photos could be read.', failed }
-  const pictures = picturesFor(kept, amenity)
+  if (x.strict && failed.length) return { ok: false, status: 502, error: `${failed.length} of ${own.length} photos could not be loaded; nothing was changed on Guesty`, failed }
+  const keptCaps = hosted.map((h, i) => (h ? pairs[i].caption : null)).filter((c): c is string => c !== null)
+  const pictures = picturesFor(kept, amenity, keptCaps)
 
   const { data: tok } = await sb.from('guesty_tokens').select('access_token, expires_at').eq('id', 'singleton').maybeSingle()
   const valid = tok?.access_token && (!tok.expires_at || new Date(tok.expires_at).getTime() > Date.now() + 30_000)
