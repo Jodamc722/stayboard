@@ -3495,7 +3495,7 @@
 "Matrix": "Matriz",
 "Max 10 photos reached - tap Analyze": "Llegaste al máximo de 10 fotos - toca Analizar",
 "Med": "Media",
-"median first reply": "tiempo medio de la primera respuesta",
+"median first reply": "primera respuesta (mediana)",
 "median time to answer": "tiempo medio para contestar",
 "median today": "tiempo medio hoy",
 "Median {0}d to close": "Mediana de {0}d para cerrar",
@@ -5475,7 +5475,7 @@
 "Rank": "Puesto",
 "Ranked by the engines": "Ordenado por el sistema",
 "rankings, the report to send every 5 inspections, feedback to follow up, and every inspection to read": "clasificación, el reporte para enviar cada 5 inspecciones, comentarios por atender y todas las inspecciones para leer",
-"Ranks by: {0}": "Ordena por: {0}",
+"Ranks by: {0}": "Se ordena por: {0}",
 "Rate per night ($)": "Tarifa por noche ($)",
 "Rated": "Puntuación",
 "Rates": "Tarifas",
@@ -9020,7 +9020,6 @@
 "Serving spoons and forks, serving set of 4": "Cucharas y tenedores de servir, juego de 4",
 "Spatulas (one safe for nonstick)": "Espátulas (una apta para antiadherente)",
 "Stock pot with lid": "Olla grande con tapa",
-"Each set:": "Cada juego:",
 "Everyday water glasses for every place setting, wine and short glasses per guest": "Vasos de agua para cada puesto, copas de vino y vasos cortos por huésped",
 "For putting food on the table": "Para llevar la comida a la mesa",
 "For the oven": "Para el horno",
@@ -9049,5 +9048,6 @@
 "per home": "por casa",
 "per home · required with gas appliances or an attached garage": "por casa · obligatorio con aparatos de gas o garaje unido",
 "per home · in or near the kitchen": "por casa · en la cocina o cerca",
-"{0} open · {1} overdue · as of {2}": "{0} abiertas · {1} atrasadas · al {2}"
+"{0} open · {1} overdue · as of {2}": "{0} abiertas · {1} atrasadas · al {2}",
+"Each set": "Cada juego"
 }
