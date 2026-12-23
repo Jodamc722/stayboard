@@ -9,6 +9,7 @@ import { getStaff } from './staffing'
 import { marketOf, buildingOf, deskUnit } from './segments'
 import { stateOfTask, isTaskGone } from './task-categories'
 import { slackGet, getDirectory } from './slack'
+import { CCS_SLACK_GROUP_ID, SULAMAN_SLACK_ID } from './slack-rules'
 import { scrubStoredText } from './eve/redact'
 import { noCodes } from './briefs/field-recap'
 import { isTeamReply } from './eve/draft-grade-rules'
@@ -17,13 +18,15 @@ import { etDay } from './inbox-queue'
 import { startOfDayET } from './review-autopost-rules'
 import { isJustThanks, maskWifi } from './guest-agent-rules'
 import {
-  COORDINATOR_SYSTEM, DESK_KEY, checkGlitch, cleanDecision, cleanDeskSettings, handOverReason, maskCodes, momentOf, openMoves, outcomeOf,
-  proofOf, quietReason, waitedMinutes, wordProblems,
+  COORDINATOR_SYSTEM, DESK_KEY, checkGlitch, cleanDecision, cleanDeskSettings, handOverReason, maskCodes, guestYes, momentOf, openMoves, outcomeOf,
+  proofOf, pteOf, quietReason, waitedMinutes, withPte, wordProblems,
   type Act, type Case, type CaseTask, type DeskSettings, type Decision, type Finding, type Line,
 } from './cs-desk-rules'
 
 const LOG = 'cs_desk_log', FOUND = 'cs_desk_findings'
 const HOUR = 3600_000, DAY = 24 * HOUR
+/** A guest often says "you can come in" in the same message that reports the problem, before anyone logs it. */
+const PTE_BEFORE = 6 * HOUR
 const str = (v: any) => (v == null ? '' : String(v))
 const flat = (v: any) => str(v).replace(/\s+/g, ' ').trim()
 const keep = (v: any, n: number) => scrubStoredText(noCodes(maskWifi(flat(v)))).slice(0, n)
@@ -89,8 +92,11 @@ async function openCases(now: number): Promise<Raw[]> {
   const notes = new Map<string, string>()
   if (glitches.length) for (const c of must(await db.from('app_comments').select('entity_id,body').eq('entity_type', 'glitch').in('entity_id', glitches.map(g => str(g.id))).order('created_at', { ascending: true }).limit(500), 'comments') as any[]) notes.set(str(c.entity_id), (notes.get(str(c.entity_id)) || '') + '\n' + flat(c.body))
   // Who is in the home today, for the loops that carry no booking.
-  const lids = Array.from(new Set(loops.map(l => str(l.listing_id)).filter(Boolean)))
+  const lids = Array.from(new Set(loops.concat(glitches).map(l => str(l.listing_id)).filter(Boolean)))
   const occupied = new Set<string>()
+  // Who may be inside for permission to enter: checkout day counts, because nobody here can see that the guest has left.
+  const inside = new Map<string, string[]>()
+  for (const part of chunk(lids, 100)) for (const r of must(await db.from('guesty_reservations').select('id,listing_id,status').in('listing_id', part).lte('check_in', today).gte('check_out', today).limit(1000), 'reservations') as any[]) if (!/cancel|declin|inquir|expire/i.test(str(r.status))) inside.set(str(r.listing_id), (inside.get(str(r.listing_id)) || []).concat(str(r.id)))
   if (lids.length) for (const r of must(await db.from('guesty_reservations').select('listing_id,status').in('listing_id', lids).lte('check_in', today).gt('check_out', today).limit(500), 'reservations') as any[]) if (!/cancel|declin|inquir|expire/i.test(str(r.status))) occupied.add(str(r.listing_id))
 
   const out: Raw[] = []
@@ -125,6 +131,11 @@ async function openCases(now: number): Promise<Raw[]> {
   }
   const chat = await chats(out.filter(x => x.c.kind === 'glitch').map(x => ({ id: x.c.key, reservationId: x.reservationId, listingId: x.listingId, unit: x.c.unit, since: x.c.openedAt })))
   for (const x of out) if (chat.has(x.c.key)) { x.c.guestChat = chat.get(x.c.key)!; x.c.guestTold = lastTeam(x.c.guestChat) }
+  // Permission is read from the chat of the one booking that is in the home now. Two bookings on one day, or a home we
+  // cannot place, leave no chat to read, so customer care has to get the yes.
+  const one = (x: Raw) => { const r = inside.get(str(x.listingId)) || []; return r.length === 1 ? r[0] : null }
+  const pte = await chats(out.map(x => ({ id: x.c.key, reservationId: one(x), listingId: x.listingId, unit: x.c.unit, since: new Date(Date.parse(x.c.openedAt) - PTE_BEFORE).toISOString() })))
+  for (const x of out) { x.c.occupied = !x.listingId || inside.has(x.listingId); x.c.pteChat = pte.get(x.c.key) || [] }
   return out
 }
 
@@ -133,16 +144,25 @@ async function names(): Promise<Record<string, string>> {
   if (!_names) { const d = await getDirectory(); _names = Object.fromEntries((d.users || []).map((u: any) => [str(u.id), str(u.name)])) }
   return _names
 }
+/** Customer care's Slack ids: the @ccs group, or the people Jon named (12-11) when Slack will not list it. Only their word confirms PTE. */
+let _ccs: Set<string> | null = null
+async function careTeam(): Promise<Set<string>> {
+  if (!_ccs) {
+    const r = await slackGet('usergroups.users.list', { usergroup: CCS_SLACK_GROUP_ID })
+    _ccs = new Set<string>(r?.ok && Array.isArray(r.users) && r.users.length ? r.users : ['U07L4S8798X', 'U07L4SCFZFZ', SULAMAN_SLACK_ID, 'U0A5JGF7EH2', 'U0B0X2L4BHB'])
+  }
+  return _ccs
+}
 /** The whole thread, oldest first. Null when Slack would not give it: with half the story the agent does not decide. */
 async function readThread(channel: string, ts: string, unit?: string | null): Promise<Line[] | null> {
   const r = await slackGet('conversations.replies', { channel, ts, limit: '200' })
   if (!r?.ok || !Array.isArray(r.messages)) return null
-  const n = await names()
+  const n = await names(), care = await careTeam()
   // Codes go before names replace the tags: a customer care tag is itself a sign that a code was asked for.
   return maskCodes<any>(r.messages, unit).filter((m: any) => m?.type === 'message' && (!m.subtype || ['file_share', 'thread_broadcast', 'bot_message'].includes(m.subtype))).map((m: any): Line => {
     const assistant = !!m.bot_id
     const text = str(m.text).replace(/<@([A-Z0-9]+)(?:\|[^>]*)?>/g, (_x: string, id: string) => '@' + (n[id] || 'someone')).replace(/<!subteam\^[^>]*>/g, '@customer care').replace(/<[^|>]+\|([^>]*)>/g, '$1')
-    return { at: tsIso(m.ts), who: assistant ? 'An assistant' : n[str(m.user)] || 'Someone', text: scrubStoredText(maskWifi(flat(text))).slice(0, 1500), ...(assistant ? { assistant: true } : {}) }
+    return { at: tsIso(m.ts), who: assistant ? 'An assistant' : n[str(m.user)] || 'Someone', text: scrubStoredText(maskWifi(flat(text))).slice(0, 1500), ...(assistant ? { assistant: true } : {}), ...(!assistant && care.has(str(m.user)) ? { ccs: true } : {}) }
   }).filter((l: Line) => l.text)
 }
 
@@ -173,6 +193,7 @@ function caseText(c: Case, building: string, people: string[], moves: { acts: Ac
     `BREEZEWAY TASK: ${!t ? 'none' : t.state === 'gone' ? 'it was deleted' : `${t.state === 'done' ? 'finished ' + (t.finishedAt ? clock(t.finishedAt) : '') : t.state === 'running' ? 'in progress' : 'not started'}, ${t.people.length ? 'with ' + t.people.join(', ') : 'nobody on it'}`}.`,
     `THE GUEST: ${c.guestTold ? 'the team last wrote to them ' + clock(c.guestTold) : 'no message from the team to the guest since the report'}.`,
     c.guestChat?.length ? `THE GUEST'S OWN MESSAGES SINCE THE REPORT:\n${c.guestChat.slice(-10).map(l => `[${clock(l.at)}] ${l.who}: ${l.text}`).join('\n')}` : '',
+    `PERMISSION TO ENTER: ${{ empty: 'nobody is in the home today', none: 'NONE. The guest has not said yes in the chat today', asked: 'asked in the chat, no answer yet', guest_yes: 'the guest said yes in the chat, customer service has not confirmed it here yet', confirmed: 'the guest said yes in the chat and customer service confirmed it' }[pteOf(c, now).state]}.`,
     `PEOPLE who work this building: ${people.join('; ') || 'not known, so do not assign'}.`,
     `\nTHE SLACK THREAD, oldest first:\n${c.thread.length ? c.thread.map(l => `[${clock(l.at)}] ${l.who}: ${l.text}`).join('\n').slice(-9000) : '(there is no thread yet; this would start one)'}`,
     `\nALLOWED: ${moves.acts.join(', ')}, or wait. Where it stands: ${moves.why}.`,
@@ -229,7 +250,9 @@ async function coordinate(out: DeskRun, s: DeskSettings, now: number, deadline: 
         if (!raw) { if (++failed >= 2) { out.skipped = 'the model did not answer'; break } continue }
         failed = 0; left--
         d = cleanDecision(raw, moves.acts)
-        held = wordProblems(d, c, people)
+        const pte = pteOf(c, now)
+        held = wordProblems(d, c, people, pte)
+        d = withPte(d, pte)
       }
     }
     const { error: e } = await db.from(LOG).upsert({ ...row, act: d.act, to_name: d.to, words_en: scrubStoredText(flat(d.en)).slice(0, 700) || null, words_es: scrubStoredText(flat(d.es)).slice(0, 800) || null, why: keep(d.why, 240) || null, held: held.join('; ').slice(0, 400) || null }, { onConflict: 'case_key,moment', ignoreDuplicates: true })
@@ -269,6 +292,7 @@ async function findings(now: number): Promise<Finding[]> {
   const gs = (must(open, 'glitches') as any[]).concat(must(shut, 'glitches') as any[])
   const tasks = await tasksById(gs.map(g => str(g.breezeway_task_id)))
   const chat = await chats(gs.map(g => ({ id: str(g.id), reservationId: str(g.reservation_id) || null, listingId: str(g.listing_id) || null, unit: str(g.unit) || null, since: iso(g.created_at)! })))
+  const early = await chats(gs.filter(g => !g.closed_at).map(g => ({ id: str(g.id), reservationId: str(g.reservation_id) || null, listingId: str(g.listing_id) || null, unit: str(g.unit) || null, since: new Date(Date.parse(g.created_at) - PTE_BEFORE).toISOString() })))
   // "Fixed" said on the card or in the Slack thread Eve closed is proof too.
   const said = new Map<string, Line[]>()
   const ids = gs.map(g => str(g.id))
@@ -279,6 +303,7 @@ async function findings(now: number): Promise<Finding[]> {
     const proof = proofOf({ unit: g.unit, task, openedAt: createdAt, guestChat: chat.get(str(g.id)), thread: (said.get(str(g.id)) || []).sort((a, b) => a.at.localeCompare(b.at)) }).ok
     out.push(...checkGlitch({
       id: str(g.id), unit: str(g.unit).trim(), status: str(g.status), category: str(g.category), about: keep(g.overview, 200), createdAt, closedAt: iso(g.closed_at), task, proof, guestTold: lastTeam(chat.get(str(g.id))),
+      guestYes: early.has(str(g.id)) ? !!guestYes(early.get(str(g.id))!.filter(l => !task?.finishedAt || l.at <= task.finishedAt)).yes : undefined,
       inHouse: !!g.check_in && !!g.check_out && str(g.check_in).slice(0, 10) <= today && today < str(g.check_out).slice(0, 10),
     }, now))
   }

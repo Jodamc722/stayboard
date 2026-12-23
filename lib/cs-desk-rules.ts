@@ -24,7 +24,7 @@ export function cleanDeskSettings(raw: any): DeskSettings {
 
 // ── A case ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** One message in the Slack thread, oldest first. `assistant`: any AI post (ours, Eve's, another agent's). */
-export type Line = { at: string; who: string; text: string; assistant?: boolean }
+export type Line = { at: string; who: string; text: string; assistant?: boolean; /** customer care wrote it */ ccs?: boolean }
 export type CaseTask = { id: string; state: 'open' | 'running' | 'done' | 'gone'; people: string[]; finishedAt: string | null }
 export type Case = {
   key: string
@@ -38,6 +38,10 @@ export type Case = {
   openedAt: string
   /** a guest is in the unit today */
   inHouse: boolean
+  /** somebody may be in the home: staying, arriving or checking out today, or we cannot tell. Any visit then needs permission */
+  occupied?: boolean
+  /** the chat with the one booking that is in the home now, which may not be the booking that reported it */
+  pteChat?: Line[]
   urgent: boolean
   /** the Slack line is somebody's question or promise */
   slackKind?: string | null
@@ -129,26 +133,70 @@ function windowOver(sentence: string, said: number, now: number): boolean {
   const at = Number(p.find(x => x.type === 'hour')?.value) * 60 + Number(p.find(x => x.type === 'minute')?.value)
   return now > said + ((end - at + 1440) % 1440) * MIN
 }
-/** Do we have the guest's OK to go in, and is it still good? The latest statement wins; a question is not a statement. */
-export function hasPermission(c: Pick<Case, 'about' | 'notes' | 'thread' | 'inHouse' | 'openedAt' | 'guestChat'>, now: number): boolean {
-  if (!c.inHouse) return true
-  // Asked in the guest's own chat, and the next thing the guest wrote was a yes ("Oui!", Pelican, 12-23).
-  let ok = false
-  const chat = c.guestChat || []
-  chat.forEach((l, i) => {
-    if (l.who !== 'team' || !/\?/.test(l.text) || !/\b(permission|enter|come (?:by|in|over)|stop by|access)\b/i.test(l.text)) return
-    const next = chat.slice(i + 1).find(x => x.who === 'guest')
-    if (next) ok = YES.test(flat(next.text)) && !/\b(not|don'?t|no)\b/i.test(next.text)
-  })
-  const said = [{ at: c.openedAt, text: c.about }, { at: c.openedAt, text: c.notes || '' }, ...c.thread.filter(l => !l.assistant)]
-  for (const l of said) {
-    for (const s of flat(l.text).split(/(?<=[.!?])\s+/)) {
-      if (/\?\s*$/.test(s) || PTE_ASK.test(s)) continue
-      if (PTE_NO.test(s)) ok = false
-      else if (PTE_YES.test(s)) ok = !windowOver(s, ms(l.at), now)
-    }
+const ASKS_PTE = /\b(permission|enter|access|come (?:by|in|over)|stop by|visit|pass by|permiso|entrar|pasar)\b/i
+const ASKING = /\?|\b(please (?:confirm|let us know)|let us know|kindly confirm|por favor confirm\w*)\b/i
+const GUEST_NO = /\b(no|not|n[o']t|never|later|tomorrow|wait|busy|sleeping|rather|ma[ñn]ana|despu[eé]s|luego|esper\w+)\b/i
+const GUEST_OFFERS = /\b(?:you|they|he|she|someone|anyone|(?:the|your) (?:team|guys?|staff|technician|maintenance|cleaners?|housekeep\w+)|staff)\s+(?:guys\s+)?(?:can|may|(?:are|is) welcome to)\s+(?:just\s+|also\s+|please\s+)?(?:come|enter|go in|access|stop by)\b|\b(?:feel free|welcome|permission|ok|okay|fine)\s+(?:for (?:you|them)\s+)?to\s+(?:come|enter|go in|access)\b|\bpueden (?:pasar|entrar|venir)\b/i
+const GUEST_TAKES_BACK = /\b(?:do not|don'?t|no one|nobody|not|please wait|wait)\b[^.!?]{0,30}\b(?:come|enter|go in|now|today|yet)\b|\bcome (?:back )?(?:later|tomorrow)\b/i
+const isNo = (t: string) => GUEST_NO.test(t.replace(/\bno (?:problem|worries|issue)s?\b/gi, ' ').replace(/\bif (?:i['’]?m|i am|we['’]?re|we are) not (?:inside|home|there|here|in)\b/gi, ' '))
+/** "That should be ok, but will it harm the kids" is not a yes yet (a real answer, 12-22). It is not a no either. */
+const GUEST_HEDGES = /\b(should be|might|maybe|perhaps|but|depends|concern\w*|harm|worried|will (?:it|the|they|this)|tal vez|quiz[aá]s?|pero)\b/i
+/** What the guest wrote, without the older emails quoted under it. */
+const own = (t: string) => flat(t).split(/\bOn .{5,120}?wrote:|\bFrom: |-{3,} ?Original/i)[0]
+
+export type Pte = { state: 'empty' | 'none' | 'asked' | 'guest_yes' | 'confirmed'; at: string | null }
+/** The guest's own yes in the booking chat: an answer to the team's question, or an offer. The last word wins. */
+export function guestYes(chat: Line[]): { yes: Line | null; askedAt: string | null; tomorrow: boolean } {
+  let yes: Line | null = null, asked: Line | null = null, tomorrow = false
+  for (const l of chat) {
+    const t = own(l.text)
+    if (l.who === 'team') { if (ASKING.test(t) && ASKS_PTE.test(t)) { asked = l; yes = null } else if (asked && !yes) asked = null; continue }
+    if (l.who !== 'guest') continue
+    if (GUEST_TAKES_BACK.test(t)) { yes = null; asked = null; continue }
+    if (/\?/.test(t) || GUEST_HEDGES.test(t)) continue
+    if (asked && isNo(t)) { yes = null; asked = null; continue }
+    if ((asked && YES.test(t)) || (GUEST_OFFERS.test(t) && !isNo(t))) { yes = l; tomorrow = !!asked && /\b(tomorrow|ma[ñn]ana)\b/i.test(flat(asked.text)) }
   }
-  return ok
+  return { yes, askedAt: asked && !yes ? asked.at : null, tomorrow }
+}
+const etDate = (v: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(v))
+/**
+ * PERMISSION TO ENTER (Jon, 12-23): "must be explicitly communicated in the chat and you need to confirm that before you
+ * ever approve or send out a notice". So it takes the guest's own yes, in the chat, for today. Somebody on the team writing
+ * "we have PTE" is not that yes. Only when customer care then confirms in the Slack thread may anyone go.
+ */
+export function pteOf(c: Pick<Case, 'thread' | 'inHouse' | 'occupied' | 'guestChat' | 'pteChat'>, now: number): Pte {
+  if (!(c.occupied ?? c.inHouse)) return { state: 'empty', at: null }
+  const { yes, askedAt, tomorrow } = guestYes(c.pteChat || c.guestChat || [])
+  if (!yes) return { state: askedAt ? 'asked' : 'none', at: askedAt }
+  const at = ms(yes.at)
+  // "We will come tomorrow, may we enter?" is a yes for tomorrow. Any other yes is for the day it was given.
+  if (etDate(at + (tomorrow ? 24 * HOUR : 0)) !== etDate(now) || windowOver(flat(yes.text), at, now)) return { state: 'none', at: null }
+  let ok = false, no = false, asked = false
+  for (const l of c.thread) {
+    const t = flat(l.text)
+    if (ms(l.at) >= at && !l.assistant) {
+      for (const s of t.split(/(?<=[.!?])\s+/)) {
+        if (/\?\s*$/.test(s) || PTE_ASK.test(s)) continue
+        if (PTE_NO.test(s)) { no = true; ok = false }
+        else if (l.ccs && (PTE_YES.test(s) || (asked && /^(?:yes|confirmed|pte confirmed|s[ií]|confirmado)\b/i.test(s)))) { no = false; ok = !windowOver(s, ms(l.at), now) }
+      }
+    }
+    asked = /\b(pte|permission|permiso)\b/i.test(t) && (l.assistant || /\?/.test(t))
+  }
+  return no ? { state: 'none', at: null } : { state: ok ? 'confirmed' : 'guest_yes', at: yes.at }
+}
+/** Words that send a person to a home. Broad on purpose: a held line costs less than a walk-in. */
+const VISIT = /\b(go|going|head(?:ing)?|stop by|swing by|pass by|visit|enter|come by|on site|check|inspect|look at|take a look|fix|repair|replace|install|deliver|bring|drop off|swap|unclog|clean)\b/i
+export const sendsSomeone = (d: Pick<Decision, 'act' | 'en'>) => d.act === 'assign' || d.act === 'permission' || (['ask', 'reply', 'follow_up'].includes(d.act) && VISIT.test(d.en))
+/** Added by code, never left to the model: customer care is tagged to confirm, and the team is told to wait (Jon, 12-23). */
+export function withPte(d: Decision, pte: Pte): Decision {
+  if (pte.state === 'empty' || d.act === 'wait' || !sendsSomeone(d)) return d
+  if (pte.state === 'confirmed') return { ...d, en: `${d.en} Customer service confirmed permission to enter.`, es: `${d.es} Servicio al cliente ya confirmó el permiso para entrar.` }
+  const ccs = pte.state === 'guest_yes'
+    ? ['@CCS, the guest said yes in the chat. Please confirm PTE here.', '@CCS, el huésped dijo que sí en el chat. Por favor confirmen aquí el permiso para entrar.']
+    : ['@CCS, please get the guest\'s permission to enter in the chat, with a time, and confirm PTE here.', '@CCS, por favor pidan al huésped permiso para entrar en el chat, con una hora, y confírmenlo aquí.']
+  return { ...d, en: `${d.en} ${ccs[0]} Team, please wait for confirmation from customer service before you go.`, es: `${d.es} ${ccs[1]} Equipo, por favor esperen la confirmación de servicio al cliente antes de ir.` }
 }
 
 // ── When it keeps quiet ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -203,8 +251,16 @@ export function openMoves(c: Case, now: number): { acts: Act[]; why: string } {
   const acts: Act[] = []
   if (last && !last.assistant && /\?/.test(last.text)) acts.push('reply')
   const nobody = !!c.task && c.task.state === 'open' && !c.task.people.length
+  const pte = pteOf(c, now)
+  if (pte.state === 'none' || pte.state === 'asked') {
+    const waiting = pte.state === 'asked' && now - ms(pte.at) < 2 * HOUR
+    // Nobody is assigned, asked or followed up about work in the home until the guest has said yes, whoever has the task.
+    if (c.kind === 'glitch' && (!c.category || FIELD.test(c.category))) return waiting ? { acts: [], why: 'customer care has asked the guest and is waiting for the answer' } : { acts: ['permission'], why: 'someone may be in the home and there is no yes from the guest in the chat today' }
+    if (c.unit && !waiting) acts.push('permission')
+    acts.push('ask')
+    return { acts, why: 'there is no yes from the guest in the chat, so nobody may be asked to go to the home' }
+  }
   if (c.kind === 'glitch' && (!c.task || c.task.state === 'gone' || nobody)) {
-    if (!hasPermission(c, now)) return { acts: acts.concat('permission'), why: 'a guest is in the unit and there is no permission to enter on record that is still good' }
     acts.push('assign')
   }
   acts.push('ask')
@@ -225,13 +281,14 @@ Talk like a good colleague: warm, short, specific. Say only what moves this forw
 - Say what you already know (the unit, the task, who has it) so nobody has to repeat it.
 - Never blame, never count how late something is, never say "just following up", "any update?" or "reminder". Ask the real thing: "Did the new heater go in, or is the part still on order?"
 - Never invent a fact, a time, a person or a promise. Never state a price, a door code, a phone number or a guest's name.
+- PERMISSION TO ENTER COMES FIRST. Never tell or ask anyone to go to a home, and never say that permission was given, unless WHERE IT STANDS says so. When a visit is part of your message, the tag to customer care and "please wait for confirmation from customer service" are added after your words, so do not write them and do not contradict them.
 - Staying quiet is a good answer, and often the best one. Choose "wait" when a person would find your message unnecessary.
 
 Moves (you may use only the ones listed under ALLOWED, or "wait"):
 reply: answer the question someone just asked, only from the records shown.
 ask: one question whose answer decides the next step.
 assign: name the person who should take the Breezeway task. Pick only from PEOPLE. Say what is needed.
-permission: ask the customer care team to get the guest's OK and a time to enter.
+permission: say in one line what needs doing in which home and who has it. The request to customer care and the "please wait" to the team are added for you.
 follow_up: ask the person who has it the specific thing that is still open.
 tell_guest: ask the customer care team to let the guest know it is fixed, and to check they are happy.
 close: say in one line that the glitch is closed and what the proof was.
@@ -251,7 +308,7 @@ export function cleanDecision(raw: any, allowed: Act[]): Decision {
 const words = (t: string) => flat(t).split(' ').filter(Boolean).length
 const SPAMMY = /\b(just (following|checking|circling)|any updates?|gentle reminder|friendly reminder|reminder:|circling back|bumping|as soon as possible|asap)\b/i
 /** What is wrong with the words. Empty means they could go out. `people`: the names it may address. */
-export function wordProblems(d: Decision, c: Pick<Case, 'thread'>, people: string[] = []): string[] {
+export function wordProblems(d: Decision, c: Pick<Case, 'thread'>, people: string[] = [], pte: Pte = { state: 'empty', at: null }): string[] {
   const out: string[] = []
   if (d.act === 'wait') return out
   const both = d.en + '\n' + d.es
@@ -263,6 +320,11 @@ export function wordProblems(d: Decision, c: Pick<Case, 'thread'>, people: strin
   if (/\$\s?\d|\b\d+ ?(dollars|usd)\b/i.test(both)) out.push('it states a money amount')
   if (/\b(code|c[oó]digo|pin)\b\D{0,12}\d{3,}/i.test(both)) out.push('it looks like it holds a code')
   if (/\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/.test(both) || /\S+@\S+\.\w+/.test(both)) out.push('it holds contact details')
+  if (pte.state === 'none' || pte.state === 'asked') {
+    if (d.act !== 'permission' && sendsSomeone(d)) out.push('it sends someone before the guest has said yes in the chat')
+    if (/\b(said yes|agreed|gave (?:us )?(?:permission|the ok)|(?:have|has|got) (?:pte|permission)|is (?:ok|okay|fine) with)\b/i.test(d.en)) out.push('it says there is permission, and there is none in the chat')
+  }
+  if (pte.state !== 'empty' && pte.state !== 'confirmed' && /\b(go ahead|head over|(?:can|may) go|right away|right now|good to go)\b/i.test(d.en)) out.push('it tells someone to go before customer service has confirmed')
   if (d.act === 'assign') {
     const first = (n: string) => flat(n).split(' ')[0].toLowerCase()
     if (!d.to || !people.some(p => first(p) === first(d.to!))) out.push('it names someone who is not on this building\'s team')
@@ -276,15 +338,17 @@ function overlap(a: string, b: string): number {
   const x = set(a), y = set(b); if (!y.size) return 0
   let n = 0; y.forEach(w => { if (x.has(w)) n++ }); return n / y.size
 }
+/** The @ccs group, same as CCS_SLACK_GROUP_ID in lib/slack-rules (server only, so not importable from a pure file). */
+const CCS_GROUP = 'S02UY6H1Y9G'
 /** The post as Slack would show it: who it is from, English, then Spanish, in one message (quiet plan, Jon 12-14). */
-export const slackText = (d: Pick<Decision, 'en' | 'es'>) => `Jon's AI assistant (${COORDINATOR.name}, ${COORDINATOR.job}): ${d.en}\n${d.es}`
+export const slackText = (d: Pick<Decision, 'en' | 'es'>) => `Jon's AI assistant (${COORDINATOR.name}, ${COORDINATOR.job}): ${d.en}\n${d.es}`.replace(/@CCS\b/g, `<!subteam^${CCS_GROUP}>`)
 
 /** Changes when something happened on the case, so the same moment is never decided twice. */
 export function momentOf(c: Case, now: number): string {
   const last = c.thread[c.thread.length - 1]
   // Time alone also reopens it: once per patience window.
   const slot = Math.floor(now / ((c.urgent ? PATIENCE_MIN.urgent : PATIENCE_MIN.normal) * MIN))
-  return [c.status || '', c.task ? c.task.id + c.task.state + c.task.people.length : 'none', last ? last.at : '', c.guestTold ? 'told' : '', c.guestChat?.length ? c.guestChat[c.guestChat.length - 1].at : '', slot].join('|')
+  return [c.status || '', c.task ? c.task.id + c.task.state + c.task.people.length : 'none', last ? last.at : '', c.guestTold ? 'told' : '', c.guestChat?.length ? c.guestChat[c.guestChat.length - 1].at : '', c.pteChat?.length ? c.pteChat[c.pteChat.length - 1].at : '', slot].join('|')
 }
 
 /** Was the message needed? Someone answering on their own within 15 minutes means it was not. */
@@ -326,7 +390,7 @@ export function deskScore(rows: { act: string; outcome?: string | null; grade?: 
 
 // ── THE MANAGER: are the systems being followed? ────────────────────────────────────────────────────────────────────
 // Records only, no model. Each finding says what the step is and where to look. No names: it checks the process.
-export type Check = 'reply' | 'task' | 'owner' | 'guest_told' | 'closed_no_proof' | 'claim_proof' | 'stuck'
+export type Check = 'reply' | 'task' | 'owner' | 'guest_told' | 'closed_no_proof' | 'claim_proof' | 'stuck' | 'pte'
 export const CHECKS: { key: Check; label: string; rule: string }[] = [
   { key: 'reply', label: 'Guests waiting for a reply', rule: 'A guest with a stay gets an answer within an hour, 8 AM to 11 PM.' },
   { key: 'task', label: 'Glitches with no task', rule: 'Work in a home has a Breezeway task within two hours.' },
@@ -334,6 +398,7 @@ export const CHECKS: { key: Check; label: string; rule: string }[] = [
   { key: 'guest_told', label: 'Fixed, but still open', rule: 'Within three hours of the fix the guest is told and the glitch is closed.' },
   { key: 'stuck', label: 'Guest still waiting for the fix', rule: 'An issue with the guest in the home is fixed within a day.' },
   { key: 'closed_no_proof', label: 'Closed without proof', rule: 'A glitch closes when its task is finished or a person says it is fixed.' },
+  { key: 'pte', label: 'Visits with no yes in the chat', rule: 'Nobody goes into an occupied home until the guest says yes in the chat (Jon, 12-23).' },
   { key: 'claim_proof', label: 'Claims filed without an invoice', rule: 'No claim goes to a channel without a real invoice (Jon, 12-11).' },
 ]
 export type Finding = { key: string; check: Check; unit: string; what: string; since: string; link: string }
@@ -341,7 +406,7 @@ const FIELD = /maint|clean|pest|plumb|electric|hvac|temperature|applian|water|lo
 
 export type GlitchFact = {
   id: string; unit: string; status: string; category: string; about: string; createdAt: string; closedAt: string | null
-  inHouse: boolean; task: CaseTask | null; proof: boolean; guestTold: string | null
+  inHouse: boolean; task: CaseTask | null; proof: boolean; guestTold: string | null; /** the guest said yes to a visit in the chat, before the work ended */ guestYes?: boolean
 }
 export function checkGlitch(g: GlitchFact, now: number): Finding[] {
   const out: Finding[] = [], link = '/glitches?id=' + encodeURIComponent(g.id), age = now - ms(g.createdAt)
@@ -354,6 +419,7 @@ export function checkGlitch(g: GlitchFact, now: number): Finding[] {
       add('closed_no_proof', !g.task ? `Closed with no task: ${about}` : g.task.state === 'gone' ? `Closed and its task was deleted: ${about}` : `Closed while its task is not finished: ${about}`, g.closedAt)
     return out
   }
+  if (g.inHouse && work && g.guestYes === false && g.task && (g.task.state === 'running' || g.task.state === 'done')) add('pte', `${g.task.state === 'done' ? 'The work is finished' : 'Someone started the task'} and the guest's yes is not in the chat: ${about}`, g.task.finishedAt || g.createdAt)
   if (g.task?.state === 'done' && g.task.finishedAt) {
     if (!/^(refund|manager_review)$/i.test(g.status) && now - ms(g.task.finishedAt) > 3 * HOUR) add('guest_told', g.guestTold && ms(g.guestTold) >= ms(g.task.finishedAt) ? `The task is finished and the guest was told, but the glitch is open: ${about}` : `The task is finished. Nobody has told the guest: ${about}`, g.task.finishedAt)
     return out

@@ -156,11 +156,14 @@ export const AGENT_REPLY_RULES = `
 YOU ARE ANSWERING WITHOUT A PERSON CHECKING. These rules win over everything above:
 - Answer only when FACTS or HOUSE ANSWERS fully answer everything the guest asked. If any part is missing, unclear, or the facts disagree with each other, output exactly: ${HANDOFF}: and a reason of at most 12 words. Nothing else.
 - Never say we will check, get back to them, let the team know, send, arrange, reserve or confirm something. If the right answer needs any of that, output ${HANDOFF}.
+- Never tell a guest that someone is coming, is on the way or may enter the home, and never say permission was given. If the answer needs a visit, output ${HANDOFF}.
 - Past replies shown to you are examples of how this team writes. They are not facts about today.
 - An amenity that is not on this unit's list is not a "no". Output ${HANDOFF}.
 - Two or three short sentences, under 70 words. No links.`
 
 /** Promises: each needs a person to keep it, so a reply with one is never sent on its own. */
+/** A visit is arranged by a person, after the guest's own yes in the chat (Jon, 12-23). */
+const VISIT = /\b(?:someone|technician|maintenance|housekeep\w+|cleaner|team|staff|he|she|they)\b[^.!?]{0,30}\b(?:come|coming|stop by|stopping by|enter|visit|on (?:his|her|their|the) way|be there)\b|\b(?:your|have|got) permission\b/i
 const PROMISE = /\b(?:we|i)(?:['’]ll| will| can| are going to|['’]re going to| shall)\s+(?:\w+\s+){0,2}?(?:check|confirm|get back|let (?:you|our|the)|look into|follow up|send|arrange|reserve|book|ask|notify|update|bring|deliver|pass|forward|make sure|try|see|reach out|contact|provide|share|add)\b|\b(?:our|the) team (?:will|can|is going)\b|\ba teammate\b|\bteam know\b|\bget back to you\b|\bkeep you (?:posted|updated)\b|\bas soon as possible\b|\bdo our best\b/i
 
 const amounts = (t: string) => (String(t || '').match(/\$\s?\d[\d,]*(?:\.\d{1,2})?/g) || []).map(a => a.replace(/[\s,]/g, '').replace(/\.00$/, ''))
@@ -200,6 +203,7 @@ export function draftProblems(x: DraftInput): string[] {
   if (x.codeHit || /(?<![\d$.,:])\d{4,8}(?![\d:.,]\d)/.test(noWifi.replace(/\b20[2-3]\d\b/g, ' '))) out.push('has a run of digits that could be a code')
   if (/https?:\/\/|www\./i.test(d)) out.push('has a link')
   const p = d.match(PROMISE); if (p) out.push(`promises something a person must do ("${p[0].slice(0, 40)}")`)
+  if (VISIT.test(d)) out.push('tells the guest about a visit or permission to enter')
   const known = amounts(x.facts); const badAmt = amounts(d).filter(a => known.indexOf(a) < 0)
   if (badAmt.length) out.push('quotes a price not in the facts: ' + badAmt.join(', '))
   const kt = timesIn(x.facts); const badT = timesIn(d).filter(t => kt.indexOf(t) < 0)

@@ -74,7 +74,7 @@ function Coordination({ desk }: { desk: Desk }) {
           <ul className="mt-2 text-[13px] text-ink space-y-1 list-disc pl-5">
             <li>Quiet when people are talking, when someone is on it, at night, and on weekends unless a guest is waiting.</li>
             <li>One question at a time, to one person, in English and Spanish. After two with no answer it stops and hands over.</li>
-            <li>With a guest in the home, nobody is assigned until the guest has agreed to the visit.</li>
+            <li>Nobody is sent to an occupied home until the guest says yes in the chat. Every message about a visit tags CCS to confirm and tells the team to wait for customer service.</li>
             <li>Closes a glitch only when the task is finished or a person says it is fixed, and the guest has been told.</li>
             <li>Money, safety, angry guests and booking changes always go to the manager.</li>
           </ul>
