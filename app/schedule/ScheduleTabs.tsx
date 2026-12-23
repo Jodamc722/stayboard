@@ -7,7 +7,7 @@
 // destinations took two rows and "Board" appeared twice. This file now owns one strip of four and hands it to the
 // board, which draws it on its first line beside the week-ahead button. Nothing was removed: ?view=calendar still
 // opens the calendar, and ?tab=gelog / ?tab=weekly (the board's old deep links) still open their tabs.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { ScheduleMultiCal } from '@/components/ScheduleMultiCal'
 import { ScheduleTaskTab } from '@/components/ScheduleTaskTab'
@@ -77,12 +77,11 @@ export function ScheduleTabs() {
     </span>
   )
   const bar = <span className="inline-flex items-center flex-wrap gap-1">{strip}{newTab}</span>
-  if (view === 'split') return (
-    <div className="grid gap-4 xl:grid-cols-2 items-start">
-      <div className="min-w-0"><ScheduleBoard tab="board" tabs={bar} /></div>
-      <div className="min-w-0 xl:sticky xl:top-2"><SplitGeLog /></div>
-    </div>
-  )
+  // SPLIT, EASIER TO READ (Jon, 2026-12-23: "audit the split view, should be easier to view / maybe split is condensed").
+  // Two full pages side by side squeezed both into half-width columns that each scrolled with the page, so neither
+  // could be read whole. Now: a layout pick (Side by side · Stacked · Board wider · GE Log wider), each pane scrolls
+  // inside its own frame at screen height so both stay in view, and the pick is remembered on this browser.
+  if (view === 'split') return <SplitView bar={bar} />
   // The departure board and the calendar stay exactly as they were (Jon, 2026-12-16: "without impacting its primary
   // goal (departure cleans and KPIs)"). Ask the scheduler (components/SchedulePrompt) lives on the task tabs instead.
   if (view === 'calendar') return <><div className="mb-3">{bar}</div><ScheduleMultiCal /></>
@@ -110,6 +109,40 @@ function SplitGeLog() {
         <a href={'/schedule?tab=gelog'} target="_blank" rel="noopener" className="text-[11.5px] px-2 py-1.5 rounded-lg border border-line bg-white text-muted hover:text-ink">Open full ↗</a>
       </div>
       <div className="overflow-x-auto"><GeLog date={date} /></div>
+    </div>
+  )
+}
+
+type SplitLayout = 'side' | 'stack' | 'board' | 'gelog'
+const SPLIT_LAYOUTS: { key: SplitLayout; label: string }[] = [
+  { key: 'side', label: 'Side by side' }, { key: 'board', label: 'Board wider' }, { key: 'gelog', label: 'GE Log wider' }, { key: 'stack', label: 'Stacked' },
+]
+function SplitView({ bar }: { bar: ReactNode }) {
+  const [layout, setLayoutRaw] = useState<SplitLayout>('side')
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem('schedule.split') as SplitLayout | null
+      if (v && SPLIT_LAYOUTS.some(x => x.key === v)) setLayoutRaw(v)
+      else if (window.innerWidth < 1280) setLayoutRaw('stack')
+    } catch { /* default */ }
+  }, [])
+  const setLayout = (v: SplitLayout) => { setLayoutRaw(v); try { localStorage.setItem('schedule.split', v) } catch { /* fine */ } }
+  const cols = layout === 'side' ? 'lg:grid-cols-2' : layout === 'board' ? 'lg:grid-cols-[3fr_2fr]' : layout === 'gelog' ? 'lg:grid-cols-[2fr_3fr]' : ''
+  const framed = layout !== 'stack'
+  const pane = 'min-w-0 rounded-xl border border-line bg-white/60 p-2 ' + (framed ? 'lg:h-[calc(100vh-150px)] lg:overflow-auto' : '')
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-muted">Layout</span>
+        <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12px] font-semibold" role="group" aria-label="Split layout">
+          {SPLIT_LAYOUTS.map(x => <button key={x.key} onClick={() => setLayout(x.key)} aria-pressed={layout === x.key} className={'px-2.5 py-1 rounded-md ' + (layout === x.key ? 'bg-neutral-900 text-white' : 'text-neutral-600 hover:bg-neutral-100')}>{x.label}</button>)}
+        </div>
+        <span className="hidden lg:inline text-[11px] text-muted">{framed ? 'Each side scrolls on its own.' : 'Board on top, GE Log below.'}</span>
+      </div>
+      <div className={'grid gap-3 items-start ' + cols}>
+        <div className={pane}><ScheduleBoard tab="board" tabs={bar} /></div>
+        <div className={pane}><SplitGeLog /></div>
+      </div>
     </div>
   )
 }
