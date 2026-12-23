@@ -246,8 +246,9 @@ export async function accessFor(
     const via = map.get(cid)
     if (via === 'manage') best = 'manage'
     else if (via === 'view' && !best) best = 'view'
-    // "All vaults" on the person's row opens every vault at their level, membership or not.
-    if (!best && a.collections === null) best = 'view'
+    // The owner's ticks decide: a group ticked for this person (or all of them) opens at view, whatever the
+    // group's roles say. The list shows the same logins, so without this a row was listed but would not open.
+    if (!best) best = 'view'
   }
   return cap(best)
 }

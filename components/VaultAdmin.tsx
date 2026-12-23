@@ -1,7 +1,7 @@
 'use client'
 // Who may open the vault, who did, and who can open one login. Admins see the log and the list of people;
 // letting someone in is the owner's alone (lib/vault-rules accessChangeProblem, checked again on the server).
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { sharedMessage, useVaultPeople, personLabel } from '@/components/VaultBank'
 import { Note, input, label, personName, primary, quiet, small, useBusy, when, type Group, type Login, type VaultCall } from '@/components/VaultBits'
@@ -56,11 +56,11 @@ export function LogView({ call, activity }: { call: VaultCall; activity: ReactNo
 }
 
 // ── People, groups and backups ───────────────────────────────────────────────────────────────────
-type Person = { email: string; name: string; role: string | null; owner: boolean; enabled: boolean; level: 'view' | 'manage' | null; collections: string[] | null; hasPin: boolean; lastUnlockAt: string | null; use30: { opens: number; copies: number; wrong: number } }
+type Person = { email: string; name: string; role: string | null; page: boolean; named: boolean; owner: boolean; enabled: boolean; level: 'view' | 'manage' | null; collections: string[] | null; hasPin: boolean; lastUnlockAt: string | null; use30: { opens: number; copies: number; wrong: number } }
 
 export function PeopleView({ call, groups, isOwner, me, reload }: { call: VaultCall; groups: Group[]; isOwner: boolean; me: string; reload: () => Promise<void> }) {
   const [people, setPeople] = useState<Person[] | null>(null)
-  const [add, setAdd] = useState(''), [msg, setMsg] = useState('')
+  const [msg, setMsg] = useState('')
   const [busy, run, err, setErr] = useBusy()
   const load = useCallback(() => call('/api/vault/access').then(j => setPeople(j.people || [])).catch(e => { setErr(e.message); setPeople([]) }), [call, setErr])
   useEffect(() => { load() }, [load])
@@ -103,16 +103,36 @@ export function PeopleView({ call, groups, isOwner, me, reload }: { call: VaultC
             </li>
           ))}
         </ul>
-        {isOwner && !!outside.length && (
-          <form className="flex items-center gap-2 flex-wrap" onSubmit={e => { e.preventDefault(); const p = outside.find(x => x.email === add); if (p) { setAdd(''); set(p, { enabled: true, collections: [] }, personName(p) + ' is in. Now tick what they can open.') } }}>
-            <select value={add} onChange={e => setAdd(e.target.value)} aria-label="Let someone in" className={input + ' !w-auto max-w-full'}><option value="">Let someone in…</option>{outside.map(p => <option key={p.email} value={p.email}>{personLabel(p)}</option>)}</select>
-            <button type="submit" disabled={!add || !!busy} className={primary}>Let them in</button>
-          </form>
-        )}
+        {isOwner && !!outside.length && <LetIn people={outside} groups={groups} busy={!!busy} onAdd={(emails, collections) => run('add', async () => { setMsg(''); const j = await call('/api/vault/access', { people: emails, collections }); await load(); setMsg((j.added === 1 ? '1 person is' : j.added + ' people are') + ' in. Each chooses their own password the first time they open the Vault.') })} />}
       </section>
       <Groups call={call} isOwner={isOwner} people={inside} reload={async () => { await reload(); await load() }} />
       <Backups call={call} isOwner={isOwner} />
     </div>
+  )
+}
+
+/** Everyone who is not in yet. The people the owner named start ticked, on top, and go in together. */
+function LetIn({ people: all, groups, busy, onAdd }: { people: Person[]; groups: Group[]; busy: boolean; onAdd: (emails: string[], collections: string[]) => void }) {
+  const [open, setOpen] = useState(false), [off, setOff] = useState<Record<string, boolean>>({}), [cols, setCols] = useState<Record<string, boolean>>({})
+  const people = useMemo(() => [...all.filter(p => p.named), ...all.filter(p => !p.named)], [all])
+  const on = (p: Person) => off[p.email] === undefined ? p.named : !off[p.email]
+  const picked = people.filter(on), tick = 'w-5 h-5 sm:w-4 sm:h-4 shrink-0 accent-brand-600'
+  if (!open) return <button type="button" onClick={() => setOpen(true)} className={primary}>Let people in</button>
+  return (
+    <form className={box + ' p-4 space-y-3'} onSubmit={e => { e.preventDefault(); onAdd(picked.map(p => p.email), groups.filter(g => cols[g.id]).map(g => g.id)) }}>
+      <div className="flex items-center justify-between gap-3">
+        <div className="text-[14px] font-bold text-ink">Let people in</div>
+        <button type="button" onClick={() => setOff(Object.fromEntries(people.map(p => [p.email, picked.length > 0])))} className="text-[12.5px] font-semibold text-brand-700">{picked.length ? 'Untick everyone' : 'Tick everyone'}</button>
+      </div>
+      <ul className="grid sm:grid-cols-2 gap-x-4">
+        {people.map(p => <li key={p.email}><label className="flex items-center gap-2.5 min-h-[40px] text-[13px] text-ink"><input type="checkbox" className={tick} checked={on(p)} onChange={() => setOff(o => ({ ...o, [p.email]: on(p) }))} />
+          <span className="min-w-0"><span className="font-semibold">{personName(p)}</span> <span className="block text-[12px] text-muted break-all">{p.email}{p.page ? '' : ' · no Vault tab in their menu'}</span></span></label></li>)}
+      </ul>
+      {!!groups.length && <div><span className={label}>They can open</span>
+        <div className="flex items-center gap-x-4 gap-y-1 flex-wrap text-[13px] text-ink">{groups.map(g => <label key={g.id} className="inline-flex items-center gap-2 min-h-[32px]"><input type="checkbox" className={tick} checked={!!cols[g.id]} onChange={() => setCols(c => ({ ...c, [g.id]: !c[g.id] }))} />{g.name}</label>)}</div>
+        <p className="text-[12px] text-muted">With no group ticked, they see nothing until you share a login with them.</p></div>}
+      <div className="flex items-center gap-2"><button type="submit" disabled={!picked.length || busy} className={primary}>{busy && <Loader2 size={14} className="animate-spin" />} Let {picked.length} {picked.length === 1 ? 'person' : 'people'} in</button><button type="button" onClick={() => setOpen(false)} className={quiet}>Cancel</button></div>
+    </form>
   )
 }
 

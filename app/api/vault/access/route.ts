@@ -16,7 +16,7 @@ import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { ACCESS, LOG, allVaultAccess, logAccess, isMissingTable, openWindow, setVaultPin } from '@/lib/vault'
 import { accessChangeProblem } from '@/lib/vault-rules'
-import { hasVr } from '@/lib/access'
+import { getRoles, hasVr, resolveLevels } from '@/lib/access'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 20
@@ -38,11 +38,15 @@ export async function GET() {
   try {
     const db = supabaseAdmin()
     const since = new Date(Date.now() - 30 * 86400000).toISOString()
-    const [{ data: users }, rows, { data: log }] = await Promise.all([
-      db.from('app_users').select('email,profile,role,status,businesses').eq('status', 'active').limit(300),
+    const [{ data: users }, rows, { data: log }, roles, { data: first }] = await Promise.all([
+      db.from('app_users').select('email,profile,role,access_role,workspace,features,status,businesses').eq('status', 'active').limit(300),
       allVaultAccess(),
       db.from(LOG).select('email,action,detail,created_at').gte('created_at', since).limit(5000),
+      getRoles(),
+      db.from('app_settings').select('value').eq('key', 'vault_let_in').maybeSingle(),
     ])
+    // Who starts ticked under "Let people in": the emails the owner named (app_settings vault_let_in), nobody else.
+    const named = new Set(String((first as any)?.value || '').split(/[\s,]+/).map(lower).filter(Boolean))
     const byEmail = new Map(rows.map(r => [r.email, r]))
     const use: Record<string, { unlocks: number; copies: number; opens: number; wrong: number; last: string | null }> = {}
     for (const l of (log || []) as any[]) {
@@ -61,6 +65,8 @@ export async function GET() {
       const owner = isSuperadmin(email)
       return {
         email, name: String((u.profile && (u.profile.name || u.profile.full_name)) || ''), role: u.role || null, owner,
+        page: owner || (resolveLevels(u, roles).levels.vault || 'off') !== 'off',   // does Vault show in their menu
+        named: named.has(email),
         enabled: owner ? true : !!a?.enabled, level: owner ? 'manage' : (a?.level || null), collections: owner ? null : (a ? a.collections : null),
         hasRow: !!a, hasPin: !!a?.hasPin, grantedBy: a?.grantedBy || null, grantedAt: a?.grantedAt || null,
         revokedAt: a?.revokedAt || null, revokedBy: a?.revokedBy || null, note: a?.note || null,
@@ -71,7 +77,7 @@ export async function GET() {
     // Rows for people no longer in app_users (left the company, row never removed) — still shown so they can be revoked.
     const known = new Set(people.map(p => p.email))
     for (const a of rows) if (!known.has(a.email)) people.push({
-      email: a.email, name: '', role: null, owner: false, enabled: a.enabled, level: a.level, collections: a.collections, hasRow: true, hasPin: a.hasPin,
+      email: a.email, name: '', role: null, page: false, named: false, owner: false, enabled: a.enabled, level: a.level, collections: a.collections, hasRow: true, hasPin: a.hasPin,
       grantedBy: a.grantedBy, grantedAt: a.grantedAt, revokedAt: a.revokedAt, revokedBy: a.revokedBy, note: (a.note ? a.note + ' · ' : '') + 'no longer an app user',
       lastUnlockAt: a.lastUnlockAt, unlockCount: a.unlockCount, use30: use[a.email] || { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null },
     })
@@ -82,6 +88,36 @@ export async function GET() {
   }
 }
 
+/** Several people in one go (Jon, 2026-12-23: "everybody in lighthouse should have" Vault access). Owner only. Each person
+ *  starts view-only, chooses their own password, and opens only the groups ticked here; somebody already in is left alone. */
+async function letIn(b: any, me: string, ip: string | null) {
+  if (!isSuperadmin(me)) {
+    await logAccess({ email: me, action: 'denied', detail: 'change vault access of several people', ip })
+    return NextResponse.json({ ok: false, error: 'Only the owner can let someone into the vault.' }, { status: 403 })
+  }
+  const asked = Array.from(new Set((b.people as any[]).map(lower).filter(Boolean))).slice(0, 100)
+  const collections = Array.isArray(b.collections) ? b.collections.map((x: any) => String(x)).filter(Boolean).slice(0, 100) : []
+  if (!asked.length) return NextResponse.json({ ok: false, error: 'Nobody is ticked.' }, { status: 400 })
+  try {
+    const db = supabaseAdmin()
+    const [{ data: users, error }, rows] = await Promise.all([db.from('app_users').select('email,businesses').eq('status', 'active').limit(300), allVaultAccess()])
+    if (error) throw error
+    const team = new Set(((users || []) as any[]).filter(u => hasVr(u)).map(u => lower(u.email)))
+    const inside = new Set(rows.filter(r => r.enabled).map(r => r.email))
+    const now = new Date().toISOString(), added: string[] = []
+    for (const email of asked) {
+      if (!team.has(email) || inside.has(email) || isSuperadmin(email)) continue
+      const { error: e } = await db.from(ACCESS).upsert({ email, enabled: true, level: 'view', collections, granted_by: me, granted_at: now, revoked_at: null, revoked_by: null, updated_at: now }, { onConflict: 'email' })
+      if (e) throw e
+      added.push(email)
+      await logAccess({ email: me, action: 'access_grant', detail: email + ' · switched on, ' + (collections.length ? collections.length + ' vault' + (collections.length === 1 ? '' : 's') : 'named items only'), ip })
+    }
+    return NextResponse.json({ ok: true, added: added.length, skipped: asked.length - added.length })
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
+  }
+}
+
 export async function POST(req: NextRequest) {
   const g = await admin()
   if ('res' in g) return g.res
@@ -89,6 +125,7 @@ export async function POST(req: NextRequest) {
   const win = await openWindow(req, me, isSuperadmin(g.access.email))
   if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const b = await req.json().catch(() => ({} as any))
+  if (Array.isArray(b.people)) return letIn(b, me, ipOf(req))
   const email = lower(b.email)
   if (!email || !email.includes('@')) return NextResponse.json({ ok: false, error: 'Whose access?' }, { status: 400 })
   const ip = ipOf(req)
