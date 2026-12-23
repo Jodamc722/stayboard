@@ -6,7 +6,7 @@ import { extractSource, walk, importsOf, apiCallsOf, root } from './extract-lib.
 
 const rel = f => path.relative(root, f)
 // Owner, guest and vendor pages: read by people outside the team, in the language Stay writes to them.
-export const OUTSIDE = /^app\/(book|catalog|delivery|g|guide|job|join|m|new-order|order|owner-orders|parking|permit|portal|private|r|report|salato|share|vendor|verify|welcome|tools)(\/|$)/
+export const OUTSIDE = /^app\/(book|catalog|g|guide|job|join|m|new-order|order|owner-orders|parking|permit|portal|private|r|report|salato|share|vendor|verify|welcome|tools)(\/|$)/
 // Pieces of team screens that show what an owner, a guest or a viewer will see, in the language it goes out in. Their
 // outer element carries translate="no", so Spanish leaves them alone.
 export const AS_SENT = new Set(['GuidebookView', 'GuideView', 'GuideMobile', 'GuestOrderForm', 'FreeTool', 'SalesCmaSlides', 'WeeklyDeck', 'ReportView', 'SalesMagazine'].map(x => 'components/' + x + '.tsx'))

@@ -3668,5 +3668,14 @@
 "Δ nights": "Δ noches",
 "Δ vs prior": "Δ vs. anterior",
 "“Not built yet” is expected here until he ships them — it is not an error": "“Todavía no existe” es lo esperado aquí hasta que él los publique — no es un error",
-"“Not tracked”": "“Sin registro”"
+"“Not tracked”": "“Sin registro”",
+"Approved - buying": "Aprobado - comprando",
+"Loading delivery plan": "Cargando el plan de entregas",
+"Enter the team password to open the plan": "Escribe la contraseña del equipo para abrir el plan",
+"Delivery plan - where everything goes": "Plan de entregas - dónde va cada cosa",
+"{0} item in flight": "{0} artículo en camino",
+"{0} items in flight": "{0} artículos en camino",
+"Could not load the delivery list: {0}": "No se pudo cargar la lista de entregas: {0}",
+"Nothing in flight right now": "No hay nada en camino ahora",
+"Approved, ordered and arriving order lines show here with their placement": "Aquí aparecen los artículos aprobados, pedidos y por llegar, con el lugar donde va cada uno"
 }

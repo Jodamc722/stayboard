@@ -15,7 +15,7 @@ let current: Tr | null = null
 let loading: Promise<void> | null = null
 
 // What owners, guests and vendors open is read in the language it was written in, whoever is looking.
-const OUTSIDE = /^\/(book|catalog|delivery|g|guide|job|join|m|new-order|order|owner-orders|parking|permit|portal|r|report|salato\/(share|verify)|share|vendor|verify|tools)(\/|$)/
+const OUTSIDE = /^\/(book|catalog|g|guide|job|join|m|new-order|order|owner-orders|parking|permit|portal|r|report|salato\/(share|verify)|share|vendor|verify|tools)(\/|$)/
 const FIRST = 3    // words, core, field: what a phone in a unit needs. The office's words follow a moment later.
 
 async function load(): Promise<void> {
