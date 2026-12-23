@@ -7,6 +7,7 @@ import { usePathname } from 'next/navigation'
 import { LangSwitch } from '@/components/LangSwitch'
 import { LANG_EVENT, readLang } from '@/lib/lang'
 import { PARTS } from '@/lib/i18n/parts.mjs'
+import { makeTyped } from '@/lib/i18n/typed.mjs'
 
 type Layer = { stop: () => void; refresh: () => void }
 type Tr = (s: string, ctx?: { tag?: string; path?: string }) => string | null
@@ -28,7 +29,17 @@ async function load(): Promise<void> {
   current = makeTranslator(first) as Tr
   void late.then(rest => { current = makeTranslator(first.concat(rest)) as Tr; layer?.refresh() }).catch(() => { /* the first part stands */ })
 }
-const translate: Tr = (s, ctx) => (current ? current(s, ctx) : null)
+// Notes, comments and messages people typed: asked for once per page load, and only when the setting is on (the first
+// answer says so). Without a login there is no answer and they stay as typed.
+const typed = makeTyped({
+  ask: async (texts: string[]) => {
+    const r = await fetch('/api/i18n/text', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texts }) })
+    const d = await r.json().catch(() => null)
+    return d && d.on ? d.es || null : false
+  },
+  onReady: () => layer?.refresh(),
+})
+const translate: Tr = (s, ctx) => (current ? current(s, ctx) ?? typed.get(s) : null)
 const show = () => document.documentElement.removeAttribute('data-es-wait')
 const wanted = () => readLang() === 'es' && !OUTSIDE.test(window.location.pathname)
 
@@ -56,7 +67,7 @@ async function sync() {
     const { startLayer } = await import('@/lib/i18n/dom.mjs')
     await pageReady()
     if (!wanted() || layer) return
-    layer = startLayer({ translate }) as Layer
+    layer = startLayer({ translate, onMiss: (s: string) => typed.miss(s) }) as Layer
     ;(window as any).__lhSpanish = translate
     document.documentElement.lang = 'es'
   } catch { loading = null } finally { show() }
