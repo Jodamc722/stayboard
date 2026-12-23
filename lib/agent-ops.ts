@@ -621,6 +621,17 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       return { status: 'done', result: { pushed: out.count, removed: removed.length, removedFiles: removed, guestyPhotos: after ? pics.length : null, first5: pics.slice(0, 5).map((p: any) => P.txt(p?.caption, 80)) } }
     }
     if (have) return { status: 'refused', result: { error: `the listing already has ${have} photos; this op only fills an empty listing`, nickname: P.txt(u.row.nickname, 60) } }
+    if (a.photos.length) {
+      // EXPLICIT ORIGINALS into an empty listing (Ray 12-23, Salato 306): same all-or-nothing, re-encoded load as replace.
+      const { REPLACE_LONG_EDGE } = await import('@/lib/agent-ops-rules')
+      if (row.dry) return { status: 'done', result: { dry: true, nickname: P.txt(u.row.nickname, 60), wouldPush: a.photos.length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80) })) } }
+      const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: a.photos.map(p => p.url), captions: a.photos.map(p => noCodes(cleanText(p.caption) || '')), amenity: [], who: 'agent-ops:' + by, longEdge: REPLACE_LONG_EDGE, strict: true })
+      await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-import', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, explicit: true } }).catch(() => {})
+      if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [] } }
+      const after: any = await (await import('@/lib/guesty')).guestyGet('/listings/' + a.listingId).catch(() => null)
+      const pics: any[] = Array.isArray(after?.pictures) ? after.pictures : []
+      return { status: 'done', result: { pushed: out.count, guestyPhotos: after ? pics.length : null, first5: pics.slice(0, 5).map((p: any) => P.txt(p?.caption, 80)) } }
+    }
     const d = await P.deliveryImages(a.deliveryUrl)
     if (!d.ok) return { status: 'failed', result: { error: d.error } }
     const take = d.images.slice(0, Math.min(a.max, MAX_IMPORT))

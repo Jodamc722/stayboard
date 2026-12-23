@@ -112,7 +112,7 @@ export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awai
   const stamp = Date.now()
   let next = 0
   const edge = x.longEdge && x.longEdge > 0 ? x.longEdge : 0
-  await Promise.all(Array.from({ length: edge ? 3 : 6 }, async () => {
+  await Promise.all(Array.from({ length: edge ? 4 : 6 }, async () => {
     while (next < own.length) {
       const k = next++
       const f = await grab(own[k], edge ? 60_000 : 25_000, /^image\/(jpeg|jpg|png|webp)/, edge ? 2 * MAX_IMAGE_BYTES : MAX_IMAGE_BYTES)

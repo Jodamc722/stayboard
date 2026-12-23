@@ -770,8 +770,8 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const replace = o.replace === true
       const photos: { url: string; caption: string }[] = []
       if (o.photos !== undefined && o.photos !== null) {
-        if (!replace) return { ok: false, error: 'photos is only used with replace:true' }
-        if (!Array.isArray(o.photos) || o.photos.length < 1 || o.photos.length > 60) return { ok: false, error: 'photos must list 1-60 { url, caption }' }
+        // Without replace, photos fill an EMPTY listing from the originals (Ray 12-23, Salato 306: 74 photos).
+        if (!Array.isArray(o.photos) || o.photos.length < 1 || o.photos.length > 100) return { ok: false, error: 'photos must list 1-100 { url, caption }' }
         for (const [i, p] of o.photos.entries()) {
           const u = aryeoOriginal(p?.url)
           if (!u) return { ok: false, error: `photos[${i}].url must be an https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg original` }
