@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -36,6 +36,7 @@ export type CleanArgs =
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
   | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
+  | { op: 'photo_import_push'; listingId: string; deliveryUrl: string; max: number }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
 
@@ -724,6 +725,17 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const authorId = Number(o.authorId ?? o.author_id)
       if (!Number.isInteger(authorId) || authorId <= 0) return { ok: false, error: 'authorId must be the Breezeway person id the comment posts as (Breezeway needs an author)' }
       return { ok: true, args: { op, taskId, body, authorId } }
+    }
+    case 'photo_import_push': {
+      // NEW-UNIT PHOTOS FROM A SWIFTPIX / ARYEO DELIVERY (Jon 2026-12-23 "download the photos from Swift Pix ... and upload
+      // them via guesty or lighthouse"). Same push as the Photo import page, run on the server. Delivery order, no captions.
+      const listingId = s(o.listingId)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      const deliveryUrl = s(o.deliveryUrl)
+      if (!/^https:\/\/([a-z0-9-]+\.)*(swift-pix\.com|aryeo\.com)\//i.test(deliveryUrl) || deliveryUrl.length > 600) return { ok: false, error: 'deliveryUrl must be an https SwiftPix or Aryeo delivery link' }
+      let max = 100
+      if (o.max !== undefined && o.max !== null) { const v = Number(o.max); if (!Number.isInteger(v) || v < 1 || v > 100) return { ok: false, error: 'max must be a whole number 1-100' }; max = v }
+      return { ok: true, args: { op, listingId, deliveryUrl, max } }
     }
     case 'guesty_rooms_set': {
       // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
