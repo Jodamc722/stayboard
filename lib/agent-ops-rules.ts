@@ -52,6 +52,15 @@ export function aryeoOriginal(u: unknown): string | null {
   const m = x.pathname.match(/^\/listings\/([a-z0-9-]{1,200})\/(?:(?:large|medium|small|thumbnail|thumb)-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(jpe?g)$/i)
   return m ? `https://cdn.aryeo.com/listings/${m[1]}/${m[2]}.${m[3]}` : null
 }
+/** A building shared-area photo already live on a sibling listing (Jon 12-23, Salato 306: "take some of the amenity
+ *  photos from the other listings"): Guesty's own asset URL, exactly https://assets.guesty.com/f/<id>/v1. The runner
+ *  only takes one that is a picture of another listing in the same building. */
+export function guestyAsset(u: unknown): string | null {
+  const x = httpsUrl(u)
+  if (!x || x.hostname.toLowerCase() !== 'assets.guesty.com' || x.search || x.hash) return null
+  const m = x.pathname.match(/^\/f\/([A-Z0-9]{20,40})\/v1$/)
+  return m ? `https://assets.guesty.com/f/${m[1]}/v1` : null
+}
 /** True when every picture on the listing is one Lighthouse hosted for THIS listing (unit-photos/<listingId>/...), so a
  *  replace can only take out photos an earlier import put there. An empty list is false (nothing to replace). */
 export function onlyOurPhotos(pictures: unknown, listingId: string): boolean {
@@ -782,8 +791,8 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         // Without replace, photos fill an EMPTY listing from the originals (Ray 12-23, Salato 306: 74 photos).
         if (!Array.isArray(o.photos) || o.photos.length < 1 || o.photos.length > 100) return { ok: false, error: 'photos must list 1-100 { url, caption }' }
         for (const [i, p] of o.photos.entries()) {
-          const u = aryeoOriginal(p?.url)
-          if (!u) return { ok: false, error: `photos[${i}].url must be an https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg original` }
+          const u = aryeoOriginal(p?.url) || guestyAsset(p?.url)
+          if (!u) return { ok: false, error: `photos[${i}].url must be an https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg original, or a sibling's https://assets.guesty.com/f/<id>/v1 building photo` }
           if (photos.some(x => x.url === u)) return { ok: false, error: `photos[${i}] repeats a photo` }
           const caption = s(p?.caption)
           if (caption.length > 200) return { ok: false, error: `photos[${i}].caption is over 200 characters` }
