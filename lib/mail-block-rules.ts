@@ -11,9 +11,9 @@ export function cleanBlocklist(v: unknown): string[] {
 }
 
 /** What a blocked address still gets (Jon, 2026-12-23: "Owner onboarding emails keep the ones that say ACH and W9 info is
- *  filled. Then send 1 weekly email with all new owners"): the setup handoff once the W-9 and ACH are in, and the one
- *  weekly email about new owners, which is the Friday Guesty portal list (lib/guesty-portal-weekly-email writes both of its
- *  subjects). Matched on the subject's start. */
+ *  filled. Then send 1 weekly email with all new owners"): the setup handoff once the W-9 and ACH are in, the weekly
+ *  new-owners email, and the Friday list of owners to add to the Guesty portal, which Jon asked for the same day
+ *  (lib/guesty-portal-weekly-email). Matched on the subject's start. */
 export const ALLOW_SUBJECTS: RegExp[] = [/^W-9 and ACH received\b/i, /^New owner ready for setup\b/i, /^New owners this week\b/i, /^Owners to add to the Guesty portal\b/i]
 export const allowedSubject = (subject: string) => ALLOW_SUBJECTS.some(re => re.test(String(subject || '').trim()))
 
