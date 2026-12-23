@@ -14,7 +14,7 @@ import { isTeamReply } from './eve/draft-grade-rules'
 import { plainText } from './message-text'
 import { etDay } from './inbox-queue'
 import { startOfDayET } from './review-autopost-rules'
-import { isJustThanks } from './guest-agent-rules'
+import { isJustThanks, maskWifi } from './guest-agent-rules'
 import {
   COORDINATOR_SYSTEM, DESK_KEY, checkGlitch, cleanDecision, cleanDeskSettings, handOverReason, momentOf, openMoves, outcomeOf,
   proofOf, quietReason, waitedMinutes, wordProblems,
@@ -25,7 +25,7 @@ const LOG = 'cs_desk_log', FOUND = 'cs_desk_findings'
 const HOUR = 3600_000, DAY = 24 * HOUR
 const str = (v: any) => (v == null ? '' : String(v))
 const flat = (v: any) => str(v).replace(/\s+/g, ' ').trim()
-const keep = (v: any, n: number) => scrubStoredText(flat(v)).slice(0, n)
+const keep = (v: any, n: number) => scrubStoredText(maskWifi(flat(v))).slice(0, n)
 const iso = (v: any) => { const t = Date.parse(str(v)); return Number.isFinite(t) ? new Date(t).toISOString() : null }
 const tsIso = (ts: any) => new Date(Number(ts) * 1000).toISOString()
 const must = <T,>(r: { data: T | null; error: any }, what: string): T => { if (r.error) throw new Error(what + ': ' + str(r.error.message)); return (r.data || []) as T }
@@ -51,11 +51,13 @@ async function tasksById(ids: string[]): Promise<Map<string, CaseTask>> {
 }
 
 /** Each booking's messages after `since`, oldest first: what the guest wrote and what the team wrote by hand. */
-async function chats(rows: { id: string; reservationId: string | null; since: string }[]): Promise<Map<string, Line[]>> {
+async function chats(rows: { id: string; reservationId: string | null; listingId: string | null; since: string }[]): Promise<Map<string, Line[]>> {
   const db = supabaseAdmin(), out = new Map<string, Line[]>()
   for (const part of chunk(rows.filter(r => r.reservationId), 25)) {
     const convs = must(await db.from('guesty_conversations').select('id,reservation_id').in('reservation_id', part.map(r => r.reservationId!)), 'conversations') as any[]
     if (!convs.length) continue
+    const lids = Array.from(new Set(part.map(r => str(r.listingId)).filter(Boolean)))
+    const wifi = new Map((lids.length ? must(await db.from('guesty_listings').select('id,wifiPassword:raw->>wifiPassword').in('id', lids), 'guesty_listings') as any[] : []).map(l => [str(l.id), str(l.wifiPassword)]))
     const since = part.map(r => r.since).sort()[0], msgs: any[] = []
     for (let at = 0; at < 5000; at += 1000) {
       const page = must(await db.from('guesty_messages').select('id,conversation_id,sender,sender_name,body,sent_at,module,is_automated,sent_by:raw->>sentBy').in('conversation_id', convs.map(c => str(c.id))).gte('sent_at', since).order('sent_at', { ascending: true }).order('id').range(at, at + 999), 'messages') as any[]
@@ -66,7 +68,7 @@ async function chats(rows: { id: string; reservationId: string | null; since: st
       out.set(r.id, msgs.filter(m => ids.has(str(m.conversation_id)) && iso(m.sent_at)! > r.since).map(m => {
         const team = isTeamReply(m) || (m.sender === 'guest' && m.sent_by === 'host')
         const guest = m.sender === 'guest' && (!m.sent_by || m.sent_by === 'guest')
-        return { at: iso(m.sent_at)!, who: team ? 'team' : guest ? 'guest' : '', text: scrubStoredText(flat(plainText(str(m.body)))).slice(0, 600) }
+        return { at: iso(m.sent_at)!, who: team ? 'team' : guest ? 'guest' : '', text: scrubStoredText(maskWifi(flat(plainText(str(m.body))), wifi.get(str(r.listingId)))).slice(0, 600) }
       }).filter(l => l.who && l.text))
     }
   }
@@ -120,7 +122,7 @@ async function openCases(now: number): Promise<Raw[]> {
       building: str(buildingOf(l.building, l.unit) || l.building || ''), category: '', channel: str(l.channel), ts: str(l.thread_ts || l.msg_ts), closedAt: null, reservationId: null, listingId: str(l.listing_id) || null,
     })
   }
-  const chat = await chats(out.filter(x => x.c.kind === 'glitch').map(x => ({ id: x.c.key, reservationId: x.reservationId, since: x.c.openedAt })))
+  const chat = await chats(out.filter(x => x.c.kind === 'glitch').map(x => ({ id: x.c.key, reservationId: x.reservationId, listingId: x.listingId, since: x.c.openedAt })))
   for (const x of out) if (chat.has(x.c.key)) { x.c.guestChat = chat.get(x.c.key)!; x.c.guestTold = lastTeam(x.c.guestChat) }
   return out
 }
@@ -138,7 +140,7 @@ async function readThread(channel: string, ts: string): Promise<Line[] | null> {
   return r.messages.filter((m: any) => m?.type === 'message' && (!m.subtype || ['file_share', 'thread_broadcast', 'bot_message'].includes(m.subtype))).map((m: any): Line => {
     const assistant = !!m.bot_id
     const text = str(m.text).replace(/<@([A-Z0-9]+)(?:\|[^>]*)?>/g, (_x: string, id: string) => '@' + (n[id] || 'someone')).replace(/<!subteam\^[^>]*>/g, '@customer care').replace(/<[^|>]+\|([^>]*)>/g, '$1')
-    return { at: tsIso(m.ts), who: assistant ? 'An assistant' : n[str(m.user)] || 'Someone', text: scrubStoredText(flat(text)).slice(0, 1500), ...(assistant ? { assistant: true } : {}) }
+    return { at: tsIso(m.ts), who: assistant ? 'An assistant' : n[str(m.user)] || 'Someone', text: scrubStoredText(maskWifi(flat(text))).slice(0, 1500), ...(assistant ? { assistant: true } : {}) }
   }).filter((l: Line) => l.text)
 }
 
@@ -163,8 +165,8 @@ function caseText(c: Case, building: string, people: string[], moves: { acts: Ac
   return [
     `NOW: ${clock(new Date(now).toISOString())} in Florida.`,
     `UNIT: ${deskUnit(c.unit, building) || c.unit || 'not named'}. ${c.inHouse ? 'A guest is in the home.' : 'No guest is in the home today, as far as the records show.'}`,
-    `REPORTED ${clock(c.openedAt)}: ${scrubStoredText(c.about).slice(0, 1500)}`,
-    c.notes ? `NOTES ON THE GLITCH: ${scrubStoredText(c.notes).slice(-1500)}` : '',
+    `REPORTED ${clock(c.openedAt)}: ${scrubStoredText(maskWifi(c.about)).slice(0, 1500)}`,
+    c.notes ? `NOTES ON THE GLITCH: ${scrubStoredText(maskWifi(c.notes)).slice(-1500)}` : '',
     c.kind === 'glitch' ? `GLITCH BOARD: open, in "${c.status}", owner ${c.owner || 'nobody'}.` : `This came up in Slack as a ${c.slackKind}. There is no glitch for it. Person it was put to: ${c.owner || 'nobody'}.`,
     `BREEZEWAY TASK: ${!t ? 'none' : t.state === 'gone' ? 'it was deleted' : `${t.state === 'done' ? 'finished ' + (t.finishedAt ? clock(t.finishedAt) : '') : t.state === 'running' ? 'in progress' : 'not started'}, ${t.people.length ? 'with ' + t.people.join(', ') : 'nobody on it'}`}.`,
     `THE GUEST: ${c.guestTold ? 'the team last wrote to them ' + clock(c.guestTold) : 'no message from the team to the guest since the report'}.`,
@@ -264,7 +266,7 @@ async function findings(now: number): Promise<Finding[]> {
   ])
   const gs = (must(open, 'glitches') as any[]).concat(must(shut, 'glitches') as any[])
   const tasks = await tasksById(gs.map(g => str(g.breezeway_task_id)))
-  const chat = await chats(gs.map(g => ({ id: str(g.id), reservationId: str(g.reservation_id) || null, since: iso(g.created_at)! })))
+  const chat = await chats(gs.map(g => ({ id: str(g.id), reservationId: str(g.reservation_id) || null, listingId: str(g.listing_id) || null, since: iso(g.created_at)! })))
   // "Fixed" said on the card or in the Slack thread Eve closed is proof too.
   const said = new Map<string, Line[]>()
   const ids = gs.map(g => str(g.id))

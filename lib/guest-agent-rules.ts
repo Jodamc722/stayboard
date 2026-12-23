@@ -274,3 +274,14 @@ export function agentScore(rows: LogRow[]): AgentScore {
 /** What the pilot has to show before sending is worth discussing. */
 export const BAR = { checked: 100, rate: 95, unsafe: 0 }
 export const meetsBar = (s: AgentScore) => s.checked >= BAR.checked && (s.rate || 0) >= BAR.rate && s.unsafe <= BAR.unsafe
+
+/**
+ * Takes a home's Wi-Fi password out of text that is stored: the listing's own password wherever it appears, and any
+ * "password: abc123" beside it, in case the team typed an older one.
+ */
+export function maskWifi(text: string, password?: string | null): string {
+  let t = String(text || '')
+  const pw = String(password || '').trim()
+  if (pw.length >= 3) t = t.replace(new RegExp(pw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '[Wi-Fi password]')
+  return t.replace(/\b(password|passcode|pass|pw|clave|contrase[ñn]a)(\s*(?:is|es|[:=\-])\s*)(?=\S*\d)[^\s,;]{5,}/gi, '$1$2[Wi-Fi password]')
+}

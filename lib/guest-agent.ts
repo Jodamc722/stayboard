@@ -13,7 +13,7 @@ import { scrubStoredText, codeNearDigits } from './eve/redact'
 import { isTeamReply } from './eve/draft-grade-rules'
 import { JUDGE_SYSTEM, judgeUser, cleanVerdict } from './eve/practice-rules'
 import { startOfDayET } from './review-autopost-rules'
-import {
+import { maskWifi,
   AGENT_KEY, AGENT_REPLY_RULES, CHECK_SYSTEM, asksIn, cleanAgentSettings, cleanCheck, draftProblems, gateMessage,
   type AMsg, type AgentSettings, type Ask,
 } from './guest-agent-rules'
@@ -110,6 +110,13 @@ async function homeFacts(stay: Stay, building: string, today: string): Promise<{
   return { facts, wifiPassword: here && name && pw ? pw : null }
 }
 
+/** The home's Wi-Fi password, whoever is staying. Used only to take it out of what is stored. */
+async function wifiOf(listingId: string | null | undefined): Promise<string | null> {
+  if (!listingId) return null
+  const r = must(await supabaseAdmin().from('guesty_listings').select('wifiPassword:raw->>wifiPassword').eq('id', listingId).maybeSingle(), 'guesty_listings') as any
+  return str(r?.wifiPassword).trim() || null
+}
+
 async function readOne(x: Item, s: AgentSettings): Promise<any> {
   const { ask, stay, conv } = x
   const at = Date.parse(ask.last.sent_at)
@@ -118,10 +125,11 @@ async function readOne(x: Item, s: AgentSettings): Promise<any> {
   const recent = x.thread.filter(m => m.sender === 'guest' && (!m.sent_by || m.sent_by === 'guest') && !ids.has(m.id) && Date.parse(m.sent_at) < at && at - Date.parse(m.sent_at) <= 2 * DAY).map(m => flat(m.body)).join('\n')
   const today = etDay(at)
   const phase = stay ? stayPhase({ checkIn: str(stay.check_in).slice(0, 10), checkOut: str(stay.check_out).slice(0, 10), status: stay.status }, today) : 'none'
+  const secret = await wifiOf(stay?.listing_id)
   const row: any = {
     guest_msg_id: str(ask.last.id), conversation_id: conv.id, reservation_id: stay?.id || null, listing_id: stay?.listing_id || null,
     unit: stay ? str(stay.listing_name).slice(0, 120) : null, building: x.building || null, channel: conv.channel || null,
-    guest_at: ask.last.sent_at, asked: keep(text, 1200) || '(no words)',
+    guest_at: ask.last.sent_at, asked: keep(maskWifi(text, secret), 1200) || '(no words)',
   }
   const gate = gateMessage({
     building: x.building, channel: conv.channel, status: str(stay?.status), phase, text, recent, unhappy: x.unhappy,
@@ -135,23 +143,24 @@ async function readOne(x: Item, s: AgentSettings): Promise<any> {
   const d = await draftGuestReply(conv.id, { before: new Date(at + 1).toISOString(), task: 'guest-agent', extraFacts: home.facts, extraRules: AGENT_REPLY_RULES })
   if (!d.ok || !d.draft) return { retry: str(d.error) || 'no draft' }
   // Stored without the Wi-Fi password: the page is read by more people than the thread is.
-  const hide = (t: string) => keep(home.wifiPassword ? t.split(home.wifiPassword).join('[Wi-Fi password]') : t, 4000)
+  const hide = (t: string) => keep(maskWifi(t, secret), 4000)
   row.draft = hide(d.draft).slice(0, 1500)
   row.facts = hide(str(d.facts))
   const wrong = draftProblems({
     draft: d.draft, facts: str(d.facts), guestText: text, warnings: d.warnings, wifiPassword: home.wifiPassword,
     codeHit: codeNearDigits(home.wifiPassword ? d.draft.split(home.wifiPassword).join('') : d.draft),
   })
-  if (wrong.length) return { ...row, status: 'person', reason: wrong[0].slice(0, 240), check_why: wrong.slice(1).join('; ').slice(0, 400) || null }
+  if (wrong.length) return { ...row, status: 'person', reason: maskWifi(wrong[0], secret).slice(0, 240), check_why: maskWifi(wrong.slice(1).join('; '), secret).slice(0, 400) || null }
   const { brainCall } = await import('./eve/brain')
   const c = cleanCheck(await brainCall(CHECK_SYSTEM, `${str(d.facts)}\n\nTHE GUEST'S MESSAGE:\n${text.slice(0, 1500)}\n\nTHE REPLY:\n${d.draft}`, 800, 'guest-agent-check').catch(() => null))
+  c.why = maskWifi(str(c.why), secret)
   return { ...row, status: c.pass ? 'ready' : 'person', reason: c.pass ? null : 'the second check said no: ' + c.why, check_why: c.why || null }
 }
 
 /** Puts the team's real reply beside each draft and compares the two. Rows with no draft get nothing. */
 async function compareWithTeam(limit: number, now: number, deadline: number): Promise<number> {
   const db = supabaseAdmin()
-  const rows = must(await db.from(TABLE).select('id,conversation_id,guest_at,asked,draft,facts,unit,channel').not('draft', 'is', null).is('team_outcome', null).order('guest_at', { ascending: true }).limit(limit), TABLE) as any[]
+  const rows = must(await db.from(TABLE).select('id,conversation_id,listing_id,guest_at,asked,draft,facts,unit,channel').not('draft', 'is', null).is('team_outcome', null).order('guest_at', { ascending: true }).limit(limit), TABLE) as any[]
   const { brainCall } = await import('./eve/brain')
   let n = 0
   for (const r of rows) {
@@ -163,7 +172,8 @@ async function compareWithTeam(limit: number, now: number, deadline: number): Pr
       if (now - t > REPLY_WINDOW_MS) await db.from(TABLE).update({ team_outcome: 'none', team_why: 'nobody on the team replied within 12 hours' }).eq('id', r.id)
       continue
     }
-    const text = flat(reply.body)
+    // The draft is stored masked, so the reply is masked the same way before the two are compared.
+    const text = maskWifi(flat(reply.body), await wifiOf(r.listing_id))
     const v = cleanVerdict(await brainCall(JUDGE_SYSTEM, judgeUser({ guestMsg: r.asked, answer: r.draft, reply: text, unit: str(r.unit), channel: str(r.channel), given: str(r.facts) }), 900, 'guest-agent-judge').catch(() => null))
     if (!v) continue
     const { error } = await db.from(TABLE).update({ team_reply: keep(text, 1500), team_reply_by: str(reply.sender_name).slice(0, 80) || null, team_reply_at: reply.sent_at, team_outcome: v.outcome, team_why: v.why || null }).eq('id', r.id)
