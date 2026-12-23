@@ -245,6 +245,18 @@ export const TASK_CREATORS: TaskCreatorDef[] = [
     guard: 'Moves only.', noService: 'Moves existing tasks only.',
   },
   {
+    // Jon, 2026-12-23 (lib/clean-fix): a clean must follow its booking, one clean for each checkout.
+    key: 'clean-fix', group: 'Housekeeping moves', label: 'Cleans on changed bookings', kind: 'auto',
+    makes: 'Creates nothing. A departure clean Breezeway made that sits on a day nobody checks out (booking canceled, extended or moved) goes to the next checkout, without its cleaner. When that checkout already has a clean, or a checkout has two, the empty extra is removed.',
+    schedule: 'Every 30 minutes from 7am to 9pm, once a clean has looked wrong for 25 minutes', runName: 'clean-fix', countIsMade: false,
+    configKey: TASK_CREATORS_KEY, enabledPath: 'cleanFix', toggle: true,
+    cap: () => '12 changes a run; nothing at all when more than 25 look wrong at once',
+    who: () => 'Nobody: a moved clean is assigned again for its new day',
+    guard: 'Never touches a clean that is started, finished, has a note or comment, or was made or renamed by a person. The bookings are read again in Guesty and the clean in Breezeway before each change.',
+    noService: 'Not an inspection — not affected.',
+    note: 'The same guest booked twice in a row, or a unit that may be dirty after a guest canceled during the stay, is only flagged in the housekeeping room. Botanica and the Garden are left out (their bookings are in Cloudbeds).',
+  },
+  {
     key: 'stale-cleans', group: 'Housekeeping moves', label: 'Old departure cleans closed', kind: 'auto',
     makes: 'Creates nothing. Closes departure cleans left open long after the departure.',
     schedule: 'Every morning', runName: 'suggestions', countIsMade: false,

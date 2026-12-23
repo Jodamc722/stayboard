@@ -14,6 +14,9 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { breezewayConfigured, updateBreezewayTask, retrieveBreezewayTask } from '@/lib/breezeway'
 import { requireLevel } from '@/lib/access'
 import { bustBoards } from '@/lib/bust'
+import { guestsStaying } from '@/lib/clean-fix'
+import { occupiedWarning } from '@/lib/clean-fix-rules'
+import { isDepartureCleanName } from '@/lib/task-names'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -39,6 +42,13 @@ export async function POST(req: NextRequest) {
   if (curT?.finished_at) return NextResponse.json({ error: 'That task is already finished - moving it would put completed work back on a future day.' }, { status: 400 })
   const was = String(curT?.scheduled_date || '').slice(0, 10) || null
   if (was === date) return NextResponse.json({ ok: true, taskId, date, unchanged: true })
+
+  // A GUEST IS IN THE UNIT (Jon, 2026-12-23): a departure clean goes onto a day nobody leaves only once the person says so.
+  const lid = String(curT?.reference_property_id || '').trim()
+  if (lid && body?.confirm !== true && isDepartureCleanName(curT?.name)) {
+    const until = (await guestsStaying([{ listingId: lid, date }]))[lid + '|' + date]
+    if (until) return NextResponse.json({ error: occupiedWarning(until), needsConfirm: true }, { status: 409 })
+  }
 
   const r = await updateBreezewayTask(taskId, { scheduled_date: date })
   if (!r.ok) return NextResponse.json({ error: `Breezeway ${r.status}: ${r.text.slice(0, 200)}` }, { status: 502 })

@@ -12,6 +12,8 @@ import { requireLevel } from '@/lib/access'
 import { requireVrUser } from '@/lib/vr-gate'
 import { bustBoards } from '@/lib/bust'
 import { neverAssignRefusal } from '@/lib/never-assign'
+import { guestsStaying } from '@/lib/clean-fix'
+import { occupiedWarning } from '@/lib/clean-fix-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -100,10 +102,14 @@ export async function POST(req: NextRequest) {
   if (refusal) return NextResponse.json({ error: refusal }, { status: 400 })
 
   const results: any[] = []
+  // A GUEST IS IN THE UNIT (Jon, 2026-12-23): a departure clean on a day nobody leaves is made only once the person says so.
+  const staying = await guestsStaying(items.map((it: any) => ({ listingId: String(it?.listingId || '').trim(), date: String(it?.date || '').slice(0, 10) })))
   for (const it of items) {
     const listingId = String(it?.listingId || '').trim()
     const date = String(it?.date || '').slice(0, 10)
     if (!listingId || !date) { results.push({ listingId, date, ok: false, error: 'missing listingId/date' }); continue }
+    const until = staying[listingId + '|' + date]
+    if (until && it?.confirm !== true) { results.push({ listingId, date, ok: false, needsConfirm: true, error: occupiedWarning(until) }); continue }
     try {
       const existing = pickDepartureClean(await listPropertyHousekeeping(listingId, date, date), date)
       if (existing && existing.id) { results.push({ listingId, date, ok: true, taskId: existing.id, skipped: true }); continue }
