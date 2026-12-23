@@ -26,7 +26,7 @@ import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
   ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
-  CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseUntouched, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
+  CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 
@@ -111,7 +111,7 @@ async function logFinish(before: Item, after: Item, by: string) {
 /** A tracker that closes drops its follow-up drafts still waiting (each keeps a version, so it can be brought back). */
 async function dropChaseDrafts(trackerId: string, why: string) {
   const sb = supabaseAdmin()
-  const { data } = check(await sb.from('gm_desk_items').select('id,status,reason,receipt').like('source_key', 'chase:' + trackerId + ':%').in('status', ['open', 'snoozed', 'failed']))
+  const { data } = check(await sb.from('gm_desk_items').select('id,status,reason,receipt').like('source_key', 'chase:' + trackerId + ':%').in('status', ['open', 'snoozed', 'failed', 'ready']))
   for (const r of (data || []) as any[]) {
     const receipt = [...(Array.isArray(r.receipt) ? r.receipt : []), { at: nowIso(), by: 'Claude', what: 'dropped: ' + why }].slice(-50)
     const u = check(await sb.from('gm_desk_items').update({ status: 'no', reason: why, receipt, updated_at: nowIso() }).eq('id', r.id).eq('status', r.status).select('id'))
@@ -271,11 +271,12 @@ export async function chaseTracker(id: string, by: string): Promise<{ ok: true; 
   for (const g of groups) {
     const d = chaseDraft(it.title, g.who, g.questions)
     // One waiting draft per person: if one is still open, refresh it (unless Jon edited it) instead of making a twin.
-    const { data: waiting } = check(await sb.from('gm_desk_items').select('*').like('source_key', chaseKey(it.id, g.who) + '%').in('status', ['open', 'snoozed']).limit(1))
+    const { data: waiting } = check(await sb.from('gm_desk_items').select('*').like('source_key', chaseKey(it.id, g.who) + '%').in('status', [...CHASE_WAITING]).order('created_at', { ascending: false }).limit(1))
     const old = (waiting || [])[0] ? itemFromRow((waiting as any[])[0]) : null
     if (old) {
       const { count } = check(await sb.from('gm_desk_versions').select('id', { count: 'exact', head: true }).eq('item_id', old.id).eq('by', 'Jon'))
-      if (!chaseUntouched(count || 0)) { kept.push(old); continue }
+      // Approved (waiting to send) or edited by Jon: keep it as it is, and make no second one.
+      if (!chaseRefreshable(old.status, count || 0)) { kept.push(old); continue }
       const draft = { ...(old.draft || { to: [], cc: [] }), subject: d.subject, body: d.body, at: nowIso() }
       const u = check(await sb.from('gm_desk_items').update({ draft, status: 'open', due: today, what: 'From your tracker "' + it.title.slice(0, 120) + '": ' + g.questions.length + ' open.', updated_at: nowIso() }).eq('id', old.id).eq('updated_at', old.updated_at).select('*'))
       if ((u.data || []).length) {

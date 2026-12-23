@@ -285,8 +285,10 @@ export const chaseKey = (trackerId: string, who: string) => 'chase:' + trackerId
 /** The scheduled run follows up on a tracker when its day has come and a question is still open. */
 export const chaseDueNow = (it: Pick<Item, 'kind' | 'status' | 'due' | 'questions'>, today: string) =>
   it.kind === 'tracker' && it.status === 'open' && !!it.due && it.due <= today && it.questions.some(q => !q.answer.trim())
-/** A follow-up draft Jon has not touched can be rewritten with the questions still open; one he edited is left alone. */
-export const chaseUntouched = (versionsByJon: number) => versionsByJon === 0
+/** A follow-up draft still waiting on Jon or on sending: open, later, or approved but not sent (sending is off). */
+export const CHASE_WAITING = ['open', 'snoozed', 'ready'] as const
+/** Rewrite a waiting draft only while Jon has not touched it and has not approved it. */
+export const chaseRefreshable = (status: string, versionsByJon: number) => (status === 'open' || status === 'snoozed') && versionsByJon === 0
 
 // ── Agent jobs in Completed: say what ran and on which unit, from a few safe fields only (never message text) ──
 const OP_WORDS: Record<string, string> = {
