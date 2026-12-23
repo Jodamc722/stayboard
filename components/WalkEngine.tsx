@@ -17,6 +17,7 @@
 // locally, the pill says "N waiting to sync", and everything (photos included) uploads the moment
 // the phone is back online. A walk can be completed end-to-end in airplane mode except the final
 // Complete, which needs the server once.
+import { useLang } from '@/lib/lang'
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 
 type Item = { id: string; room: string | null; kind: string; item_type: string | null; title: string | null; note: string | null; severity: string | null; photo_url: string | null; status: string }
@@ -126,7 +127,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 export default function WalkEngine({ code }: { code: string }) {
   const [data, setData] = useState<Payload | null>(null)
   const [err, setErr] = useState('')
-  const [lang, setLang] = useState<'en' | 'es'>('en')
+  const [lang, setLang] = useLang()
   const [tpl, setTpl] = useState<WalkTemplate | null>(null)
   const [step, setStep] = useState(0)          // 0..rooms.length-1, then the finish screen
   const [marks, setMarks] = useState<Record<string, 'ok' | 'flagged'>>({})   // `${room}|${key}`
@@ -161,7 +162,7 @@ export default function WalkEngine({ code }: { code: string }) {
   }, [code])
 
   useEffect(() => { load() }, [load])
-  useEffect(() => { try { const l = localStorage.getItem('lh_lang'); if (l === 'es') setLang('es'); const w = localStorage.getItem('lh_walker'); if (w) setWalker(w) } catch {} }, [])
+  useEffect(() => { try { const w = localStorage.getItem('lh_walker'); if (w) setWalker(w) } catch {} }, [])
   useEffect(() => { setOnline(navigator.onLine); const on = () => { setOnline(true); flush() }; const off = () => setOnline(false); window.addEventListener('online', on); window.addEventListener('offline', off); flush(); return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) } }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const refreshQueued = async () => { try { setQueued((await qAll()).length) } catch {} }
@@ -298,7 +299,7 @@ export default function WalkEngine({ code }: { code: string }) {
             walker could not tell which unit the link had opened — so on a phone it wraps. */}
         <div className="text-lg font-extrabold text-neutral-900 leading-tight break-words sm:truncate">{listing?.name}</div>
       </div>
-      <button onClick={() => { const l = lang === 'en' ? 'es' : 'en'; setLang(l); try { localStorage.setItem('lh_lang', l) } catch {} }} className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white">{lang === 'en' ? 'ES' : 'EN'}</button>
+      <button onClick={() => { const l = lang === 'en' ? 'es' : 'en'; setLang(l) }} className="text-xs font-bold px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white">{lang === 'en' ? 'ES' : 'EN'}</button>
       {queued > 0 && <span title={T('Saved on this phone — will sync when back online', 'Guardado en este teléfono — se sincronizará')} className={'text-[10px] font-bold px-2 py-1 rounded-full ' + (online ? 'bg-sky-100 text-sky-800' : 'bg-amber-100 text-amber-800')}>{queued} {online ? T('syncing', 'sinc.') : T('offline', 'sin señal')}</span>}
       {queued === 0 && !online && <span className="text-[10px] font-bold px-2 py-1 rounded-full bg-amber-100 text-amber-800">{T('offline — taps still save', 'sin señal — se guarda')}</span>}
     </div>

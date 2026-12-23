@@ -29,5 +29,5 @@ export default async function GuidebookPage({ params }: { params: { id: string }
     )
   }
 
-  return <GuidebookView initial={gb} />
+  return <div translate="no" className="contents"><GuidebookView initial={gb} /></div>
 }

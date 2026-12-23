@@ -5,6 +5,7 @@
 // maintenance, today's inspections) and a right rail (their agent, this morning's brief, the opening checklist).
 // Every number comes from an existing API; one that does not answer shows "Not connected yet", never a guess.
 // Shown instead of the classic market desk when market_dash_v2 is on (or ?v2=1).
+import { useLang } from '@/lib/lang'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { CalendarDays, ClipboardCheck, Sparkles, Wrench, ArrowRight, MessageCircle } from 'lucide-react'
@@ -21,7 +22,7 @@ const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ?
 export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[]; heads: Record<string, string[]>; name: string }) {
   const [market, setMarket] = useState<DeskMarket>(markets[0])
   const [tab, setTab] = useState<DashTab>('today')
-  const [lang, setLang] = useState<'en' | 'es'>('en')
+  const [lang, setLang] = useLang()
   const t = dashT(lang), es = lang === 'es'
   const [oc, setOc] = useState<{ open: OcLite | null; close: OcLite | null } | null>(null)
   const [up, setUp] = useState<{ m: string; deep: UpCard[]; pm: UpCard[] } | null | false>(null)
@@ -34,14 +35,12 @@ export function MarketDashboard({ markets, heads, name }: { markets: DeskMarket[
       const m = sp.get('m') as DeskMarket | null, tb = sp.get('tab') as DashTab | null
       if (m && markets.includes(m)) setMarket(m)
       if (tb && (DASH_TABS as readonly string[]).includes(tb)) setTab(tb)
-      const l = sp.get('lang') || window.localStorage?.getItem('cc-lang')
-      if (l === 'es' || l === 'en') setLang(l)
     } catch { /* defaults */ }
     Promise.all([getJson('/api/open-close?mode=open'), getJson('/api/open-close?mode=close')]).then(([o, c]) => setOc({ open: o && o.ok !== false ? o : null, close: c && c.ok !== false ? c : null }))
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    try { const u = new URL(window.location.href); u.searchParams.set('m', market); if (tab === 'today') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab); window.history.replaceState(null, '', u.toString()); window.localStorage?.setItem('cc-lang', lang) } catch { /* fine */ }
-  }, [market, tab, lang])
+    try { const u = new URL(window.location.href); u.searchParams.set('m', market); if (tab === 'today') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab); window.history.replaceState(null, '', u.toString()) } catch { /* fine */ }
+  }, [market, tab])
   useEffect(() => {
     setUp(null); setInsp(null); setBrief(null)
     getJson('/api/upkeep?market=' + encodeURIComponent(market)).then(j => setUp(j && j.ok ? { m: market, ...upkeepCards(j.programs || []) } : false))

@@ -15,6 +15,7 @@
 //   what she did   the last thing you taught her, and whether she has used it
 // Five cards a sitting, ten at most. The count is the server's and only the server's.
 // English or Spanish for the words around the cards (the field writes Spanish first).
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Loader2, GraduationCap, Check } from 'lucide-react'
@@ -35,7 +36,6 @@ type Resp = {
 
 export const LEARN_URL = '/api/eve/learning-tab'
 export const LEARN_LIGHT_URL = '/api/eve/learning-tab?light=1'
-const LANG_KEY = 'eve.learn.lang'
 const SITTING = 5, SITTING_MAX = 10
 
 const BTN = 'inline-flex items-center justify-center gap-1.5 rounded-xl px-4 min-h-[44px] text-[13.5px] font-semibold whitespace-nowrap disabled:opacity-50'
@@ -103,7 +103,7 @@ export function EveLearningTab({ onCount }: { onCount?: () => void } = {}) {
   const [data, setData] = useState<Resp | null>(null)
   const [me, setMe] = useState<Me | null>(null)
   const [failed, setFailed] = useState(false)
-  const [lang, setLangState] = useState<Lang>('en')
+  const [lang, setLang] = useLang()
   const [at, setAt] = useState(0)            // the card on screen
   const [sat, setSat] = useState(0)          // cards dealt this sitting; at SITTING the deal pauses
   const [goal, setGoal] = useState(SITTING)  // five, then ten for someone who keeps going
@@ -117,8 +117,6 @@ export function EveLearningTab({ onCount }: { onCount?: () => void } = {}) {
   const [taught, setTaught] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
 
-  useEffect(() => { try { if (localStorage.getItem(LANG_KEY) === 'es') setLangState('es') } catch { /* English */ } }, [])
-  const setLang = (l: Lang) => { setLangState(l); try { localStorage.setItem(LANG_KEY, l) } catch { /* this visit only */ } }
   const load = useCallback(async () => {
     try {
       const r = await fetch(LEARN_URL, { cache: 'no-store' })

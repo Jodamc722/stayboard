@@ -18,6 +18,7 @@
 //                 reviews, announcements — with reactions
 // Rules: lib/bulletin.ts. Data: /api/command/bulletin (+ /stats), /api/command/scoreboard,
 // /api/eve/review (plans), the day already loaded (d.tiles).
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Trash2, X, Check, Loader2, ChevronLeft, ChevronRight, Pin, ImagePlus, Crop } from 'lucide-react'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
@@ -94,9 +95,8 @@ export function BulletinBoard({ d: _d }: { d: CommandDay }) {
   const [err, setErr] = useState('')
   const [posting, setPosting] = useState(false)
   const [saver, setSaver] = useState(false)
-  const [lang, setLangState] = useState<Lang>('en')
-  useEffect(() => { try { if (localStorage.getItem('lh.bulletin.lang') === 'es') setLangState('es'); localStorage.removeItem('lh.bulletin.open.v2'); if (new URLSearchParams(window.location.search).get('tab') === 'bulletin') setSaver(true) } catch { /* private window */ } }, [])
-  const setLang = (l: Lang) => { setLangState(l); try { localStorage.setItem('lh.bulletin.lang', l) } catch { /* fine */ } }
+  const [lang, setLang] = useLang()
+  useEffect(() => { try { localStorage.removeItem('lh.bulletin.open.v2'); if (new URLSearchParams(window.location.search).get('tab') === 'bulletin') setSaver(true) } catch { /* private window */ } }, [])
   const cq = useCachedFetch<ComposeRes>(composing && data?.canPost ? BULLETIN_URL + '?compose=1' : null, { ttl: 300_000, live: false })
   const act = useCallback(async (body: any) => {
     setErr('')

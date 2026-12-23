@@ -38,6 +38,10 @@ const nextConfig = {
   // (owner reports, guidebooks, share boards), and either header can blank a page without an error.
   async headers() {
     return [{
+      // The Spanish words: shown from the phone's copy at once, refreshed behind it.
+      source: '/i18n/:file*',
+      headers: [{ key: 'Cache-Control', value: 'public, max-age=600, stale-while-revalidate=1209600' }],
+    }, {
       source: '/:path*',
       headers: [
         { key: 'X-Content-Type-Options', value: 'nosniff' },

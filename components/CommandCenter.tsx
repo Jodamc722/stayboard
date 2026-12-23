@@ -2,7 +2,8 @@
 // THE OPS COMMAND CENTER — the Ops board's home page (rules: lib/command-center-rules; data: /api/command-center).
 // The day by person, three colours (team · AI · needs a person now), filters for date, market, person and task type,
 // English / Español, Ask the scheduler, urgent Slack, and a way into every page that owns the work. The filters live in
-// the URL (?date= &market= &person= &kind= &lang=), so any page can link straight to "Broward, tomorrow, inspections".
+// the URL (?date= &market= &person= &kind=), so any page can link straight to "Broward, tomorrow, inspections".
+import { useLang } from '@/lib/lang'
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw, ExternalLink, Plus } from 'lucide-react'
 import { AddTaskSheet, type AddTaskSeed } from '@/components/AddTaskSheet'
@@ -28,13 +29,13 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
   const [market, setMarket] = useState(initialMarket && MARKETS.includes(initialMarket) ? initialMarket : 'All')
   const [person, setPerson] = useState('all')
   const [kind, setKind] = useState('all')
-  const [lang, setLang] = useState<'en' | 'es'>('en')
+  const [own, setLang] = useLang()
+  const lang = langProp || own
   const [data, setData] = useState<Data | null>(null)
   const [busy, setBusy] = useState(false)
   // ADD TASK (Jon, 2026-12-17: "Add button for tasks in ops board"): one unit, or many at once.
   const [addFor, setAddFor] = useState<AddTaskSeed | null>(null)
   const [bulk, setBulk] = useState(false)
-  useEffect(() => { if (langProp) setLang(langProp) }, [langProp])
   const t = ccT(lang)
   // THE NEW DISPATCH BOARD (market dashboards PR 1): on with app_settings market_dash_v2, or ?v2=1 to preview.
   const [v2q, setV2q] = useState(false)
@@ -47,8 +48,6 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
       if (MARKETS.includes(sp.get('market') || '')) setMarket(sp.get('market') || 'All')
       if (sp.get('person')) setPerson(sp.get('person') || 'all')
       if (KINDS.some(k => k.k === sp.get('kind'))) setKind(sp.get('kind') || 'all')
-      const l = sp.get('lang') || window.localStorage?.getItem('cc-lang')
-      if (l === 'es' || l === 'en') setLang(l)
     } catch { /* defaults */ }
   }, [])
   const load = (d: string) => {
@@ -97,11 +96,10 @@ export function CommandCenter({ initialMarket, embedded = false, lang: langProp 
     try {
       const u = new URL(window.location.href)
       const set = (k: string, v: string, def: string) => { if (v && v !== def) u.searchParams.set(k, v); else u.searchParams.delete(k) }
-      set('date', date === data?.today ? '' : date, ''); set('market', market, 'All'); set('person', person, 'all'); set('kind', kind, 'all'); set('lang', lang, 'en')
+      set('date', date === data?.today ? '' : date, ''); set('market', market, 'All'); set('person', person, 'all'); set('kind', kind, 'all')
       window.history.replaceState(null, '', u.toString())
-      window.localStorage?.setItem('cc-lang', lang)
     } catch { /* fine */ }
-  }, [date, market, person, kind, lang, data?.today])
+  }, [date, market, person, kind, data?.today])
 
   const tasks = data?.tasks || []
   const v2 = !!(embedded || data?.dashV2 || v2q)

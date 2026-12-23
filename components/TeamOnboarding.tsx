@@ -10,6 +10,7 @@
 //   QuizEditor     the questions on one item, English + Spanish, the right answer marked; 100% passes
 //
 // No drop-downs: every choice is a row of buttons.
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Loader2, Check, Mail, RotateCcw, Plus, Trash2, Send, Link2, Copy } from 'lucide-react'
 import { Sheet } from '@/components/Sheet'
@@ -41,7 +42,7 @@ async function member(body: Record<string, any>) {
 export function ProfileSheet({ personKey, items, onClose, say }: { personKey: string; items: { id: string; title: { en: string } }[]; onClose: () => void; say: (m: string) => void }) {
   const [data, setData] = useState<Profile | null>(null)
   const [err, setErr] = useState('')
-  const [lang, setLang] = useState<Lang>('en')
+  const [lang, setLang] = useLang()
   const [busy, setBusy] = useState<string | null>(null)
   const load = useCallback(async () => {
     try {

@@ -12,6 +12,7 @@
 // TODAY'S STATUS IS THE FIRST THING ON EACH ROW because it decides whether the unit can be walked
 // at all: occupied means do not knock, checkout means now is the moment, check-in means finish
 // before the guest lands.
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Sofa, Copy, Check, RefreshCw, ChevronRight } from 'lucide-react'
 
@@ -54,7 +55,7 @@ const STATUS: Record<string, { en: string; es: string; cls: string }> = {
 }
 
 export function FfeHub({ code }: { code: string }) {
-  const [lang, setLang] = useState<Lang>('en')
+  const [lang, setLang] = useLang()
   const [data, setData] = useState<Data | null>(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)

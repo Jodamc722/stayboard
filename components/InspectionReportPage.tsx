@@ -4,6 +4,7 @@
 // the key. Her last five HK Post Clean inspections in HER language (one tap to switch, remembered):
 // the score, what went well, what to fix with the photos, her supervisor's notes, her training, and
 // a thank-you. Nothing about anyone else, no money, no guests. Same look as /learn/<code>.
+import { applyLang } from '@/lib/lang'
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, Star, Check, AlertCircle, MessageCircle, Play, Heart, Sparkles } from 'lucide-react'
 
@@ -74,6 +75,7 @@ export function InspectionReportPage({ code, preview }: { code: string; preview?
 
   const pickLang = (l: Lang) => {
     setLang(l)
+    if (!preview) applyLang(l)
     if (!preview) fetch('/api/public/inspection-report/' + encodeURIComponent(code), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'lang', lang: l }) }).catch(() => {})
   }
 

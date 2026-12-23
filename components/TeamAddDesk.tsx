@@ -3,6 +3,7 @@
 // market and send them the Team portal. Adding them starts onboarding (training assigned for the role, the portal
 // invite emailed); the manager then ticks each app once the person has access. Phone-first, English / Spanish.
 // Server: app/api/team-add (scoped to the caller's markets).
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, UserPlus, Send, Check, ChevronDown } from 'lucide-react'
 
@@ -19,7 +20,7 @@ const chip = (on: boolean) => `rounded-full px-3.5 py-2 text-[13.5px] font-semib
 const Label = ({ children }: { children: React.ReactNode }) => <div className="text-[11.5px] font-semibold uppercase tracking-wider text-muted mb-1">{children}</div>
 
 export function TeamAddDesk() {
-  const [lang, setLang] = useState<L>('es')
+  const [lang, setLang] = useLang()
   const t = T[lang]
   const [d, setD] = useState<{ markets: string[]; people: Member[] } | null>(null)
   const [err, setErr] = useState<string | null>(null)

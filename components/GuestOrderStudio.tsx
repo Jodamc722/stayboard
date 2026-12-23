@@ -259,8 +259,8 @@ export function GuestOrderStudio({ canEdit, isOwner }: { canEdit: boolean; isOwn
         <div className="relative w-[390px] max-w-full h-[780px] rounded-[40px] border-[10px] border-neutral-900 bg-neutral-900 shadow-[0_30px_60px_-20px_rgba(0,0,0,.5)] overflow-hidden">
           <div className="absolute top-0 inset-x-0 h-6 flex justify-center z-50 pointer-events-none"><div className="w-28 h-5 bg-neutral-900 rounded-b-2xl" /></div>
           <div className="absolute inset-0 overflow-y-auto overscroll-contain bg-[#FBF7F0] rounded-[30px]">
-            <GuestOrderForm data={preview} frame reviewOpen={review} onReviewChange={setReview} showConfirm={screen === 'confirm'}
-              edit={ro ? undefined : { selectedSku: sel, onItem: it => { setSel(it.sku); setCopyField(null); setScreen('form') }, onAdd: addItem, onCopy: f => { setCopyField(f); setSel(null); if (String(f).slice(0, 7) === 'confirm') setScreen('confirm') } }} />
+            <div translate="no" className="contents"><GuestOrderForm data={preview} frame reviewOpen={review} onReviewChange={setReview} showConfirm={screen === 'confirm'}
+              edit={ro ? undefined : { selectedSku: sel, onItem: it => { setSel(it.sku); setCopyField(null); setScreen('form') }, onAdd: addItem, onCopy: f => { setCopyField(f); setSel(null); if (String(f).slice(0, 7) === 'confirm') setScreen('confirm') } }} /></div>
           </div>
         </div>
       </div>
