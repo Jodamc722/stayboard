@@ -36,9 +36,30 @@ export type CleanArgs =
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
   | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
-  | { op: 'photo_import_push'; listingId: string; deliveryUrl: string; max: number }
+  | { op: 'photo_import_push'; listingId: string; deliveryUrl: string; max: number
+      /** replace (Ray 12-23, Gale 2008): swap a set an earlier import loaded for these Aryeo originals, in this order */
+      replace: boolean; photos: { url: string; caption: string }[] }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
+
+function httpsUrl(u: unknown): URL | null { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && !x.username && !x.password && !x.port ? x : null } catch { return null } }
+/** An Aryeo CDN original (https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg): the full-size file a "large-" or
+ *  "thumbnail-" copy was made from (Ray 12-23: the download center served 525px copies). null for anything else. */
+export function aryeoOriginal(u: unknown): string | null {
+  const x = httpsUrl(u)
+  if (!x || x.hostname.toLowerCase() !== 'cdn.aryeo.com' || x.search) return null
+  const m = x.pathname.match(/^\/listings\/([a-z0-9-]{1,200})\/(?:(?:large|medium|small|thumbnail|thumb)-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(jpe?g)$/i)
+  return m ? `https://cdn.aryeo.com/listings/${m[1]}/${m[2]}.${m[3]}` : null
+}
+/** True when every picture on the listing is one Lighthouse hosted for THIS listing (unit-photos/<listingId>/...), so a
+ *  replace can only take out photos an earlier import put there. An empty list is false (nothing to replace). */
+export function onlyOurPhotos(pictures: unknown, listingId: string): boolean {
+  if (!Array.isArray(pictures) || !pictures.length) return false
+  const mark = `/storage/v1/object/public/unit-photos/${listingId}/`
+  return pictures.every((p: any) => { const o = String(p?.original || p?.thumbnail || ''); const x = httpsUrl(o); return !!x && x.pathname.includes(mark) })
+}
+/** Long edge for a replace upload: big originals are scaled down to this (Guesty's per-file limit). */
+export const REPLACE_LONG_EDGE = 3000
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -735,7 +756,24 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!/^https:\/\/([a-z0-9-]+\.)*(swift-pix\.com|aryeo\.com)\//i.test(deliveryUrl) || deliveryUrl.length > 600) return { ok: false, error: 'deliveryUrl must be an https SwiftPix or Aryeo delivery link' }
       let max = 100
       if (o.max !== undefined && o.max !== null) { const v = Number(o.max); if (!Number.isInteger(v) || v < 1 || v > 100) return { ok: false, error: 'max must be a whole number 1-100' }; max = v }
-      return { ok: true, args: { op, listingId, deliveryUrl, max } }
+      // REPLACE (Ray 12-23: the download center served 525px copies): an explicit list of Aryeo CDN originals, in order,
+      // with captions. Only with replace:true, and the runner only swaps a set that an earlier import put there.
+      const replace = o.replace === true
+      const photos: { url: string; caption: string }[] = []
+      if (o.photos !== undefined && o.photos !== null) {
+        if (!replace) return { ok: false, error: 'photos is only used with replace:true' }
+        if (!Array.isArray(o.photos) || o.photos.length < 1 || o.photos.length > 60) return { ok: false, error: 'photos must list 1-60 { url, caption }' }
+        for (const [i, p] of o.photos.entries()) {
+          const u = aryeoOriginal(p?.url)
+          if (!u) return { ok: false, error: `photos[${i}].url must be an https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg original` }
+          if (photos.some(x => x.url === u)) return { ok: false, error: `photos[${i}] repeats a photo` }
+          const caption = s(p?.caption)
+          if (caption.length > 200) return { ok: false, error: `photos[${i}].caption is over 200 characters` }
+          photos.push({ url: u, caption })
+        }
+      }
+      if (replace && !photos.length) return { ok: false, error: 'replace:true needs photos (the Aryeo originals, in order)' }
+      return { ok: true, args: { op, listingId, deliveryUrl, max, replace, photos } }
     }
     case 'guesty_rooms_set': {
       // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
