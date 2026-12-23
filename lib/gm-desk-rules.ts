@@ -192,7 +192,11 @@ export const fieldWord = (f: Field): string => ({ title: 'title', plan: 'plan', 
  * Masks on the safe side: a long digit run near a bank word is hidden even when it is something else.
  */
 export function maskSecrets(text: unknown): string {
-  let s = maskCodeNearDigits(str(text))
+  // A sign-in, reset or owner-page link carries its key in the URL: /join/<code>, magic links, ?token=. Any link with
+  // such a path or query, or a long token anywhere in it, is replaced whole (before the code mask can split it).
+  let s = str(text).replace(/https?:\/\/[^\s<>"')\]]+/gi, u =>
+    /\/(join|reset|verify|magic|login|signin|sign-in|auth|invite|activate|confirm)(\/|\?|$)|[?&](token|code|sig|signature|key|otp|auth|t)=|[A-Za-z0-9_-]{16,}/i.test(u) ? '[link hidden]' : u)
+  s = maskCodeNearDigits(s)
   // A password, passcode or PIN: the value after the word. Keeps the word, so a reader knows one was there.
   s = s.replace(/\b(pass(?:word|code|phrase)?|pwd|pin|security code|verification code|one[- ]time code|otp)(\s*(?:is|:|=|-)\s*)("[^"\n]{1,80}"|'[^'\n]{1,80}'|[^\s,;]{3,80})/gi, (_m, w, sep) => w + sep + '[hidden]')
   // An IBAN.

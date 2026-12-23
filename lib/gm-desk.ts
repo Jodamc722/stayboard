@@ -195,7 +195,8 @@ export async function sortMail(opts: { by: string; max?: number } = { by: 'cron'
       .filter(a => a !== mailbox.toLowerCase()).slice(0, 30)
     const base = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(from).slice(0, 200), contacts, link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso() }
     let row: Record<string, unknown>
-    if (isPrivateMail(from, subject, priv)) {
+    // Once private, always private: a sender later dropping off the list never re-opens an item to the model.
+    if (cur?.private || isPrivateMail(from, subject, priv)) {
       // Private: no body read, no model, no summary. Only that it exists, so Jon can open it in Gmail.
       row = { ...base, bucket: 'needs_you', title: 'Private email', what: '', todo: 'Open it in Gmail.', plan: '', draft: null, private: true, audit: null }
       out.private++
