@@ -42,6 +42,6 @@ export async function POST(req: NextRequest) {
     await logAccess({ email: me, action: 'access_pin', detail: me + ' · own PIN ' + (a.hasPin ? 'changed' : 'chosen'), ip })
     return NextResponse.json({ ok: true })
   } catch {
-    return NextResponse.json({ ok: false, error: 'Could not save the PIN. Try again.' }, { status: 500 })
+    return NextResponse.json({ ok: false, error: 'Could not save the password. Try again.' }, { status: 500 })
   }
 }

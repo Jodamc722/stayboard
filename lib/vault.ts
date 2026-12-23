@@ -406,7 +406,7 @@ export async function checkVaultEntry(opts: {
         .eq('email', me).eq('action', 'denied').like('detail', WRONG + '%').not('detail', 'like', LOCKED + '%').gte('created_at', since)
       if ((count || 0) >= WRONG_LIMIT) {
         await logAccess({ itemId: opts.itemId, email: me, action: 'denied', detail: LOCKED + ' (' + opts.purpose + ')', ip: opts.ip })
-        return { ok: false, status: 429, wrongCode: true, error: 'Too many wrong PINs. Try again in ' + WRONG_WINDOW_MIN + ' minutes.' }
+        return { ok: false, status: 429, wrongCode: true, error: 'Too many wrong passwords. Try again in ' + WRONG_WINDOW_MIN + ' minutes.' }
       }
     } catch { /* counting failures never block a correct PIN */ }
     const { data } = await supabaseAdmin().from(ACCESS).select('pin_hash').eq('email', me).maybeSingle()
@@ -414,11 +414,11 @@ export async function checkVaultEntry(opts: {
     if (hash && opts.code && passcodeMatches(opts.code, hash)) return { ok: true }
     if (!opts.isSuperadmin) {
       await logAccess({ itemId: opts.itemId, email: me, action: 'denied', detail: WRONG + ' (' + opts.purpose + ')', ip: opts.ip })
-      return { ok: false, status: 403, wrongCode: true, error: opts.code ? 'Wrong PIN.' : 'Enter your vault PIN.' }
+      return { ok: false, status: 403, wrongCode: true, error: opts.code ? 'Wrong Vault password.' : 'Enter your Vault password.' }
     }
   } else if (!opts.isSuperadmin) {
     await logAccess({ itemId: opts.itemId, email: me, action: 'denied', detail: 'no PIN set (' + opts.purpose + ')', ip: opts.ip })
-    return { ok: false, status: 403, error: 'You have vault access but no PIN yet — choose one on the Vault page first.' }
+    return { ok: false, status: 403, error: 'You have Vault access but no Vault password yet. Choose one on the Vault page first.' }
   }
   // The owner: their PIN if they have one (handled above), else the shared vault code.
   return checkVaultCode({ code: opts.code, email: me, ip: opts.ip, itemId: opts.itemId, purpose: opts.purpose })
@@ -473,7 +473,7 @@ export async function openWindow(req: { cookies: { get(n: string): { value: stri
   Promise<{ ok: true; access: VaultAccess } | { ok: false; status: number; error: string; locked: boolean }> {
   const a = await vaultAccessFor(email, isSuperadmin)
   if (!a || !a.enabled) return { ok: false, status: 403, locked: false, error: 'You do not have vault access. The owner lets people in.' }
-  if (!unlockValid(req.cookies.get(UNLOCK_COOKIE)?.value, email, a.version)) return { ok: false, status: 423, locked: true, error: 'The vault is locked. Enter your PIN to open it again.' }
+  if (!unlockValid(req.cookies.get(UNLOCK_COOKIE)?.value, email, a.version)) return { ok: false, status: 423, locked: true, error: 'The Vault is locked. Enter your Vault password to open it again.' }
   return { ok: true, access: a }
 }
 /** Using the vault keeps it open: each open or copy starts the ten minutes again, and ten quiet minutes lock it. */

@@ -3,7 +3,7 @@
 // passwords" · "Once you log into the vault which is password protected it creates a log of whose access it and
 // whatever they copy with the copy feature or open up").
 //
-//   1. One way in: your PIN. Locked means nothing is on screen, not even the names.
+//   1. One way in: your Vault password. Locked means nothing is on screen, not even the names.
 //   2. One list, one search box. Every row has Copy for the username, and Show and Copy for the password.
 //   3. Every Show and Copy asks the server, which writes the log line before it answers.
 //   4. It locks itself after ten quiet minutes. A shown password hides after 45 seconds or when you leave the tab.
@@ -117,7 +117,7 @@ function LockScreen({ b, onOpen }: { b: Board; onOpen: () => Promise<void> }) {
   if (change || (!b.access.hasPin && !(b.isOwner && b.codeSet))) return (
     <div className="mx-auto mt-6 sm:mt-14 w-full max-w-lg">
       {err && <div className="mb-3"><Note tone="bad">{err}</Note></div>}
-      <PinSetup needsCurrent={b.access.hasPin ? 'PIN' : code && b.codeSet ? 'vault code' : null} onDone={p => { setChange(false); enter(p) }} onCancel={change ? () => setChange(false) : undefined} />
+      <PinSetup needsCurrent={b.access.hasPin ? 'password' : code && b.codeSet ? 'vault code' : null} onDone={p => { setChange(false); enter(p) }} onCancel={change ? () => setChange(false) : undefined} />
     </div>
   )
   return (
@@ -125,14 +125,14 @@ function LockScreen({ b, onOpen }: { b: Board; onOpen: () => Promise<void> }) {
       <div className="text-center">
         <Lock size={26} className="mx-auto text-brand-600" />
         <h1 className="mt-3 text-[20px] font-bold text-ink">Vault</h1>
-        <p className="mt-1 text-[13px] text-muted">{code ? 'Enter the vault code to see the logins.' : 'Enter your PIN to see the logins.'}</p>
+        <p className="mt-1 text-[13px] text-muted">{code ? 'Enter the vault code to see the logins.' : 'Enter your Vault password to see the logins.'}</p>
       </div>
-      <input type="password" autoFocus autoComplete="off" data-1p-ignore data-lpignore="true" aria-label={code ? 'Vault code' : 'Your vault PIN'} value={pin} onChange={e => setPin(e.target.value)}
-        className={input + ' mt-4 text-center !py-3'} placeholder={code ? 'Vault code' : 'PIN'} />
+      <input type="password" autoFocus autoComplete="off" data-1p-ignore data-lpignore="true" aria-label={code ? 'Vault code' : 'Your Vault password'} value={pin} onChange={e => setPin(e.target.value)}
+        className={input + ' mt-4 text-center !py-3'} placeholder={code ? 'Vault code' : 'Vault password'} />
       {err && <p role="alert" className="mt-2 text-[13px] text-rose-700 text-center">{err}</p>}
       <button type="submit" disabled={busy || !pin.trim()} className={primary + ' w-full mt-3'}>{busy ? <Loader2 size={14} className="animate-spin" /> : null} Open</button>
-      <button type="button" onClick={() => setChange(true)} className="block mx-auto mt-3 text-[12.5px] font-semibold text-brand-700 hover:underline">{b.access.hasPin ? 'Change my PIN' : 'Choose my own PIN'}</button>
-      <p className="mt-4 pt-3 border-t border-line text-[12px] text-muted text-center">Everything you open or copy is logged with your name.{!b.isOwner && b.access.hasPin ? ' Forgot your PIN? The owner can clear it.' : ''}</p>
+      <button type="button" onClick={() => setChange(true)} className="block mx-auto mt-3 text-[12.5px] font-semibold text-brand-700 hover:underline">{b.access.hasPin ? 'Change my password' : 'Choose my own password'}</button>
+      <p className="mt-4 pt-3 border-t border-line text-[12px] text-muted text-center">Everything you open or copy is logged with your name.{!b.isOwner && b.access.hasPin ? ' Forgot your password? The owner can clear it.' : ''}</p>
     </form>
   )
 }

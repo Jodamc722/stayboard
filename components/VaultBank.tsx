@@ -35,8 +35,8 @@ export function sharedMessage(j: { person?: VaultPerson; door?: { on: boolean; h
   const who = j.person?.name || j.person?.email || 'They'
   if (j.door && !j.door.on) return 'Shared with ' + who + ', but they do not have vault access yet. The owner lets them in under People.'
   if (j.person && !j.person.page) return 'Shared with ' + who + ', but their role does not show the Vault page. Turn Vault on for them in Users & admin.'
-  if (j.door && !j.door.hasPin) return 'Shared with ' + who + '. The first time they open the Vault page, it asks them to choose a PIN.'
-  return 'Shared with ' + who + '. They open it with their own PIN.'
+  if (j.door && !j.door.hasPin) return 'Shared with ' + who + '. The first time they open the Vault page, it asks them to choose a password.'
+  return 'Shared with ' + who + '. They open it with their own password.'
 }
 
 export function BankForm({ editing, onDone, onCancel }: {
@@ -137,7 +137,7 @@ export function BankReveal({ plain, onHide, onCopy }: { plain: string; onHide: (
 }
 
 /** Choose or change your own PIN. `needsCurrent` is the label of what is asked first, or null for a first PIN. */
-export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'PIN' | 'vault code' | null; onDone: (pin: string) => void; onCancel?: () => void }) {
+export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'password' | 'vault code' | null; onDone: (pin: string) => void; onCancel?: () => void }) {
   const [current, setCurrent] = useState('')
   const [pin, setPin] = useState('')
   const [again, setAgain] = useState('')
@@ -147,11 +147,11 @@ export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'PI
     e.preventDefault()
     const p = pinProblem(pin)
     if (p) { setErr(p); return }
-    if (pin !== again) { setErr('The two PINs do not match.'); return }
+    if (pin !== again) { setErr('The two passwords do not match.'); return }
     setBusy(true); setErr('')
     try {
       const j = await fetch('/api/vault/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ pin, current: current || undefined }) }).then(r => r.json())
-      if (!j.ok) throw new Error(j.error || 'Could not save the PIN.')
+      if (!j.ok) throw new Error(j.error || 'Could not save the password.')
       onDone(pin.trim())
     } catch (e: any) { setErr(String(e?.message || e)) } finally { setBusy(false) }
   }
@@ -159,17 +159,17 @@ export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'PI
   return (
     <form onSubmit={save} className="rounded-2xl border border-brand-200 bg-brand-50/40 p-4 space-y-3">
       <div>
-        <div className="text-[13.5px] font-bold text-ink flex items-center gap-1.5"><Lock size={14} /> {needsCurrent === 'PIN' ? 'Change your vault PIN' : 'Choose your vault PIN'}</div>
-        <p className="text-[12px] text-muted mt-0.5">It opens the Vault. Only you know it, so don’t reuse your password or tell anyone.</p>
+        <div className="text-[13.5px] font-bold text-ink flex items-center gap-1.5"><Lock size={14} /> {needsCurrent === 'password' ? 'Change your Vault password' : 'Choose your Vault password'}</div>
+        <p className="text-[12px] text-muted mt-0.5">Letters, numbers and symbols all work. Use one you haven’t used or shared anywhere else.</p>
       </div>
       <div className="flex flex-wrap gap-3">
-        {needsCurrent && <label className="block w-full sm:w-auto"><span className={lbl}>{needsCurrent === 'PIN' ? 'Current PIN' : 'Vault code'}</span><input type="password" autoComplete="off" value={current} onChange={e => setCurrent(e.target.value)} className={box} /></label>}
-        <label className="block w-full sm:w-auto"><span className={lbl}>New PIN ({PIN_MIN} or more)</span><input type="password" autoComplete="new-password" value={pin} onChange={e => setPin(e.target.value)} className={box} /></label>
-        <label className="block w-full sm:w-auto"><span className={lbl}>Same PIN again</span><input type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} className={box} /></label>
+        {needsCurrent && <label className="block w-full sm:w-auto"><span className={lbl}>{needsCurrent === 'password' ? 'Current password' : 'Vault code'}</span><input type="password" autoComplete="off" value={current} onChange={e => setCurrent(e.target.value)} className={box} /></label>}
+        <label className="block w-full sm:w-auto"><span className={lbl}>New password ({PIN_MIN} or more)</span><input type="password" autoComplete="new-password" value={pin} onChange={e => setPin(e.target.value)} className={box} /></label>
+        <label className="block w-full sm:w-auto"><span className={lbl}>Same password again</span><input type="password" autoComplete="new-password" value={again} onChange={e => setAgain(e.target.value)} className={box} /></label>
       </div>
       {err && <div role="alert" className="text-[12.5px] text-rose-700">{err}</div>}
       <div className="flex items-center gap-2">
-        <button type="submit" disabled={busy || !pin || !again || (!!needsCurrent && !current)} className={primary}>{busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />} Save my PIN</button>
+        <button type="submit" disabled={busy || !pin || !again || (!!needsCurrent && !current)} className={primary}>{busy ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />} Save my password</button>
         {onCancel && <button type="button" onClick={onCancel} className={quiet}>Cancel</button>}
       </div>
     </form>

@@ -71,7 +71,7 @@ export function PeopleView({ call, groups, isOwner, me, reload }: { call: VaultC
     <div className="space-y-5">
       <section className="space-y-2">
         <h2 className="text-[14px] font-bold text-ink">Who can open the Vault</h2>
-        <p className="text-[12.5px] text-muted">{isOwner ? 'Tick what each person can open. They choose their own PIN the first time.' : 'Only the owner lets people in or changes what they can open.'}</p>
+        <p className="text-[12.5px] text-muted">{isOwner ? 'Tick what each person can open. They choose their own password the first time.' : 'Only the owner lets people in or changes what they can open.'}</p>
         {err && <Note tone="bad">{err}</Note>}
         {msg && <Note tone="good" onClose={() => setMsg('')}>{msg}</Note>}
         <ul className={box + ' divide-y divide-line'}>
@@ -80,10 +80,10 @@ export function PeopleView({ call, groups, isOwner, me, reload }: { call: VaultC
               <div className="flex items-start gap-3 flex-wrap">
                 <div className="min-w-0 grow">
                   <div className="text-[14px] font-semibold text-ink">{personName(p)}{p.email === me.toLowerCase() ? ' (you)' : ''}</div>
-                  <div className="text-[12px] text-muted break-words">{p.email}{p.lastUnlockAt ? ' · last in ' + when(p.lastUnlockAt) : p.owner ? '' : ' · not in yet'}{!p.owner && !p.hasPin ? ' · no PIN yet' : ''}{p.use30.opens + p.use30.copies ? ' · ' + p.use30.opens + ' opened, ' + p.use30.copies + ' copied in 30 days' : ''}{p.use30.wrong ? ' · ' + p.use30.wrong + (p.use30.wrong === 1 ? ' wrong PIN' : ' wrong PINs') : ''}</div>
+                  <div className="text-[12px] text-muted break-words">{p.email}{p.lastUnlockAt ? ' · last in ' + when(p.lastUnlockAt) : p.owner ? '' : ' · not in yet'}{!p.owner && !p.hasPin ? ' · no password yet' : ''}{p.use30.opens + p.use30.copies ? ' · ' + p.use30.opens + ' opened, ' + p.use30.copies + ' copied in 30 days' : ''}{p.use30.wrong ? ' · ' + p.use30.wrong + (p.use30.wrong === 1 ? ' wrong password' : ' wrong passwords') : ''}</div>
                 </div>
                 {!p.owner && <div className="flex gap-1.5">
-                  {isOwner && p.hasPin && <button type="button" disabled={!!busy} className={small} onClick={() => set(p, { clearPin: true }, personName(p) + ' chooses a new PIN next time.')}>Clear PIN</button>}
+                  {isOwner && p.hasPin && <button type="button" disabled={!!busy} className={small} onClick={() => set(p, { clearPin: true }, personName(p) + ' chooses a new password next time.')}>Clear password</button>}
                   {(isOwner || (p.role !== 'admin' && p.email !== me.toLowerCase())) && <button type="button" disabled={!!busy} className={small + ' !text-rose-700'} onClick={() => { if (window.confirm('Take Vault access away from ' + personName(p) + '? It stops right away.')) set(p, { revoke: true }, personName(p) + ' can no longer open the Vault.') }}>Take access away</button>}
                 </div>}
               </div>
@@ -166,7 +166,7 @@ function Backups({ call, isOwner }: { call: VaultCall; isOwner: boolean }) {
       {open && isOwner && (
         <form onSubmit={get} className={box + ' p-4 flex items-end gap-2 flex-wrap'}>
           <label><span className={label}>Copy</span><select value={pick || ''} onChange={e => setPick(e.target.value || null)} className={input}><option value="">As it is now</option>{(snaps || []).map(s => <option key={s.name} value={s.name}>{stamp(s.name)}</option>)}</select></label>
-          <label><span className={label}>Your PIN again</span><input type="password" autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} className={input} /></label>
+          <label><span className={label}>Your Vault password again</span><input type="password" autoComplete="off" value={pin} onChange={e => setPin(e.target.value)} className={input} /></label>
           <button type="submit" disabled={!pin || !!busy} className={primary}>Download</button>
           <p className="basis-full text-[12px] text-muted">The file is not encrypted. The log records the download.</p>
         </form>

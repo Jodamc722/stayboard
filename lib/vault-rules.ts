@@ -66,12 +66,13 @@ export function readBank(plain: string): BankDetails {
 export const looksLikeAccountNumber = (s: any): boolean => /(?:\d[\s-]?){7,}/.test(String(s ?? ''))
 
 // ── PINs ─────────────────────────────────────────────────────────────────────────────────────────
-export const PIN_MIN = 6
+export const PIN_MIN = 8
 export function pinProblem(pin: any): string | null {
   const p = String(pin ?? '').trim()
-  if (p.length < PIN_MIN || p.length > 32) return 'Use ' + PIN_MIN + ' to 32 characters.'
+  if (p.length < PIN_MIN || p.length > 64) return 'Use ' + PIN_MIN + ' to 64 characters. Letters, numbers and symbols all work.'
   if (/^(.)\1+$/.test(p)) return 'Pick one that is not the same character repeated.'
   if ('01234567890123456789'.includes(p) || '98765432109876543210'.includes(p)) return 'Pick one that is not digits in a row.'
+  if (/^(pass ?word|letmein|qwerty|welcome)[\d!@#$. ]*$/i.test(p)) return 'Pick one that is harder to guess.'
   return null
 }
 
@@ -120,7 +121,7 @@ export function logWords(r: LogRow): { kind: LogKind; verb: string; thing: strin
     case 'export': return { kind: 'copy', verb: 'Downloaded every login', thing: '' }
     case 'denied':
       if (/locked out/i.test(d)) return { kind: 'refused', verb: 'Was locked out after wrong tries', thing: t }
-      if (/^wrong/i.test(d)) return { kind: 'refused', verb: 'Entered a wrong PIN', thing: t }
+      if (/^wrong/i.test(d)) return { kind: 'refused', verb: 'Entered a wrong password', thing: t }
       if (/no vault access/i.test(d)) return { kind: 'refused', verb: 'Tried to open the Vault without access', thing: t }
       return { kind: 'refused', verb: 'Was refused', thing: t }
     case 'create': return { kind: 'change', verb: 'Added', thing: t || d.replace(/^\w+: /, '') }
@@ -133,7 +134,7 @@ export function logWords(r: LogRow): { kind: LogKind; verb: string; thing: strin
     case 'access_grant': return { kind: 'change', verb: 'Let in', thing: d.split(' · ')[0] }
     case 'access_revoke': return { kind: 'change', verb: 'Took access away from', thing: d.split(' · ')[0] }
     case 'access': return { kind: 'change', verb: 'Changed access for', thing: d.split(' · ')[0] }
-    case 'access_pin': return { kind: 'change', verb: /cleared/.test(d) ? 'Cleared the PIN of' : 'Chose a new PIN', thing: /cleared/.test(d) ? d.split(' · ')[0] : '' }
+    case 'access_pin': return { kind: 'change', verb: /cleared/.test(d) ? 'Cleared the Vault password of' : 'Chose a new Vault password', thing: /cleared/.test(d) ? d.split(' · ')[0] : '' }
     case 'code-set': return { kind: 'change', verb: 'Changed the vault code', thing: '' }
     default: return { kind: 'change', verb: String(r.action || '').replace(/[_-]/g, ' '), thing: t || d }
   }
