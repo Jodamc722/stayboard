@@ -17,12 +17,19 @@ export async function sendResendEmail(opts: {
   const from = process.env.NOTIFY_FROM_EMAIL || ''
   if (!key) return { ok: false, error: 'RESEND_API_KEY not set' }
   if (!from) return { ok: false, error: 'NOTIFY_FROM_EMAIL not set' }
-  const to = (opts.to || []).map(t => String(t || '').trim()).filter(Boolean)
+  let to = (opts.to || []).map(t => String(t || '').trim()).filter(Boolean)
+  let ccIn = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
+  // BLOCKED ADDRESSES (Jon, 2026-12-23). lib/mail-block-rules.
+  try {
+    const { getSettingFresh } = await import('./app-settings')
+    const { MAIL_BLOCK_KEY, cleanBlocklist, stripBlocked } = await import('./mail-block-rules')
+    const st = stripBlocked(cleanBlocklist(await getSettingFresh<unknown>(MAIL_BLOCK_KEY, null)), to, ccIn)
+    if (st.removed.length) { to = st.to; ccIn = st.cc; if (!to.length) return { ok: true, error: 'every recipient is blocked; not sent' } }
+  } catch { /* never stops an email */ }
   if (!to.length) return { ok: false, error: 'no recipients' }
   const body: any = { from, to, subject: opts.subject, html: opts.html }
   if (opts.replyTo) body.reply_to = opts.replyTo
-  const cc = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
-  if (cc.length) body.cc = cc
+  if (ccIn.length) body.cc = ccIn
   if (opts.attachments && opts.attachments.length) {
     body.attachments = opts.attachments.map(a => {
       const o: any = { filename: a.filename, content: a.content.toString('base64') }
