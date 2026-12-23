@@ -302,6 +302,10 @@ async function handle(body: any, ev: any, isRetry: boolean): Promise<NextRespons
   // colleagues talking to each other under her post are left alone.
   // Needs the Slack app subscribed to message.groups / message.channels; without that nothing arrives
   // here and tagging still works exactly as before.
+  // DOOR-CODE NUDGE, DM half (Jon 2026-12-23): a code posted in an ops room earns its poster a private reminder.
+  // Runs on every person message in those rooms (message.* events, or a tag), before any of Eve's own gating.
+  if ((ev.type === 'message' || ev.type === 'app_mention') && !isRetry) { const { maybeNudgeCodeReply } = await import('@/lib/eve/code-nudge'); await maybeNudgeCodeReply(ev) }
+
   let viaReply = false
   if (ev.type === 'message') {
     if (ev.subtype || !ev.thread_ts || String(ev.thread_ts) === String(ev.ts) || !ev.user) return ok()

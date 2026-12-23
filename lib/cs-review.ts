@@ -3,7 +3,7 @@
 // feature in the process"; then "the team can override her but she should make suggestions").
 //
 // Customer Service writes a brief and a SUGGESTION (OK / Flag / Deny) on every claim and glitch (table cs_reviews,
-// migration 197). The suggestion never decides anything on its own:
+// migration 198). The suggestion never decides anything on its own:
 //   · a claim whose suggestion is Flag or Deny asks for an override before it moves to Submitted (a soft gate:
 //     any teammate who can edit claims overrides it with a one-line reason, logged in history and in the chat);
 //   · a glitch refund logged while the suggestion is Flag or Deny goes to the existing manager sign-off.

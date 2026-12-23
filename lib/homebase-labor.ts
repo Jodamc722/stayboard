@@ -8,6 +8,8 @@
 
 import { getLocationUuids, nameMatches, type Shift } from '@/lib/homebase'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
+import { unstable_cache } from 'next/cache'
+import { calendarWeeks, rowDay, missingSpans } from '@/lib/homebase-weeks'
 
 const BASE = process.env.HOMEBASE_BASE_URL || 'https://app.joinhomebase.com/api/public'
 const OT_WEEKLY_HOURS = 40 // FL: overtime is federal FLSA — over 40h/workweek
@@ -81,6 +83,8 @@ export type Timecard = {
   open: boolean              // clocked in, not yet out
   /** `hours` is time elapsed since clock-in on a card that is still running, not a settled figure. */
   hoursSoFar?: boolean
+  /** Every Homebase id the card names its person by (user_id, employee_id, employee id/uuid): matched to person_xref.homebase_id. */
+  userIds?: string[]
 }
 
 // HOMEBASE CAPS ONE TIMECARD RESPONSE, SILENTLY.
@@ -105,7 +109,7 @@ const WEEK_MS = 7 * 864e5
 // retries 3x with backoff, and a week that still fails is RECORDED in failedWeeks. Callers get
 // the audit alongside the cards and must refuse to print payroll-derived numbers when any week
 // is missing. A visible gap beats a quiet lie.
-export type TimecardAudit = { cards: Timecard[]; weeks: number; failedWeeks: string[]; complete: boolean }
+export type TimecardAudit = { cards: Timecard[]; weeks: number; failedWeeks: string[]; complete: boolean; missing?: string[]; at?: string }
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -121,7 +125,15 @@ const weekTtl = (weekEnd: string) => {
   return weekEnd < today ? 15 * 60 * 1000 : 4 * 60 * 1000
 }
 
-export async function getTimecardsAudited(startDate: string, endDate: string): Promise<TimecardAudit> {
+// 429 COOL-DOWN (2026-12-21: Jon's desk Dashboard sat on "Loading…" at 7 AM while the ops-brief cron and the page both
+// hit Homebase's rate limit; every week retried 3x with backoff, so one page load waited ~30 s). After a 429 anyone
+// asking with { fast: true } (pages a person is waiting on) skips Homebase for 30 s and gets the honest "incomplete"
+// answer at once; crons keep the patient retries.
+let hbCoolUntil = 0
+const is429 = (msg: string) => /\b429\b/.test(msg)
+
+export async function getTimecardsAudited(startDate: string, endDate: string, opts: { fast?: boolean; shared?: boolean; deadlineMs?: number } = {}): Promise<TimecardAudit> {
+  if (opts.shared) return sharedAudited(startDate, endDate, opts.deadlineMs ?? 0)
   // EVERY LOCATION. The roster got this fix in August (Jon: "Aljenador is someone I don't see")
   // and the punches never did — on a multi-location account every timecard at locations 2..n was
   // invisible, with `complete: true`. Same rule here now: one paged pull per location, merged.
@@ -143,13 +155,15 @@ export async function getTimecardsAudited(startDate: string, endDate: string): P
     if (hit && Date.now() - hit.at < weekTtl(b)) { pages.push(hit.page); continue }
     let got: Json[] | null = null
     let lastErr = ''
-    for (let attempt = 0; attempt < 3 && got == null; attempt++) {
+    if (opts.fast && Date.now() < hbCoolUntil) { failedWeeks.push(`${a}..${b}`); pages.push([]); continue }
+    for (let attempt = 0; attempt < (opts.fast ? 1 : 3) && got == null; attempt++) {
       try {
         const merged: Json[] = []
         for (const loc of locs) merged.push(...await hbAllPages(`/locations/${loc}/timecards?start_date=${a}&end_date=${b}`))
         got = merged
       } catch (e: any) {
         lastErr = String(e?.message || e)
+        if (is429(lastErr)) hbCoolUntil = Date.now() + 30_000
         // A config error will not heal itself — do not burn 11s of backoff proving it.
         if (/key not configured/.test(lastErr)) break
         // Back off harder each attempt — 429 means "slow down", so we do. Never after the last try.
@@ -159,10 +173,98 @@ export async function getTimecardsAudited(startDate: string, endDate: string): P
     if (got == null && lastErr) console.error('[homebase] week ' + a + '..' + b + ' failed: ' + lastErr)
     if (got == null) { failedWeeks.push(`${a}..${b}`); pages.push([]) }
     else { pages.push(got); weekCache.set(ck, { at: Date.now(), page: got }) }
-    await sleep(150)   // breathe between weeks; sequential + spaced is what keeps 429s away
+    await sleep(opts.fast ? 50 : 150)   // breathe between weeks; sequential + spaced is what keeps 429s away
   }
   const cards = mergeTimecards(pages)
   return { cards, weeks: spans.length, failedWeeks, complete: failedWeeks.length === 0 }
+}
+
+// SHARED WEEK CACHE (hotfix 2026-12-21, Jon: "I picked seven days and nothing is populating"). The old shared cache was per
+// DATE RANGE and only stored a COMPLETE pull. Under Homebase 429s (the 7 AM ops-brief cron, plus the dash and maintenance
+// columns asking at once) one failed week blanked the whole range, so "Last 7 days" never filled and every load started
+// over. Now the unit of caching is one CALENDAR WEEK (Mon..Sun), shared across instances:
+//   - a closed week is kept 60 min, the current week 4 min (edited punches still show within minutes);
+//   - one fetch per week per instance at a time (single flight), weeks read one after another, never in a burst;
+//   - any range is assembled from its weeks and trimmed to its dates, so 7 days, 30 days and "today" reuse the same pulls;
+//   - a week that fails is reported as missing dates, and the weeks that did come back are still shown ("partly read").
+// A failed week is never cached, so the next load retries only what is missing. Payroll reports and crons do NOT use this
+// path: they keep the patient, uncached-by-range reads above.
+// Kept per row: only the fields the card mapper reads (names, dates, punches, paid hours, wage + cost for labor economics).
+// The Next data cache is server-only; nothing here goes to a browser.
+const slimRow = (t: Json): Json => {
+  const nested = (t && (t.employee || t.user)) || null
+  const lab = t && t.labor && typeof t.labor === 'object' ? t.labor : null
+  const keep = (o: Json, ks: string[]) => { const r: Json = {}; for (const k of ks) if (o?.[k] != null && o[k] !== '') r[k] = o[k]; return r }
+  const out = keep(t, ['id', 'user_id', 'employee_id', 'first_name', 'last_name', 'date', 'shift_date', 'clock_in', 'clock_in_at', 'start_at', 'clockIn', 'clock_out', 'clock_out_at', 'end_at', 'clockOut',
+    'hours', 'total_hours', 'worked_hours', 'duration_hours', 'regular_hours', 'regularHours', 'overtime_hours', 'overtimeHours', 'wage_rate', 'wage', 'hourly_wage', 'rate',
+    'labor_cost', 'estimated_wages', 'total_wages', 'cost', 'role', 'position', 'department'])
+  if (nested) out.employee = keep(nested, ['id', 'uuid', 'name', 'full_name', 'first_name', 'last_name'])
+  if (lab) out.labor = keep(lab, ['paid_hours', 'regular_hours', 'weekly_overtime', 'daily_overtime', 'double_overtime', 'wage_rate', 'costs'])
+  return out
+}
+const etDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+type WeekRows = { at: string; rows: Json[] }
+async function fetchWeekShared(a: string, b: string): Promise<WeekRows> {
+  // Cooling after a 429: do not touch Homebase; throwing keeps the miss uncached.
+  if (Date.now() < hbCoolUntil) throw new Error('Homebase cooling down after 429')
+  const locs = await getLocationUuids()
+  let lastErr = ''
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const merged: Json[] = []
+      for (const loc of locs) merged.push(...await hbAllPages(`/locations/${loc}/timecards?start_date=${a}&end_date=${b}`))
+      return { at: new Date().toISOString(), rows: merged.map(slimRow) }
+    } catch (e: any) {
+      lastErr = String(e?.message || e)
+      if (is429(lastErr)) { hbCoolUntil = Date.now() + 30_000; break }
+      if (/key not configured/.test(lastErr)) break
+      if (attempt === 0) await sleep(600)
+    }
+  }
+  throw new Error(lastErr || 'Homebase week failed')
+}
+const weekClosed = unstable_cache(fetchWeekShared, ['hb-week-v2-closed'], { revalidate: 3600, tags: ['homebase-week'] })
+const weekOpen = unstable_cache(fetchWeekShared, ['hb-week-v2-open'], { revalidate: 240, tags: ['homebase-week'] })
+const weekFlight: Map<string, Promise<WeekRows>> = new Map()
+function readWeek(a: string, b: string): Promise<WeekRows> {
+  const k = a + '..' + b
+  const f = weekFlight.get(k)
+  if (f) return f
+  const p = (b < etDay(new Date()) ? weekClosed(a, b) : weekOpen(a, b)).finally(() => weekFlight.delete(k))
+  weekFlight.set(k, p)
+  return p
+}
+async function sharedAudited(from: string, to: string, deadlineMs: number): Promise<TimecardAudit> {
+  const weeks = calendarWeeks(from, to)
+  const until = deadlineMs ? Date.now() + deadlineMs : 0
+  const pages: Json[][] = []
+  const failed: Array<[string, string]> = []
+  let oldest = ''
+  for (const [a, b] of weeks) {
+    const left = until ? until - Date.now() : 0
+    // Past the deadline: stop waiting, but the fetch (if started) carries on and fills the cache for the next load.
+    if (until && left <= 0) { failed.push([a, b]); readWeek(a, b).catch(() => {}); continue }
+    try {
+      const w = await (until ? Promise.race([readWeek(a, b), sleep(left).then(() => { throw new Error('deadline') })]) : readWeek(a, b))
+      pages.push(w.rows.filter(t => { const d = rowDay(t); return !d || (d >= from && d <= to) }))
+      if (!oldest || w.at < oldest) oldest = w.at
+    } catch (e: any) {
+      const m = String(e?.message || e)
+      if (m !== 'deadline' && !/cooling down/.test(m)) console.error('[homebase] shared week ' + a + '..' + b + ' failed: ' + m)
+      failed.push([a, b])
+    }
+  }
+  const cards = mergeTimecards(pages)
+  const missing = missingSpans(failed, from, to)
+  return { cards, weeks: weeks.length, failedWeeks: failed.map(([a, b]) => a + '..' + b), complete: missing.length === 0, missing, at: oldest || undefined }
+}
+
+// CLOCKED HOURS FOR A RANGE (desk Dashboard). Built from the shared week cache above. Partial is returned, never blanked:
+// `missing` lists the dates Homebase has not given us yet, and the page says so. Only name + hours leave this function.
+export type ClockedHours = { at: string; complete: boolean; missing: string[]; cards: { name: string; hours: number | null; userIds: string[] }[] }
+export async function getTimecardsCached(from: string, to: string, deadlineMs = 7_000): Promise<ClockedHours> {
+  const a = await sharedAudited(from, to, deadlineMs)
+  return { at: a.at || new Date().toISOString(), complete: a.complete, missing: a.missing || [], cards: a.cards.map(c => ({ name: c.name, hours: c.hours, userIds: c.userIds || [] })) }
 }
 
 // Back-compat: everything that only wants the cards. New code should use getTimecardsAudited and
@@ -239,8 +341,9 @@ function mergeTimecards(pages: Json[][]): Timecard[] {
       const reg = Math.max(0, hours - ot - dot)
       laborCost = round2(wageRate * (ot > 0 || dot > 0 ? reg + ot * 1.5 + dot * 2 : hours))
     }
+    const userIds = Array.from(new Set([t.user_id, t.employee_id, nested?.id, nested?.uuid].filter(v => v != null && v !== '').map(v => String(v))))
     return {
-      name,
+      name, userIds,
       role: pick(t, 'role', 'position', 'department'),
       date: (pick(t, 'date', 'shift_date') || clockIn || '').slice(0, 10) || null,
       clockIn, clockOut, hours, regularHours, overtimeHours, wageRate, laborCost,

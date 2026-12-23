@@ -20,7 +20,7 @@ import { freeText, fillTokens, esDay } from '@/lib/brief-free-text-rules'
 import { translateFreeText } from '@/lib/brief-free-text'
 import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type RecapRow } from './field-recap'
-import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames, hideInRows } from './field-run-rules'
+import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames, hideInRows, guestFirstOnly } from './field-run-rules'
 import { getSetting } from '@/lib/app-settings'
 import { marketOf } from '@/lib/segments'
 import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
@@ -106,7 +106,13 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const c of d.cleans as any[]) marketLids.add(str(c.lid))
   for (const o of d.hkOther as any[]) marketLids.add(str(o.lid))
   const glitches: any[] = (sheet.glitches || []).filter((g: any) => !/done|resolved|closed/i.test(str(g.status)) && (!g.listingId || marketLids.has(str(g.listingId))))
+  // First names only on staff lines: the day sheet writes the guest's full name into detail and action.
+  // Every guest name the sheet holds, from every list (Vic 12-23: mid-stay and extension guests too), then firstNamesOnly as a net.
+  const guestNames: string[] = []
+  for (const rows of Object.values(sheet || {})) for (const r of (Array.isArray(rows) ? rows : [])) for (const k of ['guest', 'guestName', 'guest_name']) if (r && typeof r === 'object' && str((r as any)[k])) guestNames.push(str((r as any)[k]))
+  const firstOnly = (t: string) => firstNamesOnly(guestFirstOnly(t, guestNames))
   const exceptions: any[] = (sheet.exceptions || []).filter((e: any) => e.severity === 'high')
+    .map((e: any) => ({ ...e, detail: firstOnly(str(e.detail)), action: firstOnly(str(e.action)) }))
   const unassigned = cleans.filter(c => /UNASSIGNED/.test(c.assignee))
   // GUEST STILL IN HOUSE and EXTENSION? (Field Run review 2026-12-11). The live stays on today's clean units: one
   // that runs past today means the clean is not a turnover to push (Arya 1012/2, guest to Dec 20); a guest

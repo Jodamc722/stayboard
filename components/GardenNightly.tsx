@@ -10,7 +10,7 @@
 // other for the same period. The Botanica link Margaux opens is untouched.
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 
-type Day = { date: string; dow: string; inv: number; rns: number; rev: number; cleaning: number; arr?: number; arrNights?: number; arrLead?: number; arrLeadCnt?: number }
+type Day = { date: string; dow: string; inv: number; rns: number; rev: number; cleaning: number; arr?: number; arrNights?: number; arrLead?: number; arrLeadCnt?: number; unpriced?: number }
 type Scope = 'all' | 'garden' | 'botanica'
 type Data = { ok: boolean; error?: string; needsPassword?: boolean; today: string; from: string; through: string; rooms: Record<Scope, number>; days: Record<Scope, Day[]>; coverageFrom: string | null; lastSync: string | null; partial?: boolean }
 type PresetKey = 'month' | 'mtd' | 'upcoming' | 'lastMonth' | 'last30' | 'all' | 'custom'
@@ -18,7 +18,9 @@ const PRESETS: { key: PresetKey; label: string }[] = [
   { key: 'month', label: 'This month' }, { key: 'mtd', label: 'MTD' }, { key: 'upcoming', label: 'Upcoming' }, { key: 'lastMonth', label: 'Last month' },
   { key: 'last30', label: 'Last 30 days' }, { key: 'all', label: 'Everything loaded' }, { key: 'custom', label: 'Custom' },
 ]
-const SIDES: [Scope, string][] = [['all', 'Whole property'], ['garden', 'Garden'], ['botanica', 'Botanica']]
+// ONE HOTEL (Jon, 2026-12-21): Botanica = Airbnb bookings, Garden = every other channel, both over the hotel's rooms,
+// so Botanica's occupancy + the Garden's = the hotel's. The tabs are filters on the one hotel.
+const SIDES: [Scope, string][] = [['all', 'Whole hotel'], ['garden', 'Garden'], ['botanica', 'Botanica']]
 
 const money = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const money0 = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
@@ -30,9 +32,10 @@ const addDaysIso = (iso: string, n: number) => { const d = new Date(iso + 'T12:0
 
 type Agg = { inv: number; rns: number; rev: number; cleaning: number; occ: number; adr: number; arr: number; arrNights: number; los: number; bookWin: number }
 const aggregate = (rows: Day[]): Agg => {
-  let inv = 0, rns = 0, rev = 0, cleaning = 0, arr = 0, arrNights = 0, arrLead = 0, arrLeadCnt = 0
-  for (const r of rows) { inv += r.inv; rns += r.rns; rev += r.rev; cleaning += r.cleaning; arr += (r.arr || 0); arrNights += (r.arrNights || 0); arrLead += (r.arrLead || 0); arrLeadCnt += (r.arrLeadCnt || 0) }
-  return { inv, rns, rev, cleaning, occ: inv > 0 ? rns / inv : 0, adr: rns > 0 ? rev / rns : 0, arr, arrNights, los: arr > 0 ? arrNights / arr : 0, bookWin: arrLeadCnt > 0 ? arrLead / arrLeadCnt : 0 }
+  let inv = 0, rns = 0, rev = 0, cleaning = 0, arr = 0, arrNights = 0, arrLead = 0, arrLeadCnt = 0, unpriced = 0
+  for (const r of rows) { inv += r.inv; rns += r.rns; rev += r.rev; cleaning += r.cleaning; arr += (r.arr || 0); arrNights += (r.arrNights || 0); arrLead += (r.arrLead || 0); arrLeadCnt += (r.arrLeadCnt || 0); unpriced += (r.unpriced || 0) }
+  // ADR leaves out nights with no rate in Cloudbeds (counted as nights, never averaged in at $0).
+  return { inv, rns, rev, cleaning, occ: inv > 0 ? rns / inv : 0, adr: rns - unpriced > 0 ? rev / (rns - unpriced) : 0, arr, arrNights, los: arr > 0 ? arrNights / arr : 0, bookWin: arrLeadCnt > 0 ? arrLead / arrLeadCnt : 0 }
 }
 
 const Tile = ({ label, value, sub }: { label: string; value: string; sub?: string }) => (
@@ -62,6 +65,28 @@ const RowCells = ({ d, today, picked, onPick }: { d: Day; today: string; picked?
       <td className="px-3 py-1.5 text-right text-neutral-500">{noInv || d.cleaning === 0 ? '—' : money(d.cleaning)}</td>
       <td className="px-3 py-1.5 text-right font-medium text-neutral-900">{noInv || d.rns === 0 ? '—' : money(d.rev / d.rns)}</td>
     </tr>
+  )
+}
+
+/** The hotel's occupancy and revenue, stacked: Botanica (Airbnb) + Garden (every other channel) = the hotel. */
+function SplitBars({ sides }: { sides: { k: Scope; a: Agg }[] }) {
+  const all = sides[0].a, g = sides[1].a, b = sides[2].a
+  const bar = (label: string, total: string, bv: number, gv: number, whole: number, fmt: (n: number) => string) => (
+    <div>
+      <div className="flex items-baseline justify-between text-[11px] text-neutral-300"><span className="uppercase tracking-widest font-semibold">{label}</span><span className="tabular-nums text-white font-semibold">{total}</span></div>
+      <div className="mt-1 flex h-3 w-full overflow-hidden rounded-full bg-white/10">
+        <div style={{ width: (whole ? (bv / whole) * 100 : 0) + '%', background: '#F3EADB' }} title={'Botanica ' + fmt(bv)} />
+        <div style={{ width: (whole ? (gv / whole) * 100 : 0) + '%', background: '#6D7480' }} title={'Garden ' + fmt(gv)} />
+      </div>
+      <div className="mt-1 flex justify-between text-[11px] tabular-nums text-neutral-300"><span>Botanica {fmt(bv)}</span><span>Garden {fmt(gv)}</span></div>
+    </div>
+  )
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 rounded-xl border border-white/15 bg-black/20 p-4">
+      {bar('Occupancy', all.inv ? pct1(all.occ) : '—', b.rns, g.rns, all.inv || 1, n => (all.inv ? pct1(n / all.inv) : '—'))}
+      {bar('Revenue', money0(all.rev), b.rev, g.rev, all.rev || 1, n => money0(n) + (all.rev ? ' · ' + Math.round((n / all.rev) * 100) + '%' : ''))}
+      <div className="sm:col-span-2 text-[11px] text-neutral-400">Botanica is the hotel&apos;s Airbnb bookings (never HotelTonight); Garden is every other channel. Both share the hotel&apos;s sellable rooms, so they add up to the hotel. Occupancy divides by the hotel&apos;s sellable rooms: every room less the ones blocked in Cloudbeds. Lighthouse does not keep a night-by-night history of blocks, so every night uses today&apos;s count. ADR: Botanica {b.rns ? money(b.adr) : '—'} · Garden {g.rns ? money(g.adr) : '—'}.</div>
+    </div>
   )
 }
 
@@ -127,7 +152,7 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
   if (err) return <div className="py-16 text-center text-neutral-500 text-sm">{err}</div>
   if (!data) return <div className="py-16 text-center text-neutral-400 text-sm">Loading…</div>
   const cmp: [string, (a: Agg, units: number) => string][] = [
-    ['Units', (_a, u) => String(u)], ['Total revenue', a => money0(a.rev)], ['Average ADR', a => a.rns ? money(a.adr) : '—'], ['Occupancy', a => a.inv ? pct1(a.occ) : '—'],
+    ['Rooms (shared)', (_a, u) => String(u)], ['Total revenue', a => money0(a.rev)], ['Average ADR', a => a.rns ? money(a.adr) : '—'], ['Occupancy', a => a.inv ? pct1(a.occ) : '—'],
     ['Room nights sold', a => a.rns.toLocaleString('en-US')], ['RevPAR', a => a.inv ? money(a.rev / a.inv) : '—'], ['Cleaning revenue', a => money0(a.cleaning)],
     ['Avg length of stay', a => a.arr ? a.los.toFixed(1) + ' nights' : '—'], ['Booking window', a => a.arr ? Math.round(a.bookWin) + ' days' : '—'], ['Arrivals', a => a.arr.toLocaleString('en-US')],
   ]
@@ -166,6 +191,7 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
             <HeroStat label="Average ADR" value={total.rns > 0 ? money(total.adr) : '—'} sub="includes cleaning" />
             <HeroStat label="Occupancy" value={total.inv > 0 ? pct1(total.occ) : '—'} sub={total.rns + ' of ' + total.inv + ' room nights'} />
           </div>
+          {scope === 'all' && sides[0].a.rns > 0 ? <SplitBars sides={sides} /> : null}
         </div>
       </div>
 

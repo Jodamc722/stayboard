@@ -32,13 +32,16 @@ export type BridgeRes = {
 }
 
 /** The Botanica units in Guesty — the same rule as the Botanica report: name says Botanica, not a "full" listing, not inactive. */
-export async function botanicaListings(): Promise<{ id: string; name: string; building: string | null }[]> {
+/** Botanica's Guesty unit listings. `history: true` keeps the retired ones too: Botanica left Guesty on Dec 8 2026 and
+ *  its listings were unlisted, but their stays before the cutover are still Botanica's history (Dana 12-21: reading
+ *  only live listings kept 55 of 183 Dec 1-7 nights). */
+export async function botanicaListings(opts: { history?: boolean } = {}): Promise<{ id: string; name: string; building: string | null }[]> {
   const db = supabaseAdmin()
   const { data } = await db.from('guesty_listings').select('id,nickname,title,building,status').limit(1000)
   return ((data || []) as any[])
     .filter(l => /botanica/i.test(s(l.nickname) + ' ' + s(l.title) + ' ' + s(l.building)))
     .filter(l => !/\bfull\b/i.test(s(l.nickname || l.title)))
-    .filter(l => ['inactive', 'disabled', 'archived', 'deleted'].indexOf(s(l.status).toLowerCase()) < 0)
+    .filter(l => opts.history || ['inactive', 'disabled', 'archived', 'deleted'].indexOf(s(l.status).toLowerCase()) < 0)
     .map(l => ({ id: s(l.id), name: s(l.nickname || l.title), building: l.building ? s(l.building) : null }))
 }
 

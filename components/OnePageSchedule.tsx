@@ -4,6 +4,7 @@
 // /api/one-page/move, which runs the task guard on the day it lands on. A departure clean only changes person.
 // The move shows at once with an Undo toast; on a refusal the card snaps back with the reason; a "check" asks first.
 // Behind market_dash_v2 / ?v2=1 like the rest of the desk. Rules: lib/one-page-move-rules.
+import { filterTypes, type TypeKey } from '@/lib/one-page-byprop-rules'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, ChevronLeft, ChevronRight, GripVertical, Undo2, X } from 'lucide-react'
 import { guardSentence, weekRows, idsAfterDrop, addDays, isDepartureClean, type WeekCard } from '@/lib/one-page-move-rules'
@@ -20,7 +21,7 @@ const dayLabel = (ymd: string) => {
   return { wd: d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }), md: (d.getUTCMonth() + 1) + '/' + d.getUTCDate() }
 }
 
-export function OnePageSchedule(p: { market: string }) {
+export function OnePageSchedule(p: { market: string; types?: TypeKey[]; onStaged?: () => void }) {
   const [from, setFrom] = useState<string>('')
   const [week, setWeek] = useState<Week | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -40,7 +41,7 @@ export function OnePageSchedule(p: { market: string }) {
   useEffect(() => { load(from) }, [load, from])
   useEffect(() => { fetch('/api/breezeway/people', { cache: 'no-store' }).then(r => r.json()).then(j => setRoster(Array.isArray(j.people) ? j.people : [])).catch(() => {}) }, [])
 
-  const rows = useMemo(() => week?.ok ? weekRows(week.cards, week.days, extra) : [], [week, extra])
+  const rows = useMemo(() => week?.ok ? weekRows(p.types ? filterTypes(week.cards, p.types) : week.cards, week.days, extra) : [], [week, extra, p.types])
   const nameOf = (id: number) => roster.find(r => r.id === id)?.name || rows.find(r => r.personId === id)?.person || ''
 
   const send = async (a: Ask, confirm: boolean) => {
@@ -58,7 +59,8 @@ export function OnePageSchedule(p: { market: string }) {
       if (!r.ok || !j?.ok) { setWeek(before); setToast({ text: `Could not move ${a.card.unit}: ${j?.reason || j?.error || 'Breezeway did not answer'}`, error: true }); return }
       const who = ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'
       const when = a.toDate !== a.card.date ? ' · ' + dayLabel(a.toDate).wd + ' ' + dayLabel(a.toDate).md : ''
-      setToast({ text: `${a.card.unit} → ${who}${when} · sent to Breezeway`, undo: j.undo })
+      setToast({ text: `${a.card.unit} → ${who}${when} · staged, Push to send`, undo: j.undo })
+      p.onStaged?.()
       load(from)
     } catch (e: any) {
       setWeek(before); setToast({ text: `Could not move ${a.card.unit}: ${String(e?.message || e).slice(0, 140)}`, error: true })
@@ -70,6 +72,7 @@ export function OnePageSchedule(p: { market: string }) {
       const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...u, confirm: true }) })
       const j = await r.json().catch(() => null)
       setToast(r.ok && j?.ok ? { text: 'Undone' } : { text: 'Could not undo: ' + (j?.reason || j?.error || 'Breezeway did not answer'), error: true })
+      if (r.ok && j?.ok) p.onStaged?.()
       load(from)
     } finally { setBusy(null) }
   }

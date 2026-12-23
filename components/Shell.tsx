@@ -1,6 +1,6 @@
 'use client'
 import { ConnectNudge } from '@/components/MyAccount'
-import { HandoffFloater } from '@/components/HandoffAlerts'
+import { HandoffFloater, HandoffMenuRows } from '@/components/HandoffAlerts'
 import { MentionPopups } from '@/components/MentionPopups'
 import { applyTheme, isThemeKey } from '@/lib/theme'
 import { LighthouseMark } from '@/components/ui/LighthouseMark'
@@ -15,6 +15,7 @@ import { DESKS, ARCHIVE, isArchived, deskForPath, menuViews, type DeskView } fro
 import { EveFloat } from '@/components/EveFloat'
 import { InboxFloater } from '@/components/InboxFloater'
 import { AddTaskHost, openAddTask } from '@/components/AddTaskSheet'
+import { FixHost, FixButton } from '@/components/FixThis'
 import { BUSINESSES, businessForPath, businessDef, GARDEN_NAV, GARDEN_SECTIONS, GARDEN_ICON, LAST_VR_PATH_KEY, type BusinessKey } from '@/lib/business'
 import { AdamFloat } from '@/components/AdamFloat'
 import { forgetAllCached } from '@/lib/swr'
@@ -453,8 +454,8 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
         {jumpBox(onNavigate)}
         <div className="space-y-0.5 mb-2">{top.map(x => <div key={x.desk.key} className="space-y-0.5">{x.desk.key === 'eve' ? x.views.map(v => viewRow(v, onNavigate)) : deskRow(x, onNavigate)}</div>)}
           {/* OPS DESK PREVIEW (Jon 2026-12-17 9:01 PM ET: "put it as a tab"): the one-page desk, owner only while
-              market_dash_v2 is off. Not in lib/desks (no new page: it is /plan with ?v2=1); the classic /plan stays everyone's. */}
-          {isOwner ? viewRow({ to: '/plan?v2=1', label: 'Ops desk (preview)', hint: 'The new one-page ops desk by market: Today, Board, Schedule, Team, Upkeep, Inventory' }, onNavigate) : null}
+              market_dash_v2 is off, plus anyone given app_users.features.ops_desk_preview (Karla, Jon 2026-12-21). Not in lib/desks (no new page: it is /plan with ?v2=1); the classic /plan stays everyone's. */}
+          {isOwner || (features as any)?.ops_desk_preview ? viewRow({ to: '/plan?v2=1', label: 'Ops desk (preview)', hint: 'The new one-page ops desk by market: Today, Board, Schedule, Team, Upkeep, Inventory' }, onNavigate) : null}
         </div>
         <div className="space-y-0.5 pt-2 border-t border-line">{main.map(x => <div key={x.desk.key}>{deskSection(x, onNavigate)}</div>)}</div>
         {admin ? <div className="mt-3 pt-3 border-t border-line">{deskSection(admin, onNavigate)}</div> : null}
@@ -563,6 +564,8 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
         <nav className="flex-1 px-2 py-2 space-y-0.5 overflow-y-auto">
           {navBody()}
         </nav>
+        {/* Shift brief + Alerts (Jon, 2026-12-19): menu rows, not buttons floating over the page. */}
+        {business !== 'garden' && <div className="border-t border-line px-2 py-1.5"><HandoffMenuRows /></div>}
         <NotificationsBell />
         <div className="border-t border-line p-3">
           <div className="flex items-center gap-2.5 px-1.5 py-1.5">
@@ -595,25 +598,28 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
               the page's own heading hidden as a duplicate). The mark shows from 430px, where both fit. */}
           <span className="hidden min-[430px]:block shrink-0"><LighthouseMark size={22} /></span>
           <span className="font-semibold text-[15px] text-ink truncate min-w-0">{currentLabel}</span>
-          {/* Room for the Brief + alerts pair (HandoffFloater), which sits in this bar on a phone. */}
-          {business !== 'garden' && <span aria-hidden className="ml-auto w-[92px] shrink-0" />}
+          {/* The Brief + Alerts buttons used to float here; they are rows in the menu now (Jon, 2026-12-19). */}
+          <span aria-hidden className="ml-auto" />
           {canSee('/plan') && (
             <button type="button" onClick={() => openAddTask()} aria-label="Add a task"
-              className={(business !== 'garden' ? '' : 'ml-auto ') + 'w-10 h-10 rounded-lg bg-ink text-white grid place-items-center active:opacity-80'}>
+              className="w-10 h-10 rounded-lg bg-ink text-white grid place-items-center active:opacity-80">
               <Plus size={18} />
             </button>
           )}
+          <FixButton compact />
           <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Jump to a tab"
-            className={(canSee('/plan') || business !== 'garden' ? '' : 'ml-auto ') + 'w-10 h-10 rounded-lg border border-line grid place-items-center text-muted hover:text-ink active:bg-app'}>
+            className="w-10 h-10 rounded-lg border border-line grid place-items-center text-muted hover:text-ink active:bg-app">
             <Search size={17} />
           </button>
         </header>
 
-        {/* DESKTOP UTILITY STRIP (2026-11-09 audit): one slim bar that owns the Brief + alerts pair, so they
-            stop floating over each page's header buttons. The page name on the left doubles as a breadcrumb. */}
+        {/* DESKTOP UTILITY STRIP (2026-11-09 audit): the page name as a breadcrumb, and the Fix button.
+            The Brief + alerts pair moved to the sidebar as menu rows (2026-12-19). */}
         {!full && (
           <div className="hidden lg:flex items-center h-[46px] flex-shrink-0 border-b border-line/70 bg-app px-8 print:hidden">
             <span className="lh-crumb text-[12px] font-semibold uppercase tracking-[0.14em] text-muted">{currentLabel}</span>
+            {/* THE FIX BUTTON (Jon, 2026-12-19): point at a wrong number, say what is off; the agent finds why. */}
+            <FixButton />
           </div>
         )}
         {/* until a person has connected their Google account (email and calendar): one line, on every page */}
@@ -641,12 +647,14 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
         {business === 'garden' ? <AdamFloat /> : (canSee('/eve') && <EveFloat />)}
         {/* THE FLOATING INBOX (Jon, 2026-11-12) — answer guests from any page. Messages access only. */}
         {business !== 'garden' && canSee('/inbox') && <InboxFloater />}
-        {/* HANDOFF ALERTS (Jon, 2026-10-07): a small floater, top right of every page — the bell, and a card for anything you still have to confirm. */}
+        {/* HANDOFF ALERTS (Jon, 2026-10-07): a card, top right, for anything you still have to confirm, and the Brief / Alerts panel the menu rows open. No floating buttons (2026-12-19). */}
         {business !== 'garden' && <HandoffFloater />}
         <MentionPopups />
 
         {/* One mount for the whole app; openAddTask() from anywhere raises it. */}
         {canSee('/plan') && <AddTaskHost />}
+        {/* One mount for the Fix panel; FixButton / openFix() from anywhere raises it (components/FixThis). */}
+        <FixHost pageLabel={currentLabel} />
 
         {/* Mobile bottom bar — the first four desks (the hotel: its first four pages). One thumb.
             It renders unconditionally: it used to be gated on `pinned.length > 0`, which meant a
@@ -693,6 +701,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
             <nav className="flex-1 px-2 py-2 space-y-0.5 overflow-y-auto">
               {navBody(() => setDrawerOpen(false), true)}
             </nav>
+            {business !== 'garden' && <div className="border-t border-line px-2 py-1.5"><HandoffMenuRows onPick={() => setDrawerOpen(false)} /></div>}
             <div className="border-t border-line p-3 flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-full bg-ink text-white text-xs font-semibold flex items-center justify-center flex-shrink-0">
                 {initials}

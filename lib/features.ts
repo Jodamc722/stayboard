@@ -139,6 +139,14 @@ export const FEATURES: Feature[] = [
   // BRIEFS (Jon, 2026-11-25): the morning plans page. Its own key so sending can be limited; its level
   // follows Open & Close until a role sets it (LEVEL_FALLBACK): view reads, edit changes and sends.
   { key: 'briefs',        label: 'Briefs',            path: '/briefs', group: 'Operations' },
+  // WEEKLY MEETING (Jon, 2026-12-21: "a team report I can create every Monday for our weekly meeting… review last
+  // week's KPIs, bills, pending items" · "operate a lot like the owner reports… an overview GM update and [one] from
+  // Yoslenis and Guillermo, so market updates where they get to fill in the data"). Generate a meeting for the week,
+  // then each lead adds slides to their own section. Follows Labor until a role sets it (LEVEL_FALLBACK): the page
+  // shows the same people and hours the Labor board does, and the market managers who fill in their sections hold
+  // Labor. View reads; edit lets a person change the sections they are named on, the action items and the coming-up
+  // list. Generating or deleting a meeting, the bills, the topics and other people's sections are admins only (the API).
+  { key: 'weekly',        label: 'Weekly meeting',    path: '/weekly', group: 'Operations' },
   // THE BOARD (Jon, 2026-11-06 as "Leadership"; renamed and rebuilt 2026-11-25): tasks, projects, vendors,
   // future projects and the offline listings Lighthouse adds. The key stays 'leadership' so every role
   // keeps the level it had; only the name and the address changed (/leadership redirects).
@@ -361,6 +369,8 @@ export const OPEN_PREFIXES = [
   // /audit: the code resolves to one onboarding unit, the API checks it on every call.
   '/onboard/',
   '/join/',
+  // CREW WALKTHROUGH LINK (Vic 12-18): /inv/<walk key>, the count sheet without the owner code; /api/inv checks the key.
+  '/inv/',
   // BOOKING LINKS (Jon, 2026-11-19: "a link where it can function like a Calendly"). /book/<type> is the page a
   // guest or owner picks a time on (lib/booking). No sign-in: the link is the invitation.
   '/book/',
@@ -439,7 +449,7 @@ export function isOpenPath(path: string): boolean {
 // email in app_settings timecard_review), so it needs no role setting; managers reach it from the morning email link.
 // '/inventory' (2026-12-15): supplies kits, property hubs, shelf. Admin only: the pages and /api/supplies check admin
 // themselves (Ivy's spec), so no role can grant it.
-export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account', '/timecards', '/inventory', '/market', '/team-add']
+export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account', '/timecards', '/inventory', '/market', '/team-add', '/ops', '/fixes']
 
 // ---- Permission LEVELS (2026-08-04). Each DB role (app_roles) assigns one level per feature. ----
 // off  = hidden + middleware-blocked (like the old toggle-off)
@@ -469,7 +479,7 @@ export type RoleDef = {
 // leadership → projects (2026-11-06): the Leadership board REPLACED Projects, so whoever could see
 // Projects sees the board until a role says otherwise.
 // scorecards → training (2026-11-20): the Scorecards page follows the inspection scoreboard's gate.
-const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', 'owner-notes': 'owner-onboarding', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims' }
+const LEVEL_FALLBACK: Record<string, string> = { catalogs: 'ffe', linens: 'onboarding', leadership: 'projects', 'owner-onboarding': 'sales', 'owner-notes': 'owner-onboarding', scorecards: 'training', history: 'training', briefs: 'checklist', vendors: 'requests', dbpr: 'requests', 'task-questions': 'schedule', learning: 'eve', 'bulletin-tv': 'command', 'bulletin-live': 'command', 'ops-board': 'checklist', 'cs-review': 'claims', weekly: 'labor' }
 export function roleLevel(role: RoleDef | null | undefined, featureKey: string): Level {
   if (!role || !role.perms || typeof role.perms !== 'object') return 'off'
   // The fallback is followed up to three steps (owner-notes → owner-onboarding → sales), so a page that borrows a

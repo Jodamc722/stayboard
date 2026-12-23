@@ -252,7 +252,7 @@ function InventoryReview({ rec, sup, units, uLabel, onApply, onMsg }: { rec: Any
   useEffect(() => { fetch('/api/owner-onboarding/settings').then(r => r.json()).then(d => setTeam(d?.settings?.walkTo || [])).catch(() => {}) }, [])
   const w = rec.walk || null
   const host = typeof window !== 'undefined' ? window.location.origin : ''
-  const link = w?.key ? `${host}/join/${rec.code}/walk?k=${w.key}` : ''
+  const link = w?.key ? `${host}/inv/${w.key}` : ''
   async function post(path: string, body: Any, tag: string) {
     setBusy(tag); setNote('')
     const d = await fetch(`/api/owner-onboarding/${rec.code}${path}`, { method: path ? 'POST' : 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json()).catch(() => null)
@@ -1134,6 +1134,8 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
           <CopyBtn text={ownerLink(code)} label="Copy owner link" />
           <CopyBtn text={origin() + '/owner-onboarding/' + code} label="Copy team link" />
           <a href={'/join/' + code} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink"><ExternalLink size={13} /> Owner view</a>
+          {/* the owner's multi-calendar: built, shown to the superadmins only (Jon, 2026-12-20) */}
+          {canDelete ? <a href={'/owner-onboarding/calendar?code=' + encodeURIComponent(code)} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink">Calendar</a> : null}
           <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3 py-2 text-[13px] font-semibold text-ink"><Printer size={13} /> Print</button>
         </div>
       </header>

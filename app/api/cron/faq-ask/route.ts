@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { runFactFlow } from '@/lib/fact-asks'
+import { withRouteReceipt } from '@/lib/automation-runs'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -15,5 +16,7 @@ async function run(req: NextRequest) {
   if (!gate.ok) return gate.res
   return NextResponse.json({ ok: true, ...(await runFactFlow('faq-ask')) })
 }
-export async function GET(req: NextRequest) { return run(req) }
-export async function POST(req: NextRequest) { return run(req) }
+// Run receipt (automation audit, 2026-12-18): this hourly job wrote none, so nothing showed whether it worked.
+const receipted = withRouteReceipt<NextRequest>('faq-ask', run, { count: (b) => (typeof b?.replies?.answered === 'number' ? b.replies.answered : undefined) })
+export async function GET(req: NextRequest) { return receipted(req) }
+export async function POST(req: NextRequest) { return receipted(req) }

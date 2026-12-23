@@ -43,7 +43,10 @@ export const DEFAULT_VENDOR_BUILDINGS: VendorBuilding[] = [
   // is still Botanica; only the crew that cleans it has a name now, and every board that used to
   // read "Botanica staff" reads "Garden staff".
   { id: 'botanica',    label: 'Garden',      terms: ['botanica'],            enabled: true, untracked: true, noBreezeway: true },
-  { id: 'park-towers', label: 'Park Towers', terms: ['park tower'],          wordTerms: ['pt'], enabled: true, company: 'Probol' },
+  // PARK TOWERS CAME IN HOUSE (Jon, 2026-12-22: "park towers is done in house right now"). Off like
+  // Capri and Lucerne: our crew cleans it, it counts toward our cleaner demand and sits in Miami.
+  // Reports about days before inHouseFrom still read it as Probol's.
+  { id: 'park-towers', label: 'Park Towers', terms: ['park tower'],          wordTerms: ['pt'], enabled: false, company: 'Probol', inHouseFrom: '2026-12-22' },
   // OPAL'S THREE (Jon, 2026-09-23): "Lucerne and Capri are managed by Opal staff, and Opal is in
   // Breezeway. Can we make sure that they're always assigned to Opal? They have different cleaners
   // that they use, but that's up to them to assign." Then: "Same for Amrit, that's Opal's team as

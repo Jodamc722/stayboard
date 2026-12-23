@@ -7,11 +7,11 @@ import { pageRows } from './db-page'
 import { buildingOf, isVendorManaged } from './segments'
 import { isDepartureCleanName } from './breezeway'
 import {
-  kitFor, settingFor, expectedOnHand, cleanRule, DEFAULT_CONDITION_WORDS, CONDITIONS, SLUG_RE,
-  type KitRule, type UnitOverride, type PropertySetting, type UnitFacts, type Condition,
+  kitFor, settingFor, expectedOnHand, cleanRule, costEach, kitCost, unitTypeOf, hasBuildingList, cleanBufferPct, LOSS_BUFFER_DEFAULT, DEFAULT_CONDITION_WORDS, CONDITIONS, SLUG_RE, UNIT_TYPES,
+  type KitRule, type UnitType, type UnitOverride, type PropertySetting, type UnitFacts, type Condition,
 } from './supplies-rules'
 
-export type SupplyItem = { id: string; name: string; category: string; pack_label: string | null; units_per_pack: number; vendor: string | null; vendor_sku: string | null; last_price_usd: number | null; fast_mover: boolean; active: boolean; sort: number }
+export type SupplyItem = { id: string; name: string; category: string; pack_label: string | null; units_per_pack: number; vendor: string | null; vendor_sku: string | null; last_price_usd: number | null; pack_confirmed?: boolean; fast_mover: boolean; active: boolean; sort: number }
 export type SupplyHub = { id: string; name: string; market: string; active: boolean; sort: number }
 export type SupplyProfile = { id: string; name: string; note: string | null; active: boolean; sort: number }
 export type StockRow = { hub_id: string; item_id: string; on_hand_counted: number | null; counted_at: string | null; counted_by: string | null; par: number | null; low_at: number | null }
@@ -46,7 +46,7 @@ export async function loadSupplyConfig(): Promise<SupplyConfig> {
     items: (items.data || []).map((r: any) => ({ ...r, units_per_pack: Number(r.units_per_pack) || 1, last_price_usd: num(r.last_price_usd), sort: Number(r.sort) || 0 })),
     hubs: (hubs.data || []) as SupplyHub[],
     profiles: (profiles.data || []) as SupplyProfile[],
-    rules: (rules.data || []).map((r: any) => ({ ...r, qty: Number(r.qty) || 0 })),
+    rules: (rules.data || []).map((r: any) => ({ ...r, qty: Number(r.qty) || 0, qty_studio: num(r.qty_studio), qty_1br: num(r.qty_1br), qty_2br: num(r.qty_2br), qty_3br: num(r.qty_3br) })),
     overrides: (overrides.data || []).map((r: any) => ({ listing_id: String(r.listing_id), item_id: r.item_id, qty: Number(r.qty) || 0 })),
     settings: (settings.data || []) as any,
     stock: (stock.data || []).map((r: any) => ({ ...r, on_hand_counted: num(r.on_hand_counted), par: num(r.par), low_at: num(r.low_at) })),
@@ -271,4 +271,158 @@ export async function saveOverride(actor: string, x: any): Promise<{ ok: boolean
   if (error) return { ok: false, error: error.message }
   await log(actor, 'override', listing_id + '/' + item_id, before, row)
   return { ok: true }
+}
+
+/** Pack size and price for one item (the cost per single comes from these). `confirmed` = someone checked the pack size. */
+export async function saveItem(actor: string, x: any): Promise<{ ok: boolean; error?: string }> {
+  const id = String(x?.id || '')
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { ok: false, error: 'Pick an item.' }
+  const patch: Record<string, any> = {}
+  if (x?.units_per_pack !== undefined) {
+    const u = Math.floor(Number(x.units_per_pack))
+    if (!Number.isFinite(u) || u < 1 || u > 100000) return { ok: false, error: 'Units per pack must be 1 to 100000.' }
+    patch.units_per_pack = u
+  }
+  if (x?.last_price_usd !== undefined) {
+    const raw = x.last_price_usd
+    const p = raw === '' || raw === null ? null : Number(raw)
+    if (p !== null && (!Number.isFinite(p) || p < 0 || p > 100000)) return { ok: false, error: 'Price must be 0 to 100000.' }
+    patch.last_price_usd = p === null ? null : Math.round(p * 100) / 100
+  }
+  if (x?.pack_confirmed !== undefined) patch.pack_confirmed = x.pack_confirmed === true
+  if (x?.active !== undefined) patch.active = x.active !== false
+  if (!Object.keys(patch).length) return { ok: false, error: 'Nothing to change.' }
+  const db = supabaseAdmin()
+  const { data: found } = await db.from('supply_items').select('*').eq('id', id).limit(1)
+  const before = (found || [])[0] || null
+  if (!before) return { ok: false, error: 'That item is gone.' }
+  const { error } = await db.from('supply_items').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
+  if (error) return { ok: false, error: error.message }
+  await log(actor, 'item', id, before, patch)
+  return { ok: true }
+}
+
+/** A new supply type, so one building can have its own list (Jon, 12-21: "a by building consumable list"). */
+export async function saveProfile(actor: string, x: any): Promise<{ ok: boolean; error?: string; id?: string }> {
+  const name = String(x?.name || '').trim().slice(0, 60)
+  if (!name) return { ok: false, error: 'Name the supply type.' }
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+  if (!SLUG_RE.test(id)) return { ok: false, error: 'Use letters or numbers in the name.' }
+  const db = supabaseAdmin()
+  const { data: found } = await db.from('supply_profiles').select('id').eq('id', id).limit(1)
+  if (found?.length) return { ok: false, error: 'There is already a supply type with that name.' }
+  const row = { id, name, note: x?.note ? String(x.note).slice(0, 200) : null, active: true, sort: 50 }
+  const { error } = await db.from('supply_profiles').insert(row)
+  if (error) return { ok: false, error: error.message }
+  // Optional: start the new type as a copy of another type's own rules (plus it still gets the every-type rules).
+  const from = x?.copy_from ? String(x.copy_from) : ''
+  if (from && SLUG_RE.test(from)) {
+    const { data: src } = await db.from('supply_kit_rules').select('*').eq('profile_id', from).limit(1000) // deliberate cap: one supply type has a few dozen rules
+    const copies = (src || []).filter((r: any) => !r.building).map((r: any) => ({ item_id: r.item_id, profile_id: id, basis: r.basis, qty: r.qty, condition: r.condition, active: r.active, note: r.note, qty_studio: r.qty_studio, qty_1br: r.qty_1br, qty_2br: r.qty_2br, qty_3br: r.qty_3br, updated_at: new Date().toISOString(), updated_by: actor }))
+    if (copies.length) { const { error: e2 } = await db.from('supply_kit_rules').insert(copies); if (e2) return { ok: false, error: e2.message } }
+  }
+  await log(actor, 'profile', id, null, row)
+  return { ok: true, id }
+}
+
+// ── BY BUILDING: what each building's checkouts used and what it cost (Jon, 2026-12-21) ─────────────────────────────
+
+export type BuildingUse = {
+  building: string; hubId: string | null; profileId: string | null
+  /** 'team' = the property's own list is in; 'placeholder' = still the order-history placeholder. */
+  listSource: 'team' | 'placeholder'
+  units: Record<UnitType, number>; checkouts: Record<UnitType, number>; totalCheckouts: number
+  cost: number; costPerCheckout: number | null; costByType: Record<UnitType, number | null>
+  items: { itemId: string; name: string; used: number; cost: number | null }[]
+  unpricedItems: string[]
+  /** Each unit on its own: its own kit (its bedrooms, its dishwasher / washer, any override) at today's prices. */
+  unitRows: { listingId: string; label: string; type: UnitType; kitCost: number | null; checkouts: number; cost: number; unpriced: number }[]
+}
+
+const BUFFER_KEY = 'supply_loss_buffer_pct'
+/** The loss buffer %, a separate line on top of the kit cost (Jon 12-21: 10 to 12%). */
+export async function loadLossBuffer(): Promise<number> {
+  try {
+    const { data } = await supabaseAdmin().from('app_settings').select('value').eq('key', BUFFER_KEY).limit(1)
+    const raw = (data || [])[0]?.value
+    const v = cleanBufferPct(typeof raw === 'string' ? JSON.parse(raw) : raw)
+    return v === null ? LOSS_BUFFER_DEFAULT : v
+  } catch { return LOSS_BUFFER_DEFAULT }
+}
+export async function saveLossBuffer(actor: string, x: any): Promise<{ ok: boolean; error?: string }> {
+  const v = cleanBufferPct(x?.pct)
+  if (v === null) return { ok: false, error: 'The loss buffer must be 0 to 50%.' }
+  const before = await loadLossBuffer()
+  const { error } = await supabaseAdmin().from('app_settings').upsert({ key: BUFFER_KEY, value: JSON.stringify(v), updated_by: actor, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) return { ok: false, error: error.message }
+  await log(actor, 'loss_buffer', BUFFER_KEY, { pct: before }, { pct: v })
+  return { ok: true }
+}
+
+const zeroTypes = () => ({ studio: 0, '1br': 0, '2br': 0, '3br': 0 } as Record<UnitType, number>)
+
+/** Every building: its units by type, the departure cleans of the last `days` days, what they drew, and the cost. */
+export async function buildingReport(days = 28): Promise<{ from: string; to: string; buildings: BuildingUse[]; unmappedUnits: number; truncated: boolean; bufferPct: number }> {
+  const d = Math.min(120, Math.max(1, Math.floor(Number(days) || 28)))
+  const to = new Date(), from = new Date(to.getTime() - d * 86400000)
+  const cfg = await loadSupplyConfig()
+  const units = await loadUnits()
+  const { draws, unmapped, truncated } = await drawsBetween(from.toISOString(), to.toISOString(), cfg, units)
+  const byId: Record<string, typeof units[number]> = {}
+  for (const u of units) byId[u.listingId] = u
+  const itemsById: Record<string, SupplyItem> = {}
+  for (const i of cfg.items) itemsById[i.id] = i
+  const out: Record<string, BuildingUse & { _tasks: Record<string, UnitType>; _costByTask: Record<string, number> }> = {}
+  const get = (b: string) => {
+    if (!out[b]) {
+      const s = cfg.settings.find(x => x.building && x.building.toLowerCase() === b.toLowerCase()) || null
+      out[b] = { building: b, hubId: s?.hub_id || null, profileId: s?.profile_id || null, listSource: hasBuildingList(b, cfg.rules) ? 'team' : 'placeholder', units: zeroTypes(), checkouts: zeroTypes(), totalCheckouts: 0, cost: 0, costPerCheckout: null, costByType: { studio: null, '1br': null, '2br': null, '3br': null }, items: [], unpricedItems: [], unitRows: [], _tasks: {}, _costByTask: {} }
+    }
+    return out[b]
+  }
+  const unitTasks: Record<string, Set<string>> = {}
+  for (const dr of draws) (unitTasks[dr.listingId] = unitTasks[dr.listingId] || new Set()).add(dr.taskId)
+  for (const u of units) {
+    if (!u.building || isVendorManaged(u.building, u.label)) continue
+    const b = get(u.building)
+    b.units[unitTypeOf(u.bedrooms)]++
+    const st = settingFor(u, cfg.settings)
+    const kc = st ? kitCost(kitFor(u, st.profile_id, cfg.rules, cfg.overrides, cfg.words), cfg.items) : null
+    const n = unitTasks[u.listingId]?.size || 0
+    b.unitRows.push({ listingId: u.listingId, label: u.label || u.listingId, type: unitTypeOf(u.bedrooms), kitCost: kc ? kc.cost : null, checkouts: n, cost: kc ? Math.round(kc.cost * n * 100) / 100 : 0, unpriced: kc ? kc.unpriced.length : 0 })
+  }
+  const used: Record<string, Record<string, number>> = {}
+  for (const dr of draws) {
+    const u = byId[dr.listingId]
+    if (!u?.building) continue
+    const b = get(u.building)
+    b._tasks[dr.taskId] = unitTypeOf(u.bedrooms)
+    used[u.building] = used[u.building] || {}
+    used[u.building][dr.itemId] = (used[u.building][dr.itemId] || 0) + dr.qty
+    const it = itemsById[dr.itemId]
+    const each = it ? costEach(it) : null
+    if (each !== null) b._costByTask[dr.taskId] = (b._costByTask[dr.taskId] || 0) + each * dr.qty
+  }
+  const list: BuildingUse[] = []
+  for (const b of Object.values(out)) {
+    const tasks = Object.entries(b._tasks)
+    for (const [, t] of tasks) b.checkouts[t]++
+    b.totalCheckouts = tasks.length
+    b.items = Object.entries(used[b.building] || {}).map(([itemId, q]) => {
+      const it = itemsById[itemId]; const each = it ? costEach(it) : null
+      if (each === null) b.unpricedItems.push(it?.name || itemId)
+      return { itemId, name: it?.name || itemId, used: Math.round(q * 100) / 100, cost: each === null ? null : Math.round(each * q * 100) / 100 }
+    }).sort((x, y) => (y.cost || 0) - (x.cost || 0) || x.name.localeCompare(y.name))
+    b.cost = Math.round(b.items.reduce((a, i) => a + (i.cost || 0), 0) * 100) / 100
+    b.costPerCheckout = b.totalCheckouts ? Math.round(b.cost / b.totalCheckouts * 100) / 100 : null
+    for (const t of UNIT_TYPES) {
+      const ts = tasks.filter(([, x]) => x === t)
+      b.costByType[t] = ts.length ? Math.round(ts.reduce((a, [id]) => a + (b._costByTask[id] || 0), 0) / ts.length * 100) / 100 : null
+    }
+    b.unitRows.sort((x, y) => y.cost - x.cost || x.label.localeCompare(y.label))
+    const { _tasks, _costByTask, ...clean } = b
+    if (clean.totalCheckouts || Object.values(clean.units).some(n => n > 0)) list.push(clean)
+  }
+  list.sort((a, b) => b.cost - a.cost || a.building.localeCompare(b.building))
+  return { from: from.toISOString(), to: to.toISOString(), buildings: list, unmappedUnits: unmapped.length, truncated, bufferPct: await loadLossBuffer() }
 }

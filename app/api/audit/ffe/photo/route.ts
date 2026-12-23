@@ -56,7 +56,12 @@ export async function POST(req: NextRequest) {
   let jpeg: Buffer
   try {
     // rotate() honours the EXIF orientation phones set — without it half the photos arrive sideways.
-    jpeg = await sharp(Buffer.from(await file.arrayBuffer()), { failOn: 'none' })
+    // Public, code-gated upload: photos only. SVG (rendered by librsvg) and other vector/odd formats are refused,
+    // and the pixel cap is explicit (sharp's default, ~16k x 16k) so a decompression bomb can't run away.
+    const buf = Buffer.from(await file.arrayBuffer())
+    const meta = await sharp(buf, { failOn: 'none', limitInputPixels: 268402689 }).metadata()
+    if (!['jpeg', 'png', 'webp', 'heif', 'gif', 'tiff', 'avif'].includes(String(meta.format || ''))) return NextResponse.json({ error: 'please send a photo (JPEG, PNG or HEIC)' }, { status: 415 })
+    jpeg = await sharp(buf, { failOn: 'none', limitInputPixels: 268402689 })
       .rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
       .jpeg({ quality: 82, mozjpeg: true }).toBuffer()
   } catch { return NextResponse.json({ error: 'could not read that file as an image' }, { status: 415 }) }

@@ -206,7 +206,7 @@ export function shortListing(name: string): string {
   return String(name || '').split(' / ')[0].trim()
 }
 
-export type RosterUnit = { name: string; listingId: string | null; status: string | null; building: string | null }
+export type RosterUnit = { name: string; listingId: string | null; status: string | null; building: string | null; since?: string | null }
 /** unit-roster → units by short name (lower-case key). units is an object keyed by the short name, often stringified. */
 export function rosterUnits(row: any): Map<string, RosterUnit> {
   const out = new Map<string, RosterUnit>()
@@ -214,7 +214,7 @@ export function rosterUnits(row: any): Map<string, RosterUnit> {
   if (!u || typeof u !== 'object' || Array.isArray(u)) return out
   for (const name of Object.keys(u)) {
     const x = u[name] || {}
-    out.set(name.trim().toLowerCase(), { name, listingId: x.listingId ? String(x.listingId) : null, status: x.status ? String(x.status) : null, building: x.building ? String(x.building) : null })
+    out.set(name.trim().toLowerCase(), { name, listingId: x.listingId ? String(x.listingId) : null, status: x.status ? String(x.status) : null, building: x.building ? String(x.building) : null, since: /^\d{4}-\d{2}$/.test(String(x.since || '')) ? String(x.since) : null })
   }
   return out
 }

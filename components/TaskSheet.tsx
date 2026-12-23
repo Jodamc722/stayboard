@@ -11,10 +11,11 @@ import type { RosterPerson } from '@/lib/dispatch-rules'
 
 const NAVY = '#0A175F'
 export type SheetTask = { id: string; unit: string; name: string; kind: string; date: string; time?: string | null; done: boolean; started: boolean
-  listingId?: string | null; assigneeIds: number[]; assignees: string[]; reportUrl?: string | null }
+  listingId?: string | null; assigneeIds: number[]; assignees: string[]; reportUrl?: string | null; note?: string }
 export type SheetUndo = { taskId: string; date: string; assigneeIds: number[]; time?: string }
 
-export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift: string[]; today: string; onClose: () => void; onSaved: (text: string, undo: SheetUndo | null) => void }) {
+/** `remove` (the /ops preview only): an extra row of remove actions under Save (Unassign, Cancel task). Others pass nothing. */
+export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift: string[]; today: string; onClose: () => void; onSaved: (text: string, undo: SheetUndo | null) => void; remove?: React.ReactNode }) {
   const t = p.task
   const [ids, setIds] = useState<number[]>(t.assigneeIds)
   const [date, setDate] = useState(t.date)
@@ -34,21 +35,34 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
   const toggle = (id: number) => setIds(cur => cur.includes(id) ? cur.filter(x => x !== id) : cur.length >= 3 ? cur : [...cur, id])
   const changed = date !== t.date || time !== hhmm(t.time) || ids.length !== t.assigneeIds.length || ids.some(x => !t.assigneeIds.includes(x))
   const status = t.done ? 'Done' : t.started ? 'In progress' : 'Not started'
+  // ROW NOTE (team feedback via Jon 12-21: "add a note in the schedule"): same NOTE the Scheduler writes onto the
+  // Breezeway task (/api/schedule/note, schedule edit), shown on the Today row. Saved straight away, not staged.
+  const [note, setNote] = useState('')
+  const [noteNow, setNoteNow] = useState(t.note || '')
+  const [noteBusy, setNoteBusy] = useState(false)
+  const addNote = async () => {
+    const n = note.trim(); if (!n) return
+    setNoteBusy(true); setMsg(null)
+    try {
+      const r = await fetch('/api/schedule/note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: t.id, note: n }) })
+      const j = await r.json().catch(() => null)
+      if (!r.ok || !j?.ok) { setMsg({ text: String(j?.error || 'Could not add the note'), error: true }); return }
+      setNoteNow(n); setNote('')
+    } finally { setNoteBusy(false) }
+  }
   const nameOf = (id: number) => p.roster.find(r => r.id === id)?.name || ''
 
   const save = async (confirm: boolean) => {
     setBusy(true); setMsg(null)
     try {
-      const firstOnClean = isDepartureClean(t) && !t.assigneeIds.length && ids.length > 0 && date === t.date && time === hhmm(t.time) && t.listingId
-      const r = firstOnClean
-        ? await fetch('/api/schedule/assign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [{ listingId: t.listingId, date: t.date, taskId: t.id, assigneeIds: ids }] }) })
-        : await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: t.id, assigneeIds: ids, ...(date !== t.date ? { date } : {}), ...(time && time !== hhmm(t.time) ? { time } : {}), confirm }) })
+      // RETHINK PIECE 2 (Jon 12-18, one save model): every change is staged; Push on the desk sends it to Breezeway.
+      const r = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: t.id, assigneeIds: ids, ...(date !== t.date ? { date } : {}), ...(time && time !== hhmm(t.time) ? { time } : {}), confirm }) })
       const j = await r.json().catch(() => null)
       if (r.status === 409 && j?.needsConfirm) { setMsg({ text: 'Check: ' + j.reason, confirm: true }); return }
-      const err = !r.ok || !j || j.ok === false || (firstOnClean && !j.pushed) ? (j?.reason || j?.error || j?.results?.[0]?.error || 'Breezeway did not answer') : null
+      const err = !r.ok || !j || j.ok === false ? (j?.reason || j?.error || 'Could not save the change') : null
       if (err) { setMsg({ text: String(err), error: true }); return }
       const who = ids.length ? ids.map(nameOf).filter(Boolean).join(', ') : 'To assign'
-      p.onSaved(`${t.unit} → ${who} · sent to Breezeway`, firstOnClean ? { taskId: t.id, date: t.date, assigneeIds: [] } : j.undo || null)
+      p.onSaved(j.staged === false ? `${t.unit} is back as Breezeway has it` : `${t.unit} → ${who} · staged, Push to send`, j.undo || null)
     } catch (e: any) { setMsg({ text: String(e?.message || e).slice(0, 140), error: true }) }
     finally { setBusy(false) }
   }
@@ -96,6 +110,16 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
             {dayLocked && !t.done && <p className="col-span-2 text-[11.5px] text-[#6D7480]">{isDepartureClean(t) ? 'A departure clean stays on its checkout day.' : 'It has started, so it stays on its day.'}</p>}
           </section>
 
+          <section>
+            <h3 className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-[#6D7480]">Note</h3>
+            {noteNow ? <p className="mb-1.5 rounded-lg bg-[#F3EADB] px-2.5 py-1.5 text-[12.5px] text-ink">{noteNow}</p> : null}
+            <div className="flex gap-2">
+              <input value={note} onChange={e => setNote(e.target.value.slice(0, 300))} onKeyDown={e => { if (e.key === 'Enter') addNote() }} placeholder="e.g. Unit already clean, task removed" className="h-9 min-w-0 flex-1 rounded-lg border border-line px-2 text-[13px]" />
+              <button disabled={!note.trim() || noteBusy} onClick={addNote} className="h-9 shrink-0 rounded-lg border px-3 text-[12.5px] font-semibold disabled:opacity-40" style={{ borderColor: NAVY, color: NAVY }}>{noteBusy ? 'Adding…' : 'Add note'}</button>
+            </div>
+            <p className="mt-1 text-[11px] text-[#6D7480]">Goes on the Breezeway task now, so the cleaner sees it too. No door codes.</p>
+          </section>
+
           {msg && <div className={'rounded-lg px-3 py-2 text-[12.5px] ' + (msg.error ? 'border border-[#B42318]/40 text-[#B42318]' : 'bg-[#F3EADB] text-ink')}>{msg.text}
             {msg.confirm && <button onClick={() => save(true)} className="ml-2 font-semibold underline" style={{ color: NAVY }}>Save anyway</button>}</div>}
 
@@ -103,6 +127,7 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
             <button disabled={!changed || busy || t.done} onClick={() => save(false)} className="h-10 flex-1 rounded-lg text-[13.5px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>{busy ? 'Saving…' : 'Save'}</button>
             <a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-1 rounded-lg border px-3 text-[13px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Open in Breezeway <ExternalLink size={13} /></a>
           </div>
+          {p.remove ? <div className="border-t border-line pt-3">{p.remove}</div> : null}
           {/* Breezeway report pages are public and HK/inspection ones can carry door-code answers (Vic 12-17): maintenance only. */}
           {t.reportUrl && t.kind === 'maintenance' && <a href={t.reportUrl} target="_blank" rel="noreferrer" className="block text-[12px] text-[#6D7480] underline">Report</a>}
         </div>

@@ -18,6 +18,8 @@ import { ymdET } from '@/lib/team-schedule'
 import { loadCallsDesk } from '@/lib/call-desk'
 import { billingRange, type BillingTask } from '@/lib/billing'
 import { rollupBuilding } from '@/lib/optimize-score'
+import { getSetting } from '@/lib/app-settings'
+import { RESERVATION_EMAILS_KEY, mergeProperties, portalIds } from '@/lib/reservation-emails'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,7 +28,7 @@ export type FdArrival = {
   reservationId: string; guest: string; unit: string; building: string; listingId: string
   checkIn: string; checkOut: string; nights: number; channel: string; value: number; phone: string
   tier: string; mandatory: boolean
-  notice: null | { id: string; sent: boolean; sentBy: string; sentAt: string | null; form: boolean; propertyId: string }
+  notice: null | { id: string; sent: boolean; sentBy: string; sentAt: string | null; form: boolean; propertyId: string; portal: boolean }
   call: { due: boolean; done: boolean; outcome: string; attempts: number; by: string; at: string; claimedBy: string }
   ready: boolean
 }
@@ -86,10 +88,11 @@ export async function GET(req: NextRequest) {
     const checklistP: Promise<FdCheck[]> = slim ? Promise.resolve([]) : import('@/lib/daily-checklist').then(m => m.todayList())
       .then(t => t.rows.filter(r => !r.owner_role || /front ?desk|guest|cs/i.test(r.owner_role)).map(r => ({ id: r.id, title: r.title, by_time: r.by_time, owner_role: r.owner_role, link: r.link, done: r.done, late: r.late, in_minutes: r.in_minutes, done_by: r.done_by })))
       .catch(() => [])   // the checklist is optional here
-    const [desk, noticesRead, weekBilling] = await Promise.all([
+    const [desk, noticesRead, weekBilling, portals] = await Promise.all([
       loadCallsDesk(db, today, date, { dayOnly: slim }),
       db.from('reservation_notices').select('id,property_id,listing_id,unit_no,guest_name,arrival_date,reservation_id,sent_at,sent_by,doc_path,deleted_at').eq('arrival_date', date).is('deleted_at', null).limit(500),
       slim ? Promise.resolve(noBilling()) : billingRange(sundayOf(today), today).catch(noBilling),
+      getSetting<any>(RESERVATION_EMAILS_KEY, null).catch(() => null).then(v => portalIds(mergeProperties(v))),
     ])
 
     // ── notices by reservation, then by listing, so a hand-made notice still lands on its card ──
@@ -100,7 +103,7 @@ export async function GET(req: NextRequest) {
     // ── the arrivals: the calls engine already knows every arrival on this day ──
     const arrivals: FdArrival[] = desk.rows.filter(r => r.check_in === date).map(r => {
       const n = byRes[r.id] || byListing[r.listingId] || null
-      const notice = n ? { id: str(n.id), sent: !!n.sent_at, sentBy: first(n.sent_by), sentAt: n.sent_at || null, form: !!n.doc_path || /elser/i.test(str(n.property_id)), propertyId: str(n.property_id) } : null
+      const notice = n ? { id: str(n.id), sent: !!n.sent_at, sentBy: first(n.sent_by), sentAt: n.sent_at || null, form: !!n.doc_path || /elser/i.test(str(n.property_id)), propertyId: str(n.property_id), portal: portals.has(str(n.property_id)) } : null
       const call = { due: !!r.due, done: !!r.done, outcome: str(r.outcome), attempts: Number(r.attempts) || 0, by: first(r.calledBy), at: str(r.calledAt), claimedBy: first(r.claimedBy) }
       return {
         reservationId: r.id, guest: r.guest, unit: r.listing, building: rollupBuilding(r.building, r.listing) || r.building || 'Other', listingId: r.listingId,

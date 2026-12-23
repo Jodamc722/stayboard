@@ -11,6 +11,9 @@ import { loadContactHistory } from '@/lib/reservation-contact'
 import { StayPanel } from '@/components/StayPanel'
 import { GuestProfilePanel } from '@/components/GuestProfilePanel'
 import { plainText } from '@/lib/message-text'
+import { getSetting } from '@/lib/app-settings'
+import { RESERVATION_EMAILS_KEY, mergeProperties, portalIds } from '@/lib/reservation-emails'
+import { portalTask, TASK_LABEL, type PortalTask } from '@/lib/portal-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,12 +58,15 @@ export default async function ReservationDetail({ params }: { params: { id: stri
     try {
       const { data } = await supabase
         .from('reservation_notices')
-        .select('id, property_id, unit_no, arrival_date, sent_at, sent_by, doc_name, created_at')
+        .select('*')
         .eq('reservation_id', params.id)
         .is('deleted_at', null)
         .order('created_at', { ascending: false })
         .limit(1)
-      return Array.isArray(data) && data.length ? data[0] : null
+      const n: any = Array.isArray(data) && data.length ? data[0] : null
+      if (!n) return null
+      const portal = portalIds(mergeProperties(await getSetting<any>(RESERVATION_EMAILS_KEY, null).catch(() => null))).has(String(n.property_id))
+      return { ...n, portalTask: portal ? portalTask(n) : null }
     } catch { return null }
   }
 
@@ -145,7 +151,7 @@ export default async function ReservationDetail({ params }: { params: { id: stri
           {notice ? (
             notice.sent_at ? (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
-                <div className="font-semibold">✓ Sent {fmt(notice.sent_at)}{notice.sent_by ? ' by ' + notice.sent_by : ''}</div>
+                <div className="font-semibold">{notice.portalTask ? (notice.sent_by === 'PAST' ? 'Stay over, never marked registered' : notice.portal_registered?.removed ? '✓ Removed from the building portal' : '✓ Registered in the building portal') : '✓ Sent'} {fmt(notice.sent_at)}{notice.sent_by ? ' by ' + notice.sent_by : ''}</div>
                 <div className="text-xs mt-0.5 text-emerald-700">
                   {String(notice.property_id || '').toUpperCase()} {notice.unit_no}
                   {notice.doc_name ? ' · registration form filed' : ''}
@@ -153,7 +159,7 @@ export default async function ReservationDetail({ params }: { params: { id: stri
               </div>
             ) : (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
-                <div className="font-semibold">Not sent yet</div>
+                <div className="font-semibold">{notice.portalTask ? TASK_LABEL[notice.portalTask as PortalTask] : 'Not sent yet'}</div>
                 <div className="text-xs mt-0.5">
                   Arriving {fmt(notice.arrival_date)} · {String(notice.property_id || '').toUpperCase()} {notice.unit_no}
                 </div>

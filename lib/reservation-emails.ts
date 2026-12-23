@@ -18,6 +18,11 @@ export type SendTiming =
   | 'arrival-day'   // file it on the day the guest arrives (Elser)
   | 'on-booking'    // file it as soon as the booking appears, and send straight away
 
+// HOW a building is told. 'email' is the letter this file was built for. 'portal' means the building
+// takes registrations on its own website (Icon Brickell Tower 3, from Dec 2026): nothing is emailed or
+// drafted, and the notice becomes a step the desk completes there. See lib/portal-rules.ts.
+export type TellBy = 'email' | 'portal'
+
 export type PropertyEmail = {
   id: string            // stable slug — never change one, the stored blob keys off it
   name: string          // what a human calls the building
@@ -45,6 +50,9 @@ export type PropertyEmail = {
   // filename in their inbox and has to recognise it as the document they asked us for. Same tokens
   // as the subject line. '.pdf' is added automatically; slashes are stripped.
   docName: string
+  tellBy: TellBy
+  portalUrl: string     // portal buildings: where the desk registers the guest. https only; '' until known
+  portalLogin?: string  // portal buildings: which login to use and where its password is kept. Never the password itself
 }
 
 export const RESERVATION_EMAILS_KEY = 'reservation_emails'
@@ -111,6 +119,13 @@ export const ELEVEN_BODY = [
   'Attachment: Signed Tenant Authorization Form',
 ].join('\n')
 
+// What goes in the notes box of a building's portal. Same tokens as an email body.
+export const PORTAL_NOTES = [
+  'Managed by Stay Hospitality, 24/7 line {{agent_phone}}',
+  'Adults: {{adults}}[[, children: {{children}}]]',
+  'ETA: {{eta}}',
+].join('\n')
+
 const STAY_CC = 'jon@stay-hospitality.com,micaela@stay-hospitality.com,ryan@stay-hospitality.com,karla.stayhospitality@gmail.com'
 
 // Shipped defaults. Elser is seeded LIVE from the values the building already receives, so the
@@ -124,7 +139,7 @@ export const DEFAULT_PROPERTIES: PropertyEmail[] = [
     to: 'guestservices@theelserhotel.com,frontofficemanagers@theelserhotel.com',
     cc: STAY_CC,
     subject: DEFAULT_SUBJECT, body: ELSER_BODY,
-    leadHours: 2, timing: 'arrival-day', autoCreate: true, autoBuildForm: true, attachPdf: true, folder: 'Elser/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME,
+    leadHours: 2, timing: 'arrival-day', autoCreate: true, autoBuildForm: true, attachPdf: true, folder: 'Elser/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME, tellBy: 'email', portalUrl: '',
   },
   {
     id: 'salato', name: 'Salato', enabled: false,
@@ -132,14 +147,14 @@ export const DEFAULT_PROPERTIES: PropertyEmail[] = [
     to: '', cc: STAY_CC,
     subject: DEFAULT_SUBJECT, body: STANDARD_BODY,
     leadHours: 2, timing: 'on-booking', autoCreate: true, autoBuildForm: false, attachPdf: false, folder: 'Salato/Reservations',
-    extraLines: 'Front desk board: {{share_link}}', docName: DEFAULT_DOC_NAME,
+    extraLines: 'Front desk board: {{share_link}}', docName: DEFAULT_DOC_NAME, tellBy: 'email', portalUrl: '',
   },
   {
     id: 'amrit', name: 'Amrit', enabled: false,
     match: ['amrit'],
     to: '', cc: STAY_CC,
     subject: DEFAULT_SUBJECT, body: STANDARD_BODY,
-    leadHours: 2, timing: 'arrival-day', autoCreate: true, autoBuildForm: false, attachPdf: false, folder: 'Amrit/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME,
+    leadHours: 2, timing: 'arrival-day', autoCreate: true, autoBuildForm: false, attachPdf: false, folder: 'Amrit/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME, tellBy: 'email', portalUrl: '',
   },
   {
     // NOMAD (Jon, 2026-10-02): FirstService Residential's desk, admin and manager all get every
@@ -149,7 +164,7 @@ export const DEFAULT_PROPERTIES: PropertyEmail[] = [
     to: 'nomadfdr@fsresidential.com,NomadAdmin@fsresidential.com,NomadMgr@fsresidential.com', cc: STAY_CC,
     subject: DEFAULT_SUBJECT, body: STANDARD_BODY,
     leadHours: 2, timing: 'on-booking', autoCreate: true, autoBuildForm: true, attachPdf: true, folder: 'Nomad/Reservations', extraLines: '',
-    docName: 'Guest Check-In Acknowledgment Form - {{guest_name}} - {{unit_no}}',
+    docName: 'Guest Check-In Acknowledgment Form - {{guest_name}} - {{unit_no}}', tellBy: 'email', portalUrl: '',
   },
   {
     // E11EVEN Club Hotel & Residences (Jon, 2026-11-12). Ships ON so notices file and forms build,
@@ -160,16 +175,41 @@ export const DEFAULT_PROPERTIES: PropertyEmail[] = [
     to: '', cc: STAY_CC,
     subject: ELEVEN_SUBJECT, body: ELEVEN_BODY,
     leadHours: 2, timing: 'on-booking', autoCreate: true, autoBuildForm: true, attachPdf: true, folder: 'E11EVEN/Reservations', extraLines: '',
-    docName: 'Tenant Authorization Form - {{guest_name}} - {{unit_no}}',
+    docName: 'Tenant Authorization Form - {{guest_name}} - {{unit_no}}', tellBy: 'email', portalUrl: '',
   },
   {
     id: 'district225', name: 'District 225', enabled: false,
     match: ['district 225', 'district225', 'dist 225'],
     to: '', cc: STAY_CC,
     subject: DEFAULT_SUBJECT, body: STANDARD_BODY,
-    leadHours: 2, timing: 'on-booking', autoCreate: true, autoBuildForm: false, attachPdf: false, folder: 'District 225/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME,
+    leadHours: 2, timing: 'on-booking', autoCreate: true, autoBuildForm: false, attachPdf: false, folder: 'District 225/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME, tellBy: 'email', portalUrl: '',
+  },
+  {
+    // ICON BRICKELL TOWER 3 (Jon, 2026-12-21). The association stopped taking check-in emails: every
+    // guest is registered on its short-term rental portal and the front desk is told from there. No
+    // address on purpose. The portal link is typed in Settings. A day of lead, because an unregistered
+    // guest is held at the desk.
+    id: 'icon', name: 'Icon Brickell', enabled: true,
+    match: ['icon brickell', 'iconbrickell'],
+    to: '', cc: '', subject: DEFAULT_SUBJECT, body: PORTAL_NOTES,
+    leadHours: 24, timing: 'on-booking', autoCreate: true, autoBuildForm: false, attachPdf: false, folder: 'Icon Brickell/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME,
+    tellBy: 'portal', portalUrl: '',
   },
 ]
+
+/** A portal link the desk can be sent to: https, or nothing. */
+export function cleanPortalUrl(v: any): string {
+  const s = String(v ?? '').trim().slice(0, 500)
+  if (!s) return ''
+  try { const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : 'https://' + s); return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && !u.password ? u.toString() : '' } catch { return '' }
+}
+
+export const isPortal = (p?: { tellBy?: string } | null): boolean => !!p && p.tellBy === 'portal'
+
+/** The ids of the buildings nobody emails: every email sweep leaves these alone. */
+export function portalIds(props: PropertyEmail[]): Set<string> {
+  return new Set(props.filter(isPortal).map(p => p.id))
+}
 
 function str(v: any, fallback: string, max = 8000): string {
   return typeof v === 'string' ? v.slice(0, max) : fallback
@@ -183,7 +223,7 @@ function mergeOne(stored: any, base?: PropertyEmail): PropertyEmail {
   const b: PropertyEmail = base || {
     id: '', name: '', enabled: false, match: [], to: '', cc: STAY_CC,
     subject: DEFAULT_SUBJECT, body: STANDARD_BODY, leadHours: 2, timing: 'arrival-day', autoCreate: true, autoBuildForm: false,
-    attachPdf: false, folder: '', extraLines: '', docName: DEFAULT_DOC_NAME,
+    attachPdf: false, folder: '', extraLines: '', docName: DEFAULT_DOC_NAME, tellBy: 'email', portalUrl: '',
   }
   const s = (stored && typeof stored === 'object') ? stored : {}
   const name = str(s.name, b.name, 80)
@@ -208,6 +248,9 @@ function mergeOne(stored: any, base?: PropertyEmail): PropertyEmail {
     folder: str(s.folder, b.folder, 200),
     extraLines: str(s.extraLines, b.extraLines, 2000),
     docName: str(s.docName, b.docName || DEFAULT_DOC_NAME, 200),
+    tellBy: (s.tellBy === 'portal' || s.tellBy === 'email') ? s.tellBy : b.tellBy,
+    portalUrl: typeof s.portalUrl === 'string' ? cleanPortalUrl(s.portalUrl) : b.portalUrl,
+    portalLogin: str(s.portalLogin, b.portalLogin || '', 200).trim(),
   }
 }
 
@@ -316,6 +359,11 @@ export function matchesProperty(p: PropertyEmail, listing: { building?: any; nic
  */
 export function configProblems(p: PropertyEmail): string[] {
   const out: string[] = []
+  if (isPortal(p)) {
+    if (!p.portalUrl) out.push('no portal link yet')
+    if (!p.match.length) out.push('no listing keywords — it will never match a reservation')
+    return out
+  }
   if (!p.to.trim()) out.push('no recipient — add at least one To address')
   if (!p.match.length) out.push('no listing keywords — it will never match a reservation')
   if (!p.subject.trim()) out.push('empty subject')

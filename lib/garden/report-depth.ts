@@ -5,7 +5,7 @@
 // Everything is counted night by night per room from lib/garden/segments (a stay crossing the edge of
 // the period, or sitting in rooms on both sides, is split), so the three columns always add up.
 import 'server-only'
-import { loadStays, narrow, leadDays, filterActive, type Scope, type SegRoom, type SegStay, type StayFilter, SEGMENT_LABEL, roomNights, partNights } from './segments'
+import { loadStays, narrow, leadDays, filterActive, type Scope, type SegRoom, type SegStay, type StayFilter, SEGMENT_LABEL, roomNights, partNights, sellableRooms } from './segments'
 import { channelName } from './revenue'
 
 const DAY = 86400000
@@ -35,7 +35,7 @@ function summary(all: { rooms: SegRoom[]; stays: SegStay[] }, scope: Scope, from
     if (x.checkIn >= from && x.checkIn <= to) arrivals++
     if ((x.balance || 0) > 0) { owed += x.balance || 0; owedN++ }
   }
-  return { scope, label: SEGMENT_LABEL[scope], rooms: R.length, blocked: R.filter(r => r.blocked).length, days, ...line(a, R.length, days), rent: r0(rent), fees: r0(fees), other: r0(other), otherPct: rent ? r1((other / rent) * 100) : null, feePct: rent ? r1((fees / rent) * 100) : null, adrRent: a.nights ? r0(rent / a.nights) : null, adrAll: a.nights ? r0((rent + fees) / a.nights) : null, revparAll: R.length && days ? r0((rent + fees) / (R.length * days)) : null, arrivals, cancelled, cancelRate: a.stays + cancelled ? r0((cancelled / (a.stays + cancelled)) * 100) : 0, lostRevenue: r0(lost), owed: r0(owed), owedStays: owedN, avgStay: a.stays ? r1(losSum / a.stays) : null, oneNightPct: a.stays ? r0((one / a.stays) * 100) : null, weekPlusPct: a.stays ? r0((week / a.stays) * 100) : null }
+  return { scope, label: SEGMENT_LABEL[scope], rooms: R.length, blocked: R.filter(r => r.blocked).length, days, ...line(a, sellableRooms(R), days), rent: r0(rent), fees: r0(fees), other: r0(other), otherPct: rent ? r1((other / rent) * 100) : null, feePct: rent ? r1((fees / rent) * 100) : null, adrRent: a.nights ? r0(rent / a.nights) : null, adrAll: a.nights ? r0((rent + fees) / a.nights) : null, revparAll: sellableRooms(R) && days ? r0((rent + fees) / (sellableRooms(R) * days)) : null, arrivals, cancelled, cancelRate: a.stays + cancelled ? r0((cancelled / (a.stays + cancelled)) * 100) : 0, lostRevenue: r0(lost), owed: r0(owed), owedStays: owedN, avgStay: a.stays ? r1(losSum / a.stays) : null, oneNightPct: a.stays ? r0((one / a.stays) * 100) : null, weekPlusPct: a.stays ? r0((week / a.stays) * 100) : null }
 }
 
 export async function gardenDepth(from: string, to: string, scope: Scope = 'all', filter?: StayFilter | null) {

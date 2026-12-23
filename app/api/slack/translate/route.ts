@@ -140,6 +140,19 @@ async function handle(body: any, ev: any): Promise<void> {
     const r = await call('chat.postMessage', { channel, thread_ts: threadTs, text: kept.restore(out.text), unfurl_links: false, unfurl_media: false })
     posted = r && r.ok ? { ok: true } : { ok: false, error: String((r && r.error) || 'unknown') }
   }
+  // DOOR-CODE NUDGE, thread half (Jon 2026-12-23; moved here from the @Eve webhook with the translating): a code
+  // request translated in an ops room gets one more line, posted by Eve, who owns the door-code rules.
+  try {
+    const { inNudgeRoom, isCodeRequest, THREAD_LINE } = await import('@/lib/eve/code-nudge-rules')
+    if (posted.ok && out && isCodeRequest(source)) {
+      const { nudgeOn, nudgeRooms } = await import('@/lib/eve/code-nudge')
+      if (await nudgeOn() && inNudgeRoom(channel, await nudgeRooms())) {
+        const { slackApi } = await import('@/lib/slack')
+        const n = await slackApi('chat.postMessage', { channel, thread_ts: threadTs, text: THREAD_LINE, unfurl_links: false, unfurl_media: false })
+        await recordRun({ name: 'code-nudge', ok: !!(n && n.ok), itemCount: n && n.ok ? 1 : 0, detail: { rule: 'thread', channel, ts: String(ev.ts || ''), user: String(ev.user || ''), via: '@Translate' }, error: n && n.ok ? null : 'Slack post failed: ' + String((n && n.error) || 'unknown') })
+      }
+    }
+  } catch (e: any) { console.error('[slack-translate] code nudge', String(e?.message || e).slice(0, 200)) }
   // THE RECEIPT, the same 'slack-translate' row the Health page already reads. Never the message text.
   await recordRun({
     name: 'slack-translate', ok: posted.ok && !(out && out.fallback), itemCount: out && posted.ok ? 1 : 0, ms: Date.now() - t0,

@@ -374,7 +374,7 @@ const BASIS: Record<Dept, string> = {
  * The labor P&L for a window. `market` filters the WORK (tasks, checkouts) by the unit's market
  * and the PEOPLE by where their work happened, exactly as the market tabs expect.
  */
-export async function laborEconomics(opts: { from: string; to: string; market?: string }): Promise<LaborEcon> {
+export async function laborEconomics(opts: { from: string; to: string; market?: string; fast?: boolean }): Promise<LaborEcon> {
   const from = opts.from
   const to = opts.to
   const market = String(opts.market || 'all').toLowerCase()
@@ -427,7 +427,9 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     pageAll((a, b) => sb.from('guesty_listings').select('id,nickname,title,building,address_city,bedrooms,listingFee:raw->prices->>cleaningFee').order('id', { ascending: true }).range(a, b)),
     // Audited: a week Homebase failed to return is RECORDED, never silently empty. If any week is
     // missing, every payroll-derived number below is suspect and payrollAudit.complete says so.
-    getTimecardsAudited(from, to).catch((): TimecardAudit => ({ cards: [] as Timecard[], weeks: 0, failedWeeks: ['all'], complete: false })),
+    // fast (pages a person waits on, e.g. the desk Dashboard's maintenance card): one try per week, no 429 backoff.
+    // Crons and payroll reports leave it off and keep the patient retries.
+    getTimecardsAudited(from, to, opts.fast ? { fast: true, shared: true, deadlineMs: 8_000 } : {}).catch((): TimecardAudit => ({ cards: [] as Timecard[], weeks: 0, failedWeeks: ['all'], complete: false })),
   ])
   const timecards = tcAudit.cards
   // AS OF THE WINDOW'S FIRST DAY: a building that came in house after it (Capri and Lucerne,

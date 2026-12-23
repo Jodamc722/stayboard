@@ -26,7 +26,7 @@ export function CsReviewQueue() {
         <Pill tone={tab === 'held' ? 'brand' : 'amber'} onClick={() => setTab('held')}>Flag or Deny {held.length}</Pill>
       </LeanHead>
       {!loaded ? <LeanEmpty>Loading…</LeanEmpty>
-        : !ready ? <LeanEmpty>The CS review table is not set up yet (migration 197).</LeanEmpty>
+        : !ready ? <LeanEmpty>The CS review table is not set up yet (migration 198).</LeanEmpty>
         : !list.length ? <LeanEmpty>Nothing waiting.</LeanEmpty>
         : (
           <ul className="divide-y divide-line/60 rounded-2xl border border-line bg-white">

@@ -12,7 +12,7 @@ import {
   Mail, Loader2, Check, AlertTriangle, Save, ChevronDown, ChevronRight, Eye, Plus, Trash2, Paperclip,
 } from 'lucide-react'
 import {
-  EMAIL_TOKENS, DEFAULT_SUBJECT, DEFAULT_DOC_NAME, STANDARD_BODY, configProblems, type PropertyEmail,
+  EMAIL_TOKENS, DEFAULT_SUBJECT, DEFAULT_DOC_NAME, PORTAL_NOTES, STANDARD_BODY, configProblems, isPortal, type PropertyEmail, type TellBy,
 } from '@/lib/reservation-emails'
 
 type Counts = Record<string, { units: number; sample: string[] }>
@@ -63,7 +63,9 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
       const j = await r.json(); if (!r.ok) throw new Error((j && j.error) || 'Could not save.')
       const list: PropertyEmail[] = Array.isArray(j.properties) ? j.properties : props
       setProps(list); setSaved(JSON.stringify(list))
-      setMsg('Saved. Drafts build from these settings from here on.')
+      const lost = props.find(p => isPortal(p) && p.portalUrl.trim() && !list.find(x => x.id === p.id)?.portalUrl)
+      if (lost) setErr('Saved, but not the ' + lost.name + ' portal link: it has to be a web address starting with https.')
+      else setMsg('Saved. Notices build from these settings from here on.')
     } catch (e: any) { setErr(e.message || String(e)) } finally { setBusy(false) }
   }
 
@@ -85,7 +87,7 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
       id, name, enabled: false, match: [name.toLowerCase()], to: '', cc: '',
       subject: DEFAULT_SUBJECT, body: STANDARD_BODY, leadHours: 2, timing: 'arrival-day',
       autoCreate: true, autoBuildForm: false, attachPdf: false,
-      folder: name + '/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME,
+      folder: name + '/Reservations', extraLines: '', docName: DEFAULT_DOC_NAME, tellBy: 'email', portalUrl: '',
     }]))
     setOpen(id)
   }
@@ -133,6 +135,7 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                       <Paperclip size={10} /> PDF
                     </span>
                   )}
+                  {isPortal(p) && <span className="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-violet-50 text-violet-700" title="Registered on the building's own portal. Nothing is emailed.">Portal</span>}
                   <span className="text-[12px] text-muted" title={c.sample.join(', ')}>
                     {c.units} unit{c.units === 1 ? '' : 's'}
                   </span>
@@ -147,7 +150,35 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
 
                 {isOpen && (
                   <div className="p-3 space-y-3 border-t border-line">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <span className={label}>How they are told</span>
+                        <select value={p.tellBy} disabled={!isOwner} className={field}
+                          onChange={e => {
+                            const tellBy = e.target.value as TellBy
+                            // The box means something else in each mode, so an untouched default swaps with it.
+                            const body = tellBy === 'portal' ? PORTAL_NOTES : p.body === PORTAL_NOTES ? STANDARD_BODY : p.body
+                            patch(p.id, { tellBy, body, ...(tellBy === 'portal' ? { attachPdf: false, autoBuildForm: false } : {}) })
+                          }}>
+                          <option value="email">We email the front desk</option>
+                          <option value="portal">We register them on the building&apos;s portal</option>
+                        </select>
+                      </div>
+                      {isPortal(p) && (
+                        <div className="sm:col-span-2">
+                          <span className={label}>Portal link</span>
+                          <input value={p.portalUrl} disabled={!isOwner} placeholder="https://"
+                            onChange={e => patch(p.id, { portalUrl: e.target.value })} className={field} />
+                          <span className="text-[11px] text-muted mt-1 block">Opens from every notice for this building. Must start with https. Never put a password here.</span>
+                          <span className={label + ' mt-3 block'}>Where the login is</span>
+                          <input value={p.portalLogin || ''} disabled={!isOwner} maxLength={200} placeholder="Which account to use, and where its password is kept"
+                            onChange={e => patch(p.id, { portalLogin: e.target.value })} className={field} />
+                          <span className="text-[11px] text-muted mt-1 block">Shown to the team above the portal button. Say where the password is kept, never the password itself.</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {!isPortal(p) && <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <span className={label}>To</span>
                         <input value={p.to} disabled={!isOwner} placeholder="frontdesk@building.com, manager@building.com"
@@ -158,7 +189,7 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                         <input value={p.cc} disabled={!isOwner}
                           onChange={e => patch(p.id, { cc: e.target.value })} className={field} />
                       </div>
-                    </div>
+                    </div>}
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
@@ -189,8 +220,8 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                         <span className={label}>Document folder</span>
                         <input value={p.folder} disabled={!isOwner}
                           onChange={e => patch(p.id, { folder: e.target.value })} className={field} />
-                        <label className="mt-2 inline-flex items-center gap-1.5 text-[12px] text-ink cursor-pointer">
-                          <input type="checkbox" checked={p.attachPdf} disabled={!isOwner}
+                        <label className={'mt-2 inline-flex items-center gap-1.5 text-[12px] cursor-pointer ' + (isPortal(p) ? 'text-muted' : 'text-ink')}>
+                          <input type="checkbox" checked={p.attachPdf} disabled={!isOwner || isPortal(p)}
                             onChange={e => patch(p.id, { attachPdf: e.target.checked })} />
                           Attach registration form
                         </label>
@@ -207,11 +238,11 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                       </div>
                     </div>
 
-                    <div>
+                    {!isPortal(p) && <div>
                       <span className={label}>Subject</span>
                       <input value={p.subject} disabled={!isOwner}
                         onChange={e => patch(p.id, { subject: e.target.value })} className={field} />
-                    </div>
+                    </div>}
 
                     {/* Only shown where a form actually rides along — a filename for a building
                         that never attaches anything is a setting with nothing behind it. */}
@@ -229,8 +260,8 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                     )}
 
                     <div>
-                      <span className={label}>Body</span>
-                      <textarea value={p.body} disabled={!isOwner} rows={12}
+                      <span className={label}>{isPortal(p) ? 'Notes to paste in the portal' : 'Body'}</span>
+                      <textarea value={p.body} disabled={!isOwner} rows={isPortal(p) ? 4 : 12}
                         onChange={e => patch(p.id, { body: e.target.value })}
                         className={field + ' font-mono text-[12px] leading-relaxed'} />
                     </div>
@@ -259,7 +290,7 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                         {previewing && previewFor === p.id ? <Loader2 size={13} className="animate-spin" /> : <Eye size={13} />} Preview with a real booking
                       </button>
                       {problems.length > 0 && <span className="text-[12px] text-amber-700">{problems.join(' · ')}</span>}
-                      {!(props.some(d => d.id === p.id && ['elser', 'salato', 'amrit', 'nomad', 'eleven', 'district225'].includes(d.id))) && (
+                      {!(props.some(d => d.id === p.id && ['elser', 'salato', 'amrit', 'nomad', 'eleven', 'district225', 'icon'].includes(d.id))) && (
                         <button onClick={() => setProps(list => list.filter(x => x.id !== p.id))} disabled={!isOwner}
                           className="ml-auto text-muted hover:text-rose-600 disabled:opacity-30" title="Remove this building"><Trash2 size={14} /></button>
                       )}
@@ -273,9 +304,9 @@ export function ReservationEmailsAdmin({ isOwner }: { isOwner: boolean }) {
                               Built from a real upcoming booking &mdash; {preview.guest} arriving {preview.checkIn}
                             </div>
                             <div className="px-3 py-2 text-[12px] space-y-0.5 border-b border-line">
-                              <div><strong>To:</strong> {preview.to || <span className="text-rose-600">nobody — add a recipient</span>}</div>
+                              {isPortal(p) ? <div className="text-muted">The notes for the portal. The guest, dates and phone are copied from the notice itself.</div> : <><div><strong>To:</strong> {preview.to || <span className="text-rose-600">nobody — add a recipient</span>}</div>
                               <div><strong>CC:</strong> {preview.cc}</div>
-                              <div><strong>Subject:</strong> {preview.subject}</div>
+                              <div><strong>Subject:</strong> {preview.subject}</div></>}
                               {preview.attach && <div><strong>Attach:</strong> Registration form (PDF)</div>}
                             </div>
                             <pre className="px-3 py-2 text-[12px] whitespace-pre-wrap font-sans text-ink">{preview.body}</pre>

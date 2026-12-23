@@ -34,7 +34,7 @@ import { requireLevel } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { loadListingAi } from '@/lib/listing-ai-server'
 import { presetByKey, NONE_PRESET, clampPreset, type EnhancePreset } from '@/lib/listing-ai'
-import sharp from 'sharp'
+import sharp, { type Metadata, type Sharp } from 'sharp'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -57,7 +57,7 @@ async function ensureBucket(sb: ReturnType<typeof supabaseAdmin>) {
 // invents pixels. Contrast uses sharp's linear(a, b) with the offset derived from the multiplier
 // so mid-tones hold (this reproduces the old 1.06 / -6 exactly). Warmth is a mild white-balance
 // shift: red up, blue down by the same fraction, which is why it never tints toward monochrome.
-function applyPreset(pipe: sharp.Sharp, p: EnhancePreset): sharp.Sharp {
+function applyPreset(pipe: Sharp, p: EnhancePreset): Sharp {
   let out = pipe
   if (p.brightness !== 1 || p.saturation !== 1) out = out.modulate({ brightness: p.brightness, saturation: p.saturation })
   // Contrast pivots on mid-grey (128): y = a·x + 128·(1 − a). The old offset −(a − 1)·100 pivoted at
@@ -115,7 +115,7 @@ function toneLut(gamma: number, lift: number): Uint8Array {
  *   detail   sharpening scaled to how soft the shot measures (low edge energy → a little more)
  * Every number stays inside the same hard caps the named presets obey.
  */
-async function autoPipeline(buf: Buffer, base: sharp.Sharp, strength = 1): Promise<{ pipe: sharp.Sharp; why: string }> {
+async function autoPipeline(buf: Buffer, base: Sharp, strength = 1): Promise<{ pipe: Sharp; why: string }> {
   const s = strength
   // A gentler run keeps a little more of the original's range.
   const lo = s < 0.8 ? 0.2 : 0.5, hi = 100 - lo
@@ -180,7 +180,7 @@ async function renderVersion(sb: ReturnType<typeof supabaseAdmin>, listingId: st
   if (turn) base = sharp(await base.toBuffer(), { failOn: 'none' }).rotate(turn)
   if (flip) base = base.flop()
   base = base.resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true })
-  let piped: sharp.Sharp, why = ''
+  let piped: Sharp, why = ''
   if (preset.key === 'none') piped = base
   else if (preset.key === 'auto') { try { const a = await autoPipeline(buf, base, strength); piped = a.pipe; why = a.why } catch { piped = applyPreset(base, preset) } }
   else piped = applyPreset(base, preset)
@@ -255,11 +255,11 @@ async function processOne(
   if (preset.key === 'none') return { _id: id, mirroredUrl, preset: 'none', presetName: 'None', bytesBefore: buf.length }
 
   // 2) ENHANCE with the chosen preset — deliberately gentle: real-estate honest, never fake-looking.
-  const meta = await sharp(buf, { failOn: 'none' }).metadata().catch(() => ({} as sharp.Metadata))
+  const meta = await sharp(buf, { failOn: 'none' }).metadata().catch(() => ({} as Metadata))
   const base = sharp(buf, { failOn: 'none' })
     .rotate()
     .resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true })
-  let piped: sharp.Sharp, autoWhy = ''
+  let piped: Sharp, autoWhy = ''
   if (preset.key === 'auto') {
     try { const a = await autoPipeline(buf, base, strength); piped = a.pipe; autoWhy = a.why } catch { piped = applyPreset(base, preset) }
   } else piped = applyPreset(base, preset)

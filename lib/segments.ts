@@ -37,7 +37,8 @@ const BUILDINGS: BuildingDef[] = [
   { label: 'Elser', market: 'Miami', lux: true, re: /\belser\b/ },
   { label: 'Nomad', market: 'Miami', lux: true, re: /\bnomad\b/ },
   { label: 'District 225', market: 'Miami', lux: true, re: /\bdistrict\s*-?\s*225\b|\bdist\s*-?\s*225\b|\bdistrict225\b/ },
-  { label: 'Park Towers', market: 'Miami', vendor: true, re: /\bpark\s*towers?\b|\bpt\b/ },
+  // In house since 2026-12-22 (Jon: "park towers is done in house right now").
+  { label: 'Park Towers', market: 'Miami', re: /\bpark\s*towers?\b|\bpt\b/ },
   { label: 'Miami House', market: 'Miami', re: /\bmiami\s*house\b/ },
   { label: 'Icon', market: 'Miami', re: /\bicon\b/ },
   // ── Broward ───────────────────────────────────────────────────────────────
@@ -202,6 +203,15 @@ export function marketKnown(building?: string | null, city?: string | null, name
   return null
 }
 
+/** A Breezeway home that is a BUILDING, not a Guesty unit ("17 West Property", "Eden Building", "Rustic Exterior": common areas,
+ *  pool, trash, weekly walks). Data check 12-21 (Dana): these tasks belonged to no market. Returns the known building and its
+ *  market, or null when the name is not a building we know (it never guesses a market). Callers use it only for homes with no
+ *  Guesty listing, and keep these tasks out of the departure KPI budget. */
+export function buildingHome(name?: string | null): { building: string; market: Market } | null {
+  const d = defFor(null, name)
+  return d ? { building: d.label, market: d.market } : null
+}
+
 /** Building first (a building sits in one market), then city, then Miami-Dade as the default. */
 export function marketOf(building?: string | null, city?: string | null, name?: string | null): Market {
   return marketKnown(building, city, name) || 'Miami'
@@ -240,3 +250,82 @@ export const KNOWN_BUILDINGS: { label: string; market: Market; lux: boolean; ven
 
 /** A Guesty listing kept for testing or as a placeholder: its nickname starts with "!" (Lighthouse revamp PR 0, 2026-12-10). */
 export const isTestListing = (nickname: unknown): boolean => /^\s*!/.test(String(nickname ?? ''))
+
+// ── OPS DESK DISPLAY LABELS (Mia live-data review 12-18, Pillar: Absolute clarity) ─────────────────────
+// Staff should see "Elser 4506", not the Guesty nickname, and "Guest issue: AC is leaking", not the raw Breezeway
+// title. Display only: ids, guards and pushes keep the raw strings.
+
+const SIZE = /^(\d+\s*(br|bd|ba|bed|beds|bath)s?|studio|stu|suite|loft|full|king|queen|penthouse|ph|apt|unit|luxury|spacious|cozy|modern|the|and|&|-|·|:)$/i
+const COMMON = /^(building|property|exterior|common|lobby)$/i
+
+/** The unit part alone: "4506", "405", "1418/2", "4", "Mango House". "Common areas" for building-wide homes. */
+export function unitOnly(unit?: string | null, building?: string | null): string {
+  const label = unitLabel(unit, building)
+  const disp = buildingDisplay(building, unit) || ''
+  let rest = disp && label.toLowerCase().startsWith(disp.toLowerCase()) ? label.slice(disp.length) : label
+  rest = rest.replace(/^[\s·:\-|]+/, '').replace(/\((full|do not assign)\)/ig, '').replace(/do not assign/ig, '').trim()
+  if (!rest) return disp ? 'Common areas' : label
+  const parts = rest.split('|').map(s => s.trim()).filter(Boolean)
+  for (const p of parts) {
+    const num = p.split(/[\s,]+/).find(w => /^\d+[A-Za-z]?(\/\d+)?$/.test(w) && !/^\d+\s*(br|bd|ba)$/i.test(w))
+    if (num) return num
+  }
+  const words = (parts[0] || rest).split(/[\s,]+/).filter(w => w && !SIZE.test(w) && !/^\d+(br|bd|ba)$/i.test(w))
+  if (!words.length || words.every(w => COMMON.test(w))) return 'Common areas'
+  return words.slice(0, 3).join(' ')
+}
+/** Building as people read it: "Pompano 906", "17 West", "Miami Rd 2023"; else the raw building. */
+export function deskBuilding(building?: string | null, unit?: string | null): string {
+  return buildingDisplay(building, unit) || String(building || unit || 'Other').trim() || 'Other'
+}
+/** Short unit with its building first: "Elser 4506", "17 West 405", "Pompano 906 · 4", "Oasis Mango House". */
+export function deskUnit(unit?: string | null, building?: string | null): string {
+  const b = buildingDisplay(building, unit)
+  const u = unitOnly(unit, building)
+  if (!b) return u
+  if (u === 'Common areas') return b + ' common areas'
+  return b + (/\d$/.test(b) && /^\d/.test(u) ? ' · ' : ' ') + u
+}
+
+const PREFIX: [RegExp, string][] = [
+  [/^guest\s*reported\s*\/?\s*glitch\s*[-:]?\s*/i, 'Guest issue: '],
+  [/^the guest has reported that\s*/i, 'Guest issue: '],
+  [/^guest\s*requested\s*[-:]\s*/i, 'Guest request: '],
+  [/^field\s*reported\s*priority\s*[\/\-:]\s*/i, 'Field issue: '],
+  [/^preventative maintenance task\s*[\/\-:]\s*/i, 'PM: '],
+]
+/** Clean a Breezeway task title for a row. Drops a trailing "— <same unit>", picks English in "ES || EN", cuts at a word. */
+export function deskTitle(name?: string | null, unit?: string | null, building?: string | null, max = 60): string {
+  let s = String(name || '').replace(/⚠.*$/, '').replace(/\s+/g, ' ').trim()
+  if (s.includes('||')) s = s.split('||').map(x => x.trim()).filter(Boolean).pop() || s
+  s = s.replace(/\s+HK$/i, '')
+  if (/^departure clean( checklist)?$/i.test(s)) return 'Departure clean'
+  if (/^arrival inspection$/i.test(s)) return 'Arrival inspection'
+  let pre = ''
+  for (const [re, w] of PREFIX) if (re.test(s)) { pre = w; s = s.replace(re, ''); break }
+  // "A/C filter change — Capri 111 - Studio": drop the unit repeated after a dash.
+  const b = (buildingDisplay(building, unit) || '').toLowerCase()
+  const u = unitOnly(unit, building).toLowerCase()
+  const w0 = String(unit || '').trim().split(/\s+/)[0]?.toLowerCase() || ''
+  s = s.replace(/\s+[—–]\s+(.+)$/, (m, tail: string) => { const t = tail.toLowerCase(); return (b && t.includes(b.split(' ')[0])) || (u && /\d/.test(u) && t.includes(u)) || (w0.length > 2 && t.includes(w0)) ? '' : m })
+  // "Onboarding Clean" → "Onboarding clean" (Mia 12-18): a short all-Title-Case title reads as a label, not a name.
+  if (/^[A-Z][a-z]+( [A-Z][a-z]+){1,3}$/.test(s) && !(b && s.toLowerCase().includes(b.split(' ')[0]))) s = s.charAt(0) + s.slice(1).toLowerCase()
+  s = s.replace(/^[\s\-/:]+/, '').trim()
+  if (pre) s = s.charAt(0).toUpperCase() + s.slice(1)
+  // Mia 12-21: no trailing period on a row title ("Broken cabinet latch." -> "Broken cabinet latch").
+  s = s.replace(/(?<!\.)\.\s*$/, '')
+  let out = pre + s
+  if (out.length > max) { const cut = out.slice(0, max); const sp = cut.lastIndexOf(' '); out = (sp > max * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,;:\-—]+$/, '') + '…' }
+  return out || 'Task'
+}
+/** "yessica" -> "Yessica", "mary ann" -> "Mary Ann". Leaves "McKay" alone. */
+export const personName = (n?: string | null) => String(n || '').trim().split(/\s+/).map(w => w ? w.charAt(0).toUpperCase() + w.slice(1) : w).join(' ')
+/** Guest-reported (made by Customer Care, or titled so) or door/lock maintenance: belongs in Needs you (Mia 12-18).
+ *  Returns the tag the reason line leads with: 'Door/lock' or 'Guest issue' ('' = not urgent). */
+export function urgentIssue(kind: string, name?: string | null, state?: string, guestReported?: boolean): '' | 'Door/lock' | 'Guest issue' {
+  if (kind !== 'maintenance' || state === 'done') return ''
+  const s = String(name || '')
+  if (/\b(door|lock|locking|locked out)\b/i.test(s)) return 'Door/lock'
+  if (state === 'not started' && (guestReported || /guest\s*reported|glitch|guest has reported|^guest issue:/i.test(s))) return 'Guest issue'
+  return ''
+}

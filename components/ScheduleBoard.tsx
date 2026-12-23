@@ -4,6 +4,7 @@
 // (sort by Cleaner). Row checkboxes + bulk assign; each picker is pre-filled with whoever is already on the
 // Breezeway task. Botanica is hotel-staff (vendor) so its rows are tagged. NOTHING writes to Breezeway until
 // you click Push. The schedule is cached and only re-pulls on the morning/noon cron or when you hit Sync.
+import { descFor } from '@/lib/schedule-desc'
 import { splitSelection } from '@/lib/schedule-select'
 import { useEffect, useMemo, useState, useRef, Fragment, type ReactNode } from 'react'
 import { HomebaseWeek } from '@/components/HomebaseWeek'
@@ -128,17 +129,6 @@ function fmtDate(iso: string) { const d = new Date(iso + 'T12:00:00'); return d.
 // block's opening line ("DEADLINE: next guest arrives TODAY at 4pm"). The name carries it at a
 // glance and the deadline line carries the detail, so the middle copy was pure repetition — and a
 // description whose first half repeats the title is how people learn to skip descriptions.
-function descFor(c: Clean): string {
-  const parts = [`${c.unit}`]
-  if (c.vendor) parts.push(`VENDOR CLEAN — ${c.vendor} hotel staff`)
-  // The cleaner needs this before they travel, not after they knock.
-  if (c.rebook) parts.push(`RE-BOOK — ${c.guestOut || 'the same guest'} checks out and straight back in today. Nobody leaves. Do NOT strip the unit — knock and ask before doing anything.`)
-  if (c.doorCode) parts.push(`Door code: ${c.doorCode}`)
-  // Generated "new code to set" removed from pushes (Jon 2026-07-09) — it was a suggestion, not a
-  // real lock code. TODO: include the real PROGRAMMING CODE here once we know its Guesty field.
-  if (c.guestOut) parts.push(`Guest out: ${c.guestOut}`)
-  return parts.join(' | ')
-}
 
 // EMBEDDED (Open & Close, 2026-10-19): the same board — same table, same cleaner picker, same
 // Staged → Pushed, same bulk assign and push — drawn inside another page for ONE day, filtered to
@@ -205,6 +195,10 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot, lockMark
   useEffect(() => { if (!ready) return; fetch('/api/settings/clean-rates', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => { if (j && j.config) { setCleanRates(j.config); setRateDollars(!!j.dollars) } }).catch(() => {}) }, [ready])
   const [syncing, setSyncing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // DRAG A CLEAN ONTO A PERSON (Jon 2026-12-17: "the cards on the scheduler can be moved and dragged"). Drop a day-view
+  // row on a name in the working rail = the same pick as the cleaner dropdown (staged, then Push), with Undo.
+  const [dragKey, setDragKey] = useState<string | null>(null)
+  const [dropNote, setDropNote] = useState<{ id: number; text: string; undo: () => void } | null>(null)
   const [market, setMarket] = useState<'all' | 'vendor' | typeof MARKETS[number]>('all')
   const [sortBy, setSortBy] = useState<'building' | 'area' | 'unit' | 'checkout' | 'nights' | 'cleaner'>('building')
   const [overrides, setOverrides] = useState<Record<string, Person>>({})
@@ -369,6 +363,9 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot, lockMark
   const [offerSheet, setOfferSheet] = useState(false)
   // Push to Slack by market: the first press shows where each sheet goes; Confirm sends (no browser pop-up).
   const [slackAsk, setSlackAsk] = useState(false)
+  // WHICH SCHEDULES GO (Jon, 2026-12-18: "You should also be able to select which schedule you're sending").
+  // Ticked by default: the market you are looking at (or the desk's locked market), otherwise all three.
+  const [slackPick, setSlackPick] = useState<string[]>(['miami', 'broward', 'north'])
   const [blocking, setBlocking] = useState<Record<string, boolean>>({})
   const [blockStaged, setBlockStaged] = useState<Record<string, boolean>>({})
 const [taskAct, setTaskAct] = useState<Record<string, boolean>>({})
@@ -416,7 +413,8 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       const r = await fetch(`/api/schedule?${qs.toString()}`)
       const raw = await r.text(); let j: any = null; try { j = raw ? JSON.parse(raw) : null } catch { j = null }
       if (my !== loadSeq.current) return
-      if (!r.ok || !j) throw new Error((j && j.error) || 'Could not load the schedule.')
+      // A 200 without the board shape (e.g. {ok:false}) is an error, not data: the render reads data.totals/days directly.
+      if (!r.ok || !j || !j.totals || !Array.isArray(j.days)) throw new Error((j && j.error) || 'Could not load the schedule.')
       setData(j); setDate(prev => (d || j.weekStart) === prev ? prev : (d || j.weekStart)); setCopyAt(null)
       if (v === 'day' && !embedded && d) writeBoardCopy(v, d, j)
       // Keep row selections across day nav (they're keyed by listingId__date so only matching rows light up); overrides/cleared re-derive from the server staged overlay.
@@ -535,6 +533,19 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     setSelected(prev => ({ ...prev, [k]: true }))
     setPushErrors(prev => { if (!prev[k]) return prev; const n = { ...prev }; delete n[k]; return n })
     stageSave(c.listingId, c.date, main, c.unit, hs)
+  }
+  function dropOnPerson(mem: string) {
+    const k = dragKey; setDragKey(null)
+    const c = k ? (data?.days || []).flatMap(d => Object.values(d.markets || {}).flat()).find(x => keyOf(x) === k) : null
+    if (!c || c.movedTo || c.vendor || !data?.breezeway) return
+    const p = rosterMatch(people, mem)
+    if (!p) { setError(tidyName(mem) + " isn't on Breezeway's cleaner list, so the clean can't go to them from here."); return }
+    const before = mainOf(c)
+    if (before && before.id === p.id) return
+    setPerson(c, p)
+    const id = Date.now()
+    setDropNote({ id, text: shortTeamName(tidyName(p.name)) + ' on ' + c.unit + ' (staged, Push to send)', undo: () => { setPerson(c, before); setDropNote(null) } })
+    setTimeout(() => setDropNote(n => (n && n.id === id ? null : n)), 8000)
   }
   function toggleSelect(c: Clean, on?: boolean) { const k = keyOf(c); setSelected(prev => { const n = { ...prev }; const v = on === undefined ? !n[k] : on; if (v) n[k] = true; else delete n[k]; return n }) }
   // Vendor rows never join a bulk selection: there is nobody of ours to assign and no Breezeway
@@ -948,11 +959,18 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     } catch (e: any) { setError(e.message || String(e)) } finally { setSheetBusy('') }
   }
 
+  function openSlackPick() {
+    const own = String(lockMarket || (market !== 'all' && market !== 'vendor' ? market : '')).toLowerCase()
+    setSlackPick(own ? [own] : ['miami', 'broward', 'north'])
+    setSlackAsk(true)
+  }
+  const toggleSlackPick = (m: string) => setSlackPick(p => p.includes(m) ? p.filter(x => x !== m) : [...p, m])
+
   async function postByMarket() {
-    if (sheetBusy) return
+    if (sheetBusy || !slackPick.length) return
     setSheetBusy('slack'); setError(null); setPushMsg(null); setPushWarn(false)
     try {
-      const r = await fetch('/api/schedule/sheet?' + new URLSearchParams({ date: (view === 'day' ? date : (data?.weekStart || date)) || '', market: 'all' }).toString(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ byMarket: true }) })
+      const r = await fetch('/api/schedule/sheet?' + new URLSearchParams({ date: (view === 'day' ? date : (data?.weekStart || date)) || '', market: 'all' }).toString(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ byMarket: true, markets: slackPick }) })
       const j = await r.json().catch(() => null)
       const rows: any[] = (j && j.byMarket) || []
       if (!rows.length) throw new Error((j && j.error) ? 'Slack: ' + j.error : 'Could not post to Slack.')
@@ -1277,11 +1295,16 @@ async function pushBlocks() {
           {data && view === 'day' && data.breezeway && (adding ? (<span className="inline-flex items-center gap-1.5"><input list="sched-units" value={addUnit} onChange={e => setAddUnit(e.target.value)} placeholder={unitList ? 'Unit name...' : 'Loading units…'} className="text-[12px] border border-line rounded-lg px-2.5 py-1.5 outline-none w-44" /><datalist id="sched-units">{(unitList || []).map(u => <option key={u.id} value={u.name} />)}</datalist><button onClick={addClean} className="text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-brand-600 text-white hover:bg-brand-700">Add</button><button onClick={() => { setAdding(false); setAddUnit('') }} className="text-[12px] text-muted hover:text-ink">Cancel</button></span>) : (<button onClick={() => setAdding(true)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app" title="Add a clean/task for any unit on this day">+ Add clean</button>))}
           {data && view === 'day' && (slackAsk
             ? (<span className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-brand-200 bg-brand-50 px-2 py-1 text-[12px] text-ink">
-                <span>Miami → Miami HK · Broward → Broward HK · North → North HK</span>
-                <button onClick={postByMarket} disabled={!!sheetBusy} className="inline-flex items-center gap-1 rounded-md bg-ink text-white px-2.5 py-1 font-bold disabled:opacity-50">{sheetBusy === 'slack' ? <RefreshCw size={12} className="animate-spin" /> : <MessageSquare size={12} />} Confirm push</button>
+                <span className="font-semibold">Send</span>
+                {([['miami', 'Miami'], ['broward', 'Broward'], ['north', 'North']] as const).map(([k, label]) => (
+                  <label key={k} className="inline-flex items-center gap-1 cursor-pointer" title={label + ' sheet goes to the ' + label + ' housekeeping channel'}>
+                    <input type="checkbox" checked={slackPick.includes(k)} onChange={() => toggleSlackPick(k)} className="accent-current" /> {label}
+                  </label>
+                ))}
+                <button onClick={postByMarket} disabled={!!sheetBusy || !slackPick.length} className="inline-flex items-center gap-1 rounded-md bg-ink text-white px-2.5 py-1 font-bold disabled:opacity-50">{sheetBusy === 'slack' ? <RefreshCw size={12} className="animate-spin" /> : <MessageSquare size={12} />} Confirm push</button>
                 <button onClick={() => setSlackAsk(false)} className="font-semibold text-muted hover:text-ink">Cancel</button>
               </span>)
-            : (<button onClick={() => setSlackAsk(true)} disabled={!!sheetBusy} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-ink text-white hover:opacity-90 disabled:opacity-50" title="Post each market's day sheet to its own housekeeping Slack channel"><MessageSquare size={12} /> Push to Slack</button>))}
+            : (<button onClick={openSlackPick} disabled={!!sheetBusy} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg bg-ink text-white hover:opacity-90 disabled:opacity-50" title="Pick which markets' day sheets to send, each to its own housekeeping Slack channel"><MessageSquare size={12} /> Push to Slack</button>))}
 
 {data && view === 'day' && (<div className="relative"><button onClick={() => setMoreOpen(o => !o)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-2.5 py-1.5 rounded-lg border border-line bg-white text-ink hover:bg-app" title="Sync, audit ideas, export and the day sheet">{syncing && <RefreshCw size={12} className="animate-spin" />}More ▾</button>{moreOpen && (<><div className="fixed inset-0 z-20" onClick={() => setMoreOpen(false)} /><div className="absolute right-0 mt-1 z-30 min-w-[180px] rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col"><button onClick={() => { setMoreOpen(false); sync() }} disabled={syncing || loading} title="Re-pull from reservations + Breezeway" className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center gap-1.5 disabled:opacity-50"><RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />{syncing ? 'Syncing…' : 'Sync now'}</button>{data.breezeway && <button onClick={() => { setMoreOpen(false); loadSuggestions() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-violet-50 text-violet-700">Audit ideas</button>}<button onClick={() => { setMoreOpen(false); exportCsv() }} className="text-left text-[12px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center gap-1.5"><Download size={13} />Export CSV{sheetMkt === 'all' ? '' : ' · ' + sheetMkt}</button>
 {/* THE DAY SHEET lives here now (2026-11-09): one picture of the day per cleaner, to download or
@@ -1379,6 +1402,7 @@ async function pushBlocks() {
       </div>}
 
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-700 flex items-center gap-2"><AlertTriangle size={14} className="shrink-0" /> <span className="min-w-0">{error}</span></div>}
+      {dropNote && <div role="status" className="fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg" style={{ background: '#0A175F' }}><span className="min-w-0 truncate">{dropNote.text}</span><button onClick={dropNote.undo} className="shrink-0 underline">Undo</button></div>}
       {data && !data.breezeway && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-800">Breezeway not connected — assignment is off; checkouts still show.</div>}
 
       {/* The device copy is on screen (see readBoardCopy): look, don't touch, until the fresh one lands. */}
@@ -1395,7 +1419,7 @@ async function pushBlocks() {
               sheet that sat under it is in the More menu. */}
           {!embedded && (
           <div className="space-y-3">
-            <WorkingRail head={view === 'day' ? <ScheduleCrewPill date={boardDate} today={todayForHead} short={headShort} open={capOpen} onToggle={() => setCapOpen(o => !o)} /> : null} rosters={rosters} date={boardDate} dayLabel={((data.days[0] && data.days[0].dow) || '') + ' ' + fmtDate(boardDate)} docs={teamDocs} markets={stripMarkets} saveState={teamSave} staff={boardStaff} crew={boardCrew} skipped={boardSkipped} shiftHours={SHIFT_H} growth={Number(GROWTH) || 0} load={cleanerLoad} dollars={rateDollars} payPerHour={PAY} isPast={boardIsPast} moveTo={moveTo} offToday={boardIsPast ? undefined : isOffToday} onPunched={(d, names) => setPunched({ date: d, list: names.map(name => ({ name })) })} onSet={setTeamCell} onAdd={addTeamMember} onRemove={removeTeamMember} />
+            <WorkingRail head={view === 'day' ? <ScheduleCrewPill date={boardDate} today={todayForHead} short={headShort} open={capOpen} onToggle={() => setCapOpen(o => !o)} /> : null} rosters={rosters} date={boardDate} dayLabel={((data.days[0] && data.days[0].dow) || '') + ' ' + fmtDate(boardDate)} docs={teamDocs} markets={stripMarkets} saveState={teamSave} staff={boardStaff} crew={boardCrew} skipped={boardSkipped} shiftHours={SHIFT_H} growth={Number(GROWTH) || 0} load={cleanerLoad} dollars={rateDollars} payPerHour={PAY} isPast={boardIsPast} moveTo={moveTo} offToday={boardIsPast ? undefined : isOffToday} onPunched={(d, names) => setPunched({ date: d, list: names.map(name => ({ name })) })} onSet={setTeamCell} onAdd={addTeamMember} onRemove={removeTeamMember} dragging={!!dragKey && view === 'day' && !boardIsPast} onDropClean={dropOnPerson} />
           </div>
           )}
           <div className="space-y-2 min-w-0">
@@ -1434,7 +1458,9 @@ async function pushBlocks() {
                     const newBuilding = (sortBy === 'building' && (i === 0 || rows[i - 1].hub !== c.hub || (!!rows[i - 1].vendor !== !!c.vendor))) || (sortBy === 'area' && (i === 0 || (rows[i - 1].city || '') !== (c.city || '')))
                     return (
                       <Fragment key={keyOf(c)}>
-                      <tr className={`group flex flex-wrap items-center sm:table-row hover:brightness-95 transition border-t ${newBuilding ? 'border-line/80 border-t-2' : 'border-line'} ${c.movedTo ? 'opacity-60' : blockStaged[keyOf(c)] ? 'bg-red-100' : selected[keyOf(c)] ? 'bg-brand-50/40' : isUnassigned(c) ? 'bg-rose-50/40' : (!e.label && !overrides[keyOf(c)] && !c.vendor) ? 'bg-amber-50/40' : ''}`}>
+                      <tr draggable={view === 'day' && !boardIsPast && !!data.breezeway && !c.movedTo && !c.vendor} onDragStart={ev => { ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', keyOf(c)); setDragKey(keyOf(c)) }} onDragEnd={() => setDragKey(null)}
+                        title={view === 'day' && !boardIsPast && data.breezeway && !c.movedTo && !c.vendor ? 'Drag onto a name in the working list to assign' : undefined}
+                        className={`group flex flex-wrap items-center sm:table-row hover:brightness-95 transition border-t ${newBuilding ? 'border-line/80 border-t-2' : 'border-line'} ${c.movedTo ? 'opacity-60' : blockStaged[keyOf(c)] ? 'bg-red-100' : selected[keyOf(c)] ? 'bg-brand-50/40' : isUnassigned(c) ? 'bg-rose-50/40' : (!e.label && !overrides[keyOf(c)] && !c.vendor) ? 'bg-amber-50/40' : ''}`}>
                         <td className="order-1 shrink-0 sm:table-cell px-2.5 py-1.5 align-middle">{!c.movedTo && <input type="checkbox" checked={!!selected[keyOf(c)]} onChange={ev => toggleSelect(c, ev.target.checked)} className="accent-brand-600" />}{c.syncStatus === 'guesty-only' && !c.guestyOnly && <span title="In Guesty but not synced to Breezeway yet"><AlertTriangle size={12} className="inline text-amber-500 ml-0.5" /></span>}</td>
                         <td className="order-4 grow basis-44 min-w-0 sm:table-cell px-2.5 py-1.5 align-middle">{c.vendor ? (
                           /* ALWAYS ASSIGNED (Jon, 2026-09-23: "we don't touch Botanica in any way. Our
@@ -1599,10 +1625,10 @@ async function pushBlocks() {
       {offerSheet && (
         <div className="rounded-xl border border-brand-200 bg-brand-50 px-3.5 py-2.5 text-[13px] text-brand-900 flex items-center gap-2 flex-wrap">
           <UploadCloud size={14} className="shrink-0" />
-          <span>Schedule pushed. Send each market's crew its day sheet (Miami, Broward, North)?</span>
-          <button onClick={postByMarket} disabled={!!sheetBusy}
+          <span>Schedule pushed. Send the crews their day sheets in Slack?</span>
+          <button onClick={() => { setOfferSheet(false); openSlackPick() }} disabled={!!sheetBusy}
             className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-ink text-white px-3 py-1.5 text-[12px] font-bold disabled:opacity-50">
-            {sheetBusy === 'slack' ? <RefreshCw size={12} className="animate-spin" /> : <MessageSquare size={12} />} Push each market to its channel
+            <MessageSquare size={12} /> Choose which to send
           </button>
           <button onClick={() => setOfferSheet(false)} className="text-[12px] font-semibold text-muted hover:text-ink">Not now</button>
         </div>
@@ -1622,7 +1648,7 @@ async function pushBlocks() {
 //              because "needed" is the Total's KPI hours ÷ a shift, rounded up.
 //   The team:  each person with the hours of cleans on them against their shift (red when over),
 //              then anyone holding cleans who is not scheduled today, then what nobody holds yet.
-function WorkingRail({ head, date, dayLabel, docs, rosters, staff, crew, skipped = [], shiftHours = 8, growth = 0, load, dollars = false, payPerHour = 20, isPast = false, moveTo = null, offToday, onPunched, markets, saveState, onSet, onAdd, onRemove }: { head?: ReactNode; offToday?: (name: string) => boolean; onPunched?: (date: string, names: string[]) => void; date: string; dayLabel: string; docs: Record<string, TeamDoc>; rosters: Record<string, Roster>; staff: Staffing; crew: CrewPerson[]; skipped?: CrewSkip[]; shiftHours?: number; growth?: number; load?: CleanerLoad; dollars?: boolean; payPerHour?: number; isPast?: boolean; moveTo?: { label: string; spare: number } | null; markets: string[]; saveState: string; onSet: (mk: string, mem: string, d: string, val: string) => void; onAdd: (mk: string, name: string) => void; onRemove: (mk: string, name: string) => void }) {
+function WorkingRail({ dragging = false, onDropClean, head, date, dayLabel, docs, rosters, staff, crew, skipped = [], shiftHours = 8, growth = 0, load, dollars = false, payPerHour = 20, isPast = false, moveTo = null, offToday, onPunched, markets, saveState, onSet, onAdd, onRemove }: { dragging?: boolean; onDropClean?: (name: string) => void; head?: ReactNode; offToday?: (name: string) => boolean; onPunched?: (date: string, names: string[]) => void; date: string; dayLabel: string; docs: Record<string, TeamDoc>; rosters: Record<string, Roster>; staff: Staffing; crew: CrewPerson[]; skipped?: CrewSkip[]; shiftHours?: number; growth?: number; load?: CleanerLoad; dollars?: boolean; payPerHour?: number; isPast?: boolean; moveTo?: { label: string; spare: number } | null; markets: string[]; saveState: string; onSet: (mk: string, mem: string, d: string, val: string) => void; onAdd: (mk: string, name: string) => void; onRemove: (mk: string, name: string) => void }) {
   const NON_CLEANERS = useOpsPresets().roster.nonCleaners
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [showAll, setShowAll] = useState(false)
@@ -1755,7 +1781,9 @@ function WorkingRail({ head, date, dayLabel, docs, rosters, staff, crew, skipped
                 const counted = crew.some(p => p.name === r.mem && p.market === mk)
                 const notCounted = ACTIVE.test(eff(r)) && !counted && !NON_CLEANERS[r.mem]
                 return (
-                  <div key={r.mem} className="group py-0.5">
+                  <div key={r.mem} className={'group py-0.5' + (dragging && ACTIVE.test(eff(r)) ? ' rounded-md outline-dashed outline-1 outline-brand-300 px-1 -mx-1' : '')}
+                    onDragOver={dragging && onDropClean && ACTIVE.test(eff(r)) ? ev => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move' } : undefined}
+                    onDrop={dragging && onDropClean && ACTIVE.test(eff(r)) ? ev => { ev.preventDefault(); onDropClean(r.mem) } : undefined}>
                     {/* TWO LINES (2026-11-16 audit): name and status on the first, the clock and the load on the second. On one
                         line the 280px rail left the name three letters ("Al…") or none at all. */}
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">

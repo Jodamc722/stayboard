@@ -331,18 +331,42 @@ function Panel({ onClose, children, label }: { onClose: () => void; children: Re
   return <div ref={ref} role="dialog" aria-label={label} className="mt-2 w-[min(440px,calc(100vw-24px))] max-h-[min(78vh,720px)] overflow-y-auto bg-white rounded-2xl border border-line shadow-2xl">{children}</div>
 }
 
+const OPEN_EVENT = 'lh:handoff'
+/** Open the Shift brief or the Alerts list in the floater (the menu rows call this). */
+export function openHandoff(view: 'brief' | 'list') { window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: view })) }
+
+/** Shift brief + Alerts as two menu rows, with their counts — where the floating pair used to be. */
+export function HandoffMenuRows({ onPick }: { onPick?: () => void }) {
+  const s = useAlerts()
+  const bc = briefCounts(useBrief())
+  const n = (s?.mine || []).length
+  const fyi = (s?.fyi || []).length
+  const row = 'w-full flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium text-muted hover:bg-app hover:text-ink transition-all'
+  const pick = (v: 'brief' | 'list') => { onPick?.(); openHandoff(v) }
+  return (
+    <>
+      <button type="button" data-handoff-bell onClick={() => pick('brief')} className={row} title="Shift brief: the running checklist">
+        <ClipboardList size={16} />
+        Shift brief
+        {bc.open > 0 && <span className={'ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ' + (bc.fresh ? 'bg-amber-500 text-white' : 'bg-app text-muted')}>{bc.open}</span>}
+      </button>
+      <button type="button" data-handoff-bell onClick={() => pick('list')} className={row} title="Handoff alerts">
+        <BellRing size={16} />
+        Alerts
+        {n > 0 ? <span className="ml-auto text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-600 text-white tabular-nums">{n}</span>
+          : fyi > 0 ? <span className="ml-auto w-2 h-2 rounded-full bg-amber-400" title={fyi + ' new FYI from Eve'} /> : null}
+      </button>
+    </>
+  )
+}
+
 export function HandoffFloater() {
   const s = useAlerts()
   const [view, setView] = useState<null | 'list' | 'new' | 'brief' | string>(null)   // string = an alert id
-  const brief = useBrief()
-  const bc = briefCounts(brief)
   const [, force] = useState(0)
   const seenSent = useRef(new Set<string>())
   const mine = s?.mine || []
   const cards = mine.filter(a => !tucked(a.id))
-  const n = mine.length
-  // FYI: Eve's quiet alerts not opened yet — a small dot on the bell, never a card over the page.
-  const fyi = (s?.fyi || []).length
   // SEEN: a card came up on your screen.
   useEffect(() => {
     for (const a of cards) {
@@ -368,32 +392,26 @@ export function HandoffFloater() {
       window.history.replaceState(null, '', url.toString())
     } catch { deepLinked.current = true }
   }, [s])
+  // THE MENU ROWS OPEN IT (2026-12-19): openHandoff('brief' | 'list') from anywhere.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const v = (e as CustomEvent).detail === 'brief' ? 'brief' : 'list'
+      if (v === 'list') load()
+      setView(cur => cur === v ? null : v)
+    }
+    window.addEventListener(OPEN_EVENT, on)
+    return () => window.removeEventListener(OPEN_EVENT, on)
+  }, [])
   if (!s) return null
   const tuck = (id: string) => { try { localStorage.setItem(DISMISS_KEY(id), String(Date.now())) } catch { /* fine */ } force(x => x + 1) }
   const open = typeof view === 'string' && view !== 'list' && view !== 'new' && view !== 'brief' ? (s.open.find(x => x.id === view) || mine.find(x => x.id === view)) : null
   const sevBar = (a: Alert) => a.severity === 'urgent' ? 'bg-rose-600' : a.severity === 'warn' ? 'bg-amber-500' : 'bg-ink'
-  // 2026-11-09 audit: the pair floated over every page's own header (it hid "New claim", "Add task", the
-  // Reviews pills). It now sits IN the bars: the phone header (left of + and search) and the desktop
-  // utility strip Shell renders — never over page content.
+  // NO FLOATING BUTTONS (Jon, 2026-12-19: "the notification bell and the other thing, let's get rid of it").
+  // The Brief and Alerts buttons sat over the phone header (on top of + Add task). They are rows in the
+  // menu now (HandoffMenuRows: the sidebar on a desktop, the menu / More drawer on a phone), which call
+  // openHandoff(). This mount keeps the pop-up cards for an alert you still have to confirm, and the panel.
   return (
-    <div className="fixed z-[65] right-[104px] top-[calc(env(safe-area-inset-top,0px)+10px)] lg:right-5 lg:top-[5px] flex flex-col items-end pointer-events-none print:hidden">
-      <div className="flex items-center gap-1.5">
-      {/* THE SHIFT BRIEF (Jon, 2026-10-07) — the running checklist, beside the bell on every page. */}
-      <button data-handoff-bell onClick={() => setView(v => v === 'brief' ? null : 'brief')}
-        aria-label={'Shift brief' + (bc.open ? ', ' + bc.open + ' open' : '')}
-        className={'pointer-events-auto relative h-9 rounded-full border bg-white shadow-md inline-flex items-center gap-1.5 px-3 text-[12.5px] font-semibold ' + (bc.fresh ? 'border-amber-300 text-amber-800' : 'border-line text-ink/80 hover:text-ink')}>
-        <ClipboardList size={15} /> <span className="hidden sm:inline">Brief</span>{bc.open ? <span className="tabular-nums">{bc.open}</span> : null}
-        {bc.fresh > 0 && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-white" />}
-      </button>
-      <button data-handoff-bell onClick={() => { setView(v => v && v !== 'brief' ? null : 'list'); load() }}
-        aria-label={'Alerts' + (n ? ', ' + n + ' to confirm' : '') + (fyi ? ', ' + fyi + ' new FYI' : '')}
-        className={'pointer-events-auto relative h-9 min-w-9 rounded-full border bg-white shadow-md inline-flex items-center justify-center gap-1.5 ' + (n ? 'px-3' : 'px-0 w-9') + ' text-[12.5px] font-semibold transition-colors ' + (n ? 'border-rose-200 text-rose-700' : 'border-line text-muted hover:text-ink')}>
-        <BellRing size={15} className={n ? 'motion-safe:animate-[wiggle_1.2s_ease-in-out_2]' : ''} />
-        {n ? <span>{n}</span> : null}
-        {!n && fyi > 0 && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white" title={fyi + ' new FYI from Eve'} />}
-      </button>
-      </div>
-
+    <div className="fixed z-[65] right-3 top-[calc(env(safe-area-inset-top,0px)+64px)] lg:right-5 lg:top-[52px] flex flex-col items-end pointer-events-none print:hidden">
       {view === null && cards.length > 0 && (
         <div className="pointer-events-auto mt-2 flex flex-col gap-2 w-[min(340px,calc(100vw-24px))]">
           {cards.slice(0, 2).map(a => (
@@ -405,7 +423,7 @@ export function HandoffFloater() {
                     <div className="text-[11px] text-muted">{a.source === 'eve' ? 'Eve' : a.by} · {when(a.firedAt)}{a.unit ? ' · ' + a.unit : ''}</div>
                     <div className="text-[13.5px] font-semibold text-ink leading-snug line-clamp-2">{a.title}</div>
                   </button>
-                  <button onClick={() => tuck(a.id)} aria-label="Tuck away for an hour" title="Tuck away — it stays in the bell" className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100 shrink-0"><X size={13} /></button>
+                  <button onClick={() => tuck(a.id)} aria-label="Tuck away for an hour" title="Tuck away — it stays under Alerts in the menu" className="w-6 h-6 rounded-md flex items-center justify-center text-muted hover:text-ink hover:bg-slate-100 shrink-0"><X size={13} /></button>
                 </div>
                 <div className="flex items-center gap-1.5 mt-2">
                   <button onClick={() => post({ action: 'ack', id: a.id }).catch(() => {})} className="inline-flex items-center gap-1 rounded-lg bg-ink text-white px-2.5 h-7 text-[12px] font-semibold"><Check size={12} /> Got it</button>

@@ -47,6 +47,12 @@ export async function GET(req: NextRequest) {
 }
 
 const BY_MARKET = ['miami', 'broward', 'north']
+// Slack's word for a missing permission, in words the person pressing the button can act on.
+function plainError(e: string): string {
+  if (e === 'missing_scope') return 'Slack is missing the file-upload permission. Reconnect Slack in Users & admin → Integrations'
+  if (e === 'not_in_channel' || e === 'channel_not_found') return 'the Slack bot is not in that channel. Invite it there'
+  return e
+}
 function commentOf(sheet: { title: string; counts: any }): string {
   const c = sheet.counts || {}
   return sheet.title + ' — ' + c.cleans + ' ' + (c.cleans === 1 ? 'clean' : 'cleans')
@@ -73,8 +79,12 @@ export async function POST(req: NextRequest) {
     // Broward to the Broward chat and send the North team to North chat"). One sheet per market, each to its routing
     // group's housekeeping channel (Users & admin → Slack, editable); a market with no cleans that day posts nothing.
     if (body?.byMarket === true) {
+      // WHICH SCHEDULES (Jon, 2026-12-18: "You should also be able to select which schedule you're sending").
+      // `markets` names the ones to send; leaving it out sends all three, as before.
+      const asked = Array.isArray(body?.markets) ? body.markets.map((m: any) => String(m).toLowerCase()).filter((m: string) => BY_MARKET.includes(m)) : BY_MARKET
+      if (!asked.length) return NextResponse.json({ ok: false, error: 'Pick at least one schedule to send.' }, { status: 400 })
       const out: { market: string; channel: string | null; ok: boolean; cleans: number; unassigned: number; error?: string }[] = []
-      for (const m of BY_MARKET) {
+      for (const m of asked) {
         const group = (rules.groups || []).find(g => g.id === m) || null
         const ch = group ? channelFor(rules, group, 'housekeeping') : null
         try {
@@ -83,7 +93,7 @@ export async function POST(req: NextRequest) {
           if (!c.cleans) { out.push({ market: m, channel: ch, ok: true, cleans: 0, unassigned: 0 }); continue }
           if (!ch) { out.push({ market: m, channel: null, ok: false, cleans: c.cleans, unassigned: c.unassigned || 0, error: 'no channel set for ' + m }); continue }
           const res = await uploadFileToChannel({ channel: ch, filename: sheet.filename, bytes: sheet.jpeg, title: sheet.title, comment: commentOf(sheet) })
-          out.push({ market: m, channel: ch, ok: !!res.ok, cleans: c.cleans, unassigned: c.unassigned || 0, ...(res.ok ? {} : { error: res.error || 'Slack refused the upload' }) })
+          out.push({ market: m, channel: ch, ok: !!res.ok, cleans: c.cleans, unassigned: c.unassigned || 0, ...(res.ok ? {} : { error: plainError(res.error || 'Slack refused the upload') }) })
         } catch (e: any) { out.push({ market: m, channel: ch, ok: false, cleans: 0, unassigned: 0, error: String(e?.message || e).slice(0, 160) }) }
       }
       const failed = out.filter(o => !o.ok)
@@ -105,7 +115,7 @@ export async function POST(req: NextRequest) {
     if (!res.ok) {
       // Slack's own word for what went wrong, not ours. `missing_scope` means the bot needs
       // files:write; `channel_not_found` usually means the bot was never invited to the room.
-      return NextResponse.json({ ok: false, error: res.error || 'Slack refused the upload' }, { status: 502 })
+      return NextResponse.json({ ok: false, error: plainError(res.error || 'Slack refused the upload') }, { status: 502 })
     }
     return NextResponse.json({ ok: true, channel, counts: c, filename: sheet.filename })
   } catch (e: any) {

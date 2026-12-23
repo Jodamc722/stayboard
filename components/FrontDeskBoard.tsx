@@ -204,10 +204,10 @@ export function FrontDeskBoard() {
           <Block tone="violet" icon={<FileText size={16} />} title="Front-desk notices" hint="Elser's registration form and the arrival emails the buildings need before the guest lands" total={notices.length} done={notices.filter(a => a.notice!.sent).length} href="/reservation-emails" empty="No notices to send."
             footer={<DoneLine items={notices.filter(a => a.notice!.sent).map(a => ({ who: titleCase(a.guest), by: a.notice!.sentBy || 'sent' }))} />}>
             {notices.filter(a => !a.notice!.sent).map(a => (
-              <Row key={a.reservationId} name={a.guest} line={`${shortUnit(a.unit)} · ${a.notice!.form ? 'registration form' : 'arrival email'}${a.call.done ? ' · called ✓' : ''}`} chips={<>{a.channel && <span className={CHIP + ' bg-app text-muted'}>{CH(a.channel)}</span>}</>}
+              <Row key={a.reservationId} name={a.guest} line={`${shortUnit(a.unit)} · ${a.notice!.portal ? 'register in the building portal' : a.notice!.form ? 'registration form' : 'arrival email'}${a.call.done ? ' · called ✓' : ''}`} chips={<>{a.channel && <span className={CHIP + ' bg-app text-muted'}>{CH(a.channel)}</span>}</>}
                 actions={<>
-                  <Link href="/reservation-emails" className={ICON} title="Open the notice: download the form, copy the email"><ExternalLink size={14} /></Link>
-                  {canSend && <button onClick={() => markSent(a)} disabled={busy === 'notice:' + a.notice!.id} className={PRIMARY} title="The notice went to the building's front desk">{busy === 'notice:' + a.notice!.id ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Sent</button>}
+                  <Link href="/reservation-emails" className={ICON} title={a.notice!.portal ? 'Open the notice: the portal link and the guest details to copy' : 'Open the notice: download the form, copy the email'}><ExternalLink size={14} /></Link>
+                  {canSend && <button onClick={() => markSent(a)} disabled={busy === 'notice:' + a.notice!.id} className={PRIMARY} title={a.notice!.portal ? "The guest is in the building's portal" : "The notice went to the building's front desk"}>{busy === 'notice:' + a.notice!.id ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} {a.notice!.portal ? 'Registered' : 'Sent'}</button>}
                 </>} />
             ))}
           </Block>

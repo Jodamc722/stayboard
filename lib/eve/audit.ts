@@ -516,7 +516,11 @@ async function auditVisionProgress(): Promise<AuditFinding[]> {
  * a `channel:` finding within the hour because this runner did not produce it.
  */
 async function auditChannels(): Promise<AuditFinding[]> {
-  try { return channelFindings(await readSnapshot()) } catch { return [] }
+  try {
+    const { getChannelOff, isOff } = await import('@/lib/channel-off')
+    const off = await getChannelOff()
+    return channelFindings(await readSnapshot()).filter(f => !isOff(off, f.evidence.listingId, f.evidence.platform))
+  } catch { return [] }
 }
 
 // =================================================================================================

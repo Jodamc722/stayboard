@@ -322,7 +322,11 @@ const n = (v: any, lo: number, hi: number, d: number) => { const x = Number(v); 
 const t = (v: any, max: number) => (typeof v === 'string' ? v.slice(0, max) : '')
 /** Every unit on a link, the first one first. */
 export const unitsOf = (r: { home: OOHome | null; more?: OOHome[] }): OOHome[] => (r.home ? [r.home, ...(r.more || [])] : [])
-export const unitName = (h: OOHome, i: number) => (h.unit ? 'Unit ' + h.unit : 'Unit ' + (i + 1))
+/** "Unit 306", "unit 306", "#306" and "306" all become "306", so a label never reads "Unit Unit 306". */
+export const bareUnit = (u: unknown) => String(u ?? '').trim().replace(/^(unit|apt\.?|apartment|#)\s*/i, '').trim()
+/** "Unit 306" from any of those, or '' when there is no unit. */
+export const unitWord = (u: unknown) => { const b = bareUnit(u); return b ? 'Unit ' + b : '' }
+export const unitName = (h: OOHome, i: number) => unitWord(h.unit) || 'Unit ' + (i + 1)
 export function cleanHome(v: any): OOHome {
   const D = DEFAULT_HOME, r = v && typeof v === 'object' ? v : {}
   const beds: Record<string, number> = {}
