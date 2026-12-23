@@ -195,7 +195,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const i of reviewInsp) {
     seenInsp.add(i.unit_name + '|reviewUnit')
     const when = i.check_in <= today ? today : i.check_in
-    inspDated.push({ when, tone: when === today ? 'red' : 'none', html: `${pill(pick('BAD REVIEW', 'MALA RESEÑA'), when === today ? 'red' : 'grey')} <b>${esc(unitShort(i.unit_name))}</b> · ${tx(esc(i.reason))} · ${when === today ? pick('unit is empty — walk it today', 'la unidad está vacía — revísala hoy') : pick('walk it on the checkout', 'revísala en la salida')}`, sub: assigned(i.assignees) + ` · ${pick('open', 'pendiente')}` })
+    inspDated.push({ when, tone: when === today ? 'red' : 'none', html: `${pill(pick('BAD REVIEW', 'MALA RESEÑA'), when === today ? 'red' : 'grey')} <b>${esc(unitShort(i.unit_name))}</b> · ${tx(esc(i.reason))} · ${when === today ? (arrivals.some(a => str(a.unit) === i.unit_name) ? pick('guest lands today — walk it after the clean', 'el huésped llega hoy — revísala después de la limpieza') : pick('unit is empty — walk it today', 'la unidad está vacía — revísala hoy')) : pick('walk it on the checkout', 'revísala en la salida')}`, sub: assigned(i.assignees) + ` · ${pick('open', 'pendiente')}` })
   }
   for (const o of boardInsp) {
     if (seenInsp.has(o.lid + '|arrival') && /llegada|arrival/i.test(o.task)) continue
