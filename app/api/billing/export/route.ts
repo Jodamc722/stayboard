@@ -475,7 +475,7 @@ function ownerSummary(byOwner: Record<string, BillingTask[]>) {
   }
   // Biggest bill first: a summary is read for who owes what, not alphabetically.
   body.sort((a, b) => b.billed - a.billed || a.o.localeCompare(b.o))
-  return { body, grand, grandIn, grandVen }
+  return { body, grand, grandIn, grandVen, grandOther: grand - grandIn - grandVen }
 }
 
 function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number): XSheet[] {

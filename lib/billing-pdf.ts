@@ -9,7 +9,7 @@ export type PdfSummaryRow = { o: string; n: number; mins: number; billed: number
 export type PdfInput = {
   period: string                       // "December 2026"
   owners: PdfOwner[]
-  summary?: { body: PdfSummaryRow[]; grand: number; grandIn: number; grandVen: number } | null
+  summary?: { body: PdfSummaryRow[]; grand: number; grandIn: number; grandVen: number; grandOther?: number } | null
   logoPngBase64?: string; logoW?: number; logoH?: number
 }
 
@@ -33,13 +33,13 @@ const num2 = (v: any) => v === '' || v == null ? '' : (Math.round(Number(v) * 10
 
 type Col = { h: string; w: number; right?: boolean; wrap?: boolean }
 const OWNER_COLS: Col[] = [
-  { h: 'Date', w: 42 }, { h: 'Unit', w: 100, wrap: true }, { h: 'Service', w: 226, wrap: true }, { h: 'Type', w: 66 },
+  { h: 'Scheduled', w: 52 }, { h: 'Unit', w: 96, wrap: true }, { h: 'Service', w: 220, wrap: true }, { h: 'Type', w: 66 },
   { h: 'Completed by', w: 86, wrap: true }, { h: 'Completed', w: 62 }, { h: 'Hours', w: 40, right: true },
   { h: 'Rate', w: 40, right: true }, { h: 'Amount', w: 58, right: true },
 ]
 const SUMMARY_COLS: Col[] = [
-  { h: 'Billing owner', w: 300, wrap: true }, { h: 'Jobs', w: 70, right: true }, { h: 'Hours', w: 80, right: true },
-  { h: 'In-house labor', w: 90, right: true }, { h: 'Vendor labor', w: 90, right: true }, { h: 'Billed', w: 90, right: true },
+  { h: 'Billing owner', w: 250, wrap: true }, { h: 'Jobs', w: 50, right: true }, { h: 'Hours', w: 60, right: true },
+  { h: 'In-house labor', w: 90, right: true }, { h: 'Vendor labor', w: 90, right: true }, { h: 'Supplies & other', w: 90, right: true }, { h: 'Billed', w: 90, right: true },
 ]
 
 export function buildBillingPdf(JsPDF: any, input: PdfInput): ArrayBuffer {
@@ -117,8 +117,9 @@ export function buildBillingPdf(JsPDF: any, input: PdfInput): ArrayBuffer {
   if (input.summary && input.owners.length > 1) {
     const s = input.summary
     letterhead('Billable services', input.period + ' · ' + s.body.length + ' owner' + (s.body.length === 1 ? '' : 's'), s.grand)
-    table(SUMMARY_COLS, s.body.map(r => [pdfText(r.o), String(r.n), num2(r.mins / 60), usd(r.laborIn), usd(r.laborVen), usd(r.billed)]),
-      'Billable services', ['TOTAL', '', '', usd(s.grandIn), usd(s.grandVen), usd(s.grand)])
+    // Labor + vendor + supplies & other = billed, on every row and on the total (Penny, PR 611).
+    table(SUMMARY_COLS, s.body.map(r => [pdfText(r.o), String(r.n), num2(r.mins / 60), usd(r.laborIn), usd(r.laborVen), usd(r.billed - r.laborIn - r.laborVen), usd(r.billed)]),
+      'Billable services', ['TOTAL', '', '', usd(s.grandIn), usd(s.grandVen), usd(s.grandOther ?? (s.grand - s.grandIn - s.grandVen)), usd(s.grand)])
   }
   for (const o of input.owners) {
     letterhead(o.name, 'Billable services · ' + input.period, o.total)
