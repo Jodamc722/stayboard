@@ -365,9 +365,9 @@ export function yesLine(it: Pick<Item, 'kind' | 'draft' | 'owner'>): string {
   return 'Yes sends this to ' + (to || 'no one yet') + ' from your email. Sending is off for now, so Yes marks it approved.'
 }
 /** The list row's lead: what Yes does, in a few words. */
-export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner'>): string {
+export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount'>): string {
   if (it.kind === 'task') return 'Create a task for ' + (it.owner || 'someone')
-  if (it.kind === 'bill') return 'Approve a bill: ' + it.title
+  if (it.kind === 'bill') return it.amount != null ? 'Approve $' + it.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Approve a bill'
   if (it.kind === 'email' && it.draft) {
     const to = it.draft.to[0] || ''
     // The sender's own name when the reply goes back to them ("Reply to Sam"), else the address.

@@ -244,7 +244,7 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
             </div>
           )}
 
-          {!item.private && item.link ? <Answers id={item.id} /> : null}
+          {!item.private && item.link ? <Answers id={item.id} label={item.kind === 'bill' ? 'The email with the bill' : 'The email it answers'} /> : null}
 
           {!item.private ? (
             <div>
@@ -305,7 +305,7 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
 }
 
 /** "The email it answers": read from Gmail when opened (masked on the server, never stored). */
-function Answers({ id }: { id: string }) {
+function Answers({ id, label }: { id: string; label: string }) {
   const [mails, setMails] = useState<{ from: string; at: string; body: string }[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const load = async () => {
@@ -316,7 +316,7 @@ function Answers({ id }: { id: string }) {
   }
   return (
     <details className="gd-details" onToggle={e => { if ((e.currentTarget as HTMLDetailsElement).open) load() }}>
-      <summary>The email it answers</summary>
+      <summary>{label}</summary>
       {err ? <p className="gd-meta">{err}</p> : !mails ? <p className="gd-meta">Reading it from Gmail…</p> : !mails.length ? <p className="gd-meta">Nothing to show.</p> : mails.map((m, i) => (
         <div key={i} className="gd-mail"><b>{senderName(m.from)}</b> <span className="gd-meta">{when(m.at)}</span><p>{m.body}</p></div>
       ))}
