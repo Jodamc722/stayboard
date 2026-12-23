@@ -228,7 +228,7 @@ export async function repairDryRun(id: string): Promise<{ ok: boolean; reason?: 
  * what was paid). Then a re-read that must show nothing left to change, the same total paid, and balance $0.
  * Any refusal from Guesty stops at once; nothing further is sent.
  */
-export async function runRepair(id: string, fingerprint: string, by: string): Promise<SplitResult> {
+export async function runRepair(id: string, fingerprint: string, by: string, resume = false): Promise<SplitResult> {
   const now = () => new Date().toISOString()
   const entry: LogEntry = { at: now(), by, reservationId: id, code: '', status: 'refused', reason: null, plan: null, before: null, after: null, balanceAfter: null, ops: [] }
   const finish = async (status: LogEntry['status'], reason: string | null, live?: any): Promise<SplitResult> => {
@@ -245,8 +245,15 @@ export async function runRepair(id: string, fingerprint: string, by: string): Pr
   }
   if (!/^[a-f0-9]{24}$/.test(id)) return finish('refused', 'not a Guesty reservation id')
   if (REPAIR_ALLOW.indexOf(id) < 0) return finish('refused', 'the live repair is only open for the booking Jon named')
-  const prior = (await readLog()).find(e => e.reservationId === id && e.status === 'stopped')
-  if (prior) return finish('refused', 'an earlier change to this booking stopped (' + prior.at.slice(0, 16) + '); a person must check it in Guesty first')
+  const stops = (await readLog()).filter(e => e.reservationId === id && e.status === 'stopped')
+  if (stops.length) {
+    // RESUME (2026-12-23, 84ZI0): a person who has looked at the folio may resume a REPAIR that stopped. Only
+    // repair stops qualify (never a split's); the fingerprint below still pins the folio they looked at.
+    if (!resume || stops.some(e => !/^repair/.test(e.reason || ''))) return finish('refused', 'an earlier change to this booking stopped (' + stops[0].at.slice(0, 16) + '); a person must check it in Guesty first')
+    const ats = new Set(stops.map(e => e.at))
+    const cur = await readLog()
+    await setSetting(SPLIT_LOG_KEY, { entries: cur.map(e => e.reservationId === id && e.status === 'stopped' && ats.has(e.at) ? { ...e, status: 'refused' as const, reason: (e.reason || '') + ' [cleared to resume by ' + by + ' ' + entry.at.slice(0, 16) + ']' } : e) }, by)
+  }
   const settings = await getSplitSettings()
   const read = async () => { try { return await readLive(id, 'Unassigned', null) } catch { return null } }
 
@@ -280,7 +287,15 @@ export async function runRepair(id: string, fingerprint: string, by: string): Pr
     if (c.tax) continue
     if (!(await write(step++, c.line + ' ' + c.now.toFixed(2) + ' -> ' + c.target.toFixed(2), c.body))) return finish('stopped', 'Guesty refused ' + c.line + '; nothing further was changed', (await read())?.money)
   }
-  const mid = await read()
+  // Guesty can take a few seconds to show an adjustment (84ZI0, 2026-12-23: the Cleaning fee read 147.85 right
+  // after an accepted +2.15, and 150.00 seconds later). Re-read until the fee lines are as planned, up to ~10 s.
+  let mid = await read()
+  for (let i = 0; i < 4 && mid; i++) {
+    const t = planRepair(mid, settings)
+    if (t.ok && !t.changes.some(c => !c.tax)) break
+    await new Promise(r => setTimeout(r, 2500))
+    mid = await read()
+  }
   if (!mid) return finish('stopped', 'could not read the booking back after the fee lines; check it in Guesty')
   const p1 = planRepair(mid, settings)
   if (!p1.ok) return finish('stopped', 'after the fee lines: ' + p1.reason, mid.money)
@@ -290,7 +305,13 @@ export async function runRepair(id: string, fingerprint: string, by: string): Pr
     if (Math.abs(c.delta) > settings.plugMax + 25 + 1e-9) return finish('stopped', c.line + ' would move by ' + c.delta.toFixed(2) + ', more than expected; a person should look', mid.money)
     if (!(await write(step++, c.line + ' (' + c.origin.toLowerCase() + ') ' + c.now.toFixed(2) + ' -> ' + c.target.toFixed(2), c.body))) return finish('stopped', 'Guesty refused ' + c.line + '; nothing further was changed', (await read())?.money)
   }
-  const fin = await read()
+  let fin = await read()
+  for (let i = 0; i < 4 && fin; i++) {
+    const t = planRepair(fin, settings)
+    if (t.ok && t.clean) break
+    await new Promise(r => setTimeout(r, 2500))
+    fin = await read()
+  }
   if (!fin) return finish('stopped', 'could not read the booking back after the repair; check it in Guesty')
   const p2 = planRepair(fin, settings)
   const bal = cents(Number(fin.money?.balanceDue) || 0), paid = cents(Number(fin.money?.totalPaid) || 0)

@@ -2,7 +2,7 @@
 // lib/expedia-split.ts does the work; lib/expedia-split-rules.ts holds the rules. Gated like Statement review:
 //   GET  ?view=queue|audit|history|settings [&month=YYYY-MM&building=…]   view access
 //   GET  ?view=repair&id=<guesty id>   view access: DRY RUN of bringing an already-split folio to the net rule (writes nothing)
-//   POST { op: 'repair', id, fingerprint }   edit access: LIVE repair to the net rule, only ids in REPAIR_ALLOW (84ZI0)
+//   POST { op: 'repair', id, fingerprint, resume? }   edit access: LIVE repair to the net rule, only ids in REPAIR_ALLOW (84ZI0)
 //   POST { op: 'split', id, fingerprint }    edit access: ONE booking, re-read live from Guesty, written, verified
 //   POST { op: 'settings', cleaning?, plugMax?, revenuePct?, autoTax?, taxMethod? }   edit access
 import { NextRequest, NextResponse } from 'next/server'
@@ -52,7 +52,7 @@ export async function POST(req: NextRequest) {
     if (body?.op === 'repair') {
       const id = String(body.id || ''), fingerprint = String(body.fingerprint || '')
       if (!id || !fingerprint) return NextResponse.json({ ok: false, error: 'id and fingerprint are required' }, { status: 400 })
-      const r = await runRepair(id, fingerprint, who)
+      const r = await runRepair(id, fingerprint, who, body.resume === true)
       return NextResponse.json({ ok: r.ok, status: r.status, reason: r.reason, folio: r.folio || null, entry: r.entry })
     }
     if (body?.op === 'settings') {
