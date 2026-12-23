@@ -24,6 +24,7 @@ import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
+  ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
@@ -62,10 +63,12 @@ export async function versionsFor(id: string): Promise<Version[]> {
   const { data } = check(await supabaseAdmin().from('gm_desk_versions').select('id,item_id,at,by,changes,undone_at').eq('item_id', id).order('id', { ascending: false }).limit(50))
   return ((data || []) as any[]).map(r => ({ id: Number(r.id), item_id: str(r.item_id), at: str(r.at), by: str(r.by), changes: Array.isArray(r.changes) ? r.changes : [], undone_at: r.undone_at ? str(r.undone_at) : null }))
 }
-export async function deskState(): Promise<{ on: boolean; lastRunAt: string | null; mailbox: string | null; granted: boolean }> {
+export type LastRun = { at: string; failed: number; left: number; stopped: string | null }
+export async function deskState(): Promise<{ on: boolean; lastRunAt: string | null; lastRun: LastRun | null; mailbox: string | null; granted: boolean }> {
   const s = await getSetting<any>(DESK_KEY, {})
   const g = await getGoogleReadGrant()
-  return { on: s?.on === true, lastRunAt: s?.lastRunAt ? str(s.lastRunAt) : null, mailbox: g.email, granted: g.granted && g.scopes.some(x => x.endsWith('gmail.readonly')) }
+  const lr = s?.lastRun && typeof s.lastRun === 'object' ? { at: str(s.lastRun.at), failed: Number(s.lastRun.failed) || 0, left: Number(s.lastRun.left) || 0, stopped: s.lastRun.stopped ? str(s.lastRun.stopped) : null } : null
+  return { on: s?.on === true, lastRunAt: s?.lastRunAt ? str(s.lastRunAt) : null, lastRun: lr, mailbox: g.email, granted: g.granted && g.scopes.some(x => x.endsWith('gmail.readonly')) }
 }
 
 // ── Change ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -94,6 +97,15 @@ export async function patchItem(id: string, patch: Record<string, unknown>, acto
   if (it.private && actor === 'model') return { ok: false as const, why: 'Private items are never sent to a model.' }
   const r = applyPatch(actor, it, patch)
   if (!r.ok) return r
+  // The last check at the moment of Yes: To, blanks, a time that has passed, and a newer message on the thread.
+  if (r.next.status === 'ready' && it.status !== 'ready') {
+    const why = yesProblem(r.next)
+    if (why) return { ok: false as const, why, item: it }
+    if (it.kind === 'email' && it.source_key.startsWith('gmail:')) {
+      const newer = await newerMessage(it.source_key.slice(6), it.last_msg_at)
+      if (newer) return { ok: false as const, why: 'A new reply came in after this was written. Tap Refresh, then check the draft.', item: it }
+    }
+  }
   return save(it, r.next, r.changes, by)
 }
 
@@ -186,98 +198,220 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
 
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; skipped: number; stopped?: string } | { ok: false; why: string }
+type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; rechecked: number; stopped?: string } | { ok: false; why: string }
 
 async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit', system: string, content: string, max: number): Promise<string | null> {
   const key = process.env.ANTHROPIC_API_KEY
-  if (!key || await budgetBlock(task)) return null
+  if (!key) return null
+  const blocked = await budgetBlock(task).catch(() => null)
+  if (blocked) return null
   const { model, fallback } = await modelPairFor(task)
   const r = await anthropicMessages(key, { model, max_tokens: max, system, messages: [{ role: 'user', content }] }, fallback, task)
   return r.ok ? textOf(r.data) : null
 }
 
-/** Read Jon's inbox (threads changed since the last run) and sort them onto the desk. */
-export async function sortMail(opts: { by: string; max?: number } = { by: 'cron' }): Promise<RunResult> {
+const WORKERS = 5                                 // threads read at once
+const LIST_CAP = 1000                             // thread ids listed per run (all received mail, not just the inbox)
+
+/** Read Jon's received mail (inbox AND archived; threads changed since the last run, or the last `days`) and sort it. */
+export async function sortMail(opts: { by: string; days?: number } = { by: 'cron' }): Promise<RunResult> {
   const grant = await getGoogleReadGrant()
   const mailbox = grant.email
   if (!mailbox || !grant.granted) return { ok: false, why: 'Jon\'s Google read permission is not on.' }
+  const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}))
+  // Never sort without the private list: HR mail must be matched before any model sees it.
+  if (!privateListReady(priv)) return { ok: false, why: 'The private-mail list is missing, so nothing was read.' }
   const t = await accessTokenFor(mailbox)
   if (!t.token) return { ok: false, why: 'Google is not connected for ' + mailbox + '.' }
   const token = t.token
   const st = await getSettingFresh<any>(DESK_KEY, {})
-  const since = st?.lastRunAt ? Math.floor(Date.parse(st.lastRunAt) / 1000) - 600 : Math.floor(Date.now() / 1000) - 3 * 86400
+  // One read at a time: two quick taps, or a tap during the scheduled run, start one read.
+  if (st?.runningSince && Date.now() - Date.parse(st.runningSince) < 290_000) return { ok: false, why: 'A refresh is already running. It will show here when it finishes.' }
+  await setSetting(DESK_KEY, { ...(st || {}), runningSince: nowIso() }, opts.by)
+  const days = Math.max(1, Math.min(14, Math.floor(Number(opts.days) || 0)))
+  const since = opts.days ? Math.floor(Date.now() / 1000) - days * 86400
+    : st?.lastRunAt ? Math.floor(Date.parse(st.lastRunAt) / 1000) - 600 : Math.floor(Date.now() / 1000) - 7 * 86400
   const startedAt = nowIso()
-  const q = 'in:inbox -in:chats -in:drafts after:' + since
-  const list = await gmailGet(token, '/threads?maxResults=' + Math.min(50, opts.max || MAX_THREADS) + '&q=' + encodeURIComponent(q))
-  if (!list.ok) return { ok: false, why: list.status === 403 ? 'Gmail read permission is missing.' : 'Gmail answered ' + list.status + '.' }
-  const ids: string[] = ((list.data?.threads || []) as any[]).map(x => str(x.id)).filter(Boolean).slice(0, opts.max || MAX_THREADS)
-  const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}))
+  // All received mail, not only the inbox: an archived thread with no reply is still open business.
+  const q = '-in:chats -in:drafts -in:spam -in:trash -category:promotions -category:social after:' + since
+  const ids: string[] = []
+  let page = ''
+  do {
+    const list = await gmailGet(token, '/threads?maxResults=500&q=' + encodeURIComponent(q) + (page ? '&pageToken=' + encodeURIComponent(page) : ''))
+    if (!list.ok) { await setSetting(DESK_KEY, { ...(st || {}), runningSince: null }, opts.by); return { ok: false, why: list.status === 403 ? 'Gmail read permission is missing.' : 'Gmail answered ' + list.status + '.' } }
+    for (const x of (list.data?.threads || []) as any[]) if (str(x.id)) ids.push(str(x.id))
+    page = str(list.data?.nextPageToken)
+  } while (page && ids.length < LIST_CAP)
   const sb = supabaseAdmin()
-  const keys = ids.map(id => 'gmail:' + id)
-  const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys.length ? keys : ['-']))
-  const byKey = new Map(((have || []) as any[]).map(r => [str(r.source_key), itemFromRow(r)]))
-  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, skipped: 0, stopped: undefined as string | undefined }
+  const byKey = new Map<string, Item>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const keys = ids.slice(i, i + 200).map(id => 'gmail:' + id)
+    const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys))
+    for (const r of (have || []) as any[]) byKey.set(str(r.source_key), itemFromRow(r))
+  }
+  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, rechecked: 0, stopped: undefined as string | undefined }
   const started = Date.now()
-  for (const id of ids) {
-    if (Date.now() - started > 240_000) { out.stopped = 'time'; break }
+  const nowLine = nowLineET()
+  const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
+
+  const lessons = await learned().catch(() => '')
+  const done = new Set<string>()
+  const people = new Set<string>()
+  const one = async (id: string, force = false) => {
+    done.add(id)
     out.looked++
     const meta = await gmailGet(token, '/threads/' + encodeURIComponent(id) + '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc')
-    if (!meta.ok) continue
+    if (!meta.ok) return fail(id)
     const msgs = (meta.data?.messages || []) as any[]
-    if (!msgs.length) continue
+    if (!msgs.length) return fail(id)
     const last = msgs[msgs.length - 1]
     const lastAt = new Date(Number(last.internalDate) || Date.now()).toISOString()
     const cur = byKey.get('gmail:' + id)
     // Unchanged since we sorted it: nothing to do.
-    if (cur && cur.last_msg_at && Date.parse(cur.last_msg_at) >= Date.parse(lastAt)) { out.skipped++; continue }
+    if (!force && cur && cur.last_msg_at && Date.parse(cur.last_msg_at) >= Date.parse(lastAt)) { out.skipped++; return }
     const subject = cleanSubject(hdr(msgs[0], 'Subject'))
     const from = hdr(last, 'From')
+    const froms = msgs.map(m => hdr(m, 'From'))
     const labels: string[] = Array.from(new Set(msgs.flatMap(m => (Array.isArray(m?.labelIds) ? m.labelIds : []) as string[])))
     const contacts = Array.from(new Set(msgs.flatMap(m => [...addressesIn(hdr(m, 'From')), ...addressesIn(hdr(m, 'To')), ...addressesIn(hdr(m, 'Cc'))])))
       .filter(a => a !== mailbox.toLowerCase()).slice(0, 30)
+    const archived = archivedNoReply(last?.labelIds, from, mailbox)
     const base = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(from).slice(0, 200), contacts, link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso() }
     let row: Record<string, unknown>
     // Once private, always private: a sender later dropping off the list never re-opens an item to the model.
-    if (cur?.private || isPrivateMail(from, subject, priv)) {
-      // Private: no body read, no model, no summary. Only that it exists, so Jon can open it in Gmail.
-      row = { ...base, bucket: 'needs_you', title: 'Private email', what: '', todo: 'Open it in Gmail.', plan: '', draft: null, private: true, audit: null }
+    // Every From line counts, so a private sender anywhere in the thread keeps it from the model.
+    if (cur?.private || froms.some(f => isPrivateMail(f, subject, priv))) {
+      row = { ...base, bucket: 'needs_you', title: 'Private email', what: '', todo: 'Open it in Gmail.', plan: '', draft: null, private: true, audit: null, due: null }
       out.private++
     } else if (noiseByLabel(labels)) {
       row = { ...base, bucket: 'noise', title: maskSecrets(subject).slice(0, 200), what: '', todo: '', plan: '', private: false, audit: null }
       out.noise++
+    } else if (froms.every(f => isMachineMail(f)) && !machineNeedsRead(subject)) {
+      // System mail, by sender, no model. A long run of alerts in one thread is one item to look into.
+      const bucket = machineBucket(msgs.length)
+      row = { ...base, bucket, title: maskSecrets(subject).slice(0, 200), what: msgs.length > 1 ? msgs.length + ' automated messages in this thread.' : 'An automated message.', todo: bucket === 'look_into' ? 'See why this keeps alerting.' : '', plan: '', private: false, audit: null }
+      out.machine++
     } else {
-      const full = await gmailGet(token, '/threads/' + encodeURIComponent(id) + '?format=full')
-      if (!full.ok) continue
-      const fm = ((full.data?.messages || []) as any[]).slice(-MSGS_TO_MODEL)
-      const thread = fm.map(m => '--- ' + new Date(Number(m.internalDate) || 0).toISOString().slice(0, 16).replace('T', ' ') + ' UTC · from ' + hdr(m, 'From') + ' · to ' + hdr(m, 'To') + '\n' + bodyOf(m.payload)).join('\n\n')
-      const content = maskSecrets('Mailbox owner: ' + mailbox + '\nSubject: ' + subject + '\nGmail labels: ' + labels.join(', ') + '\n\nThread (newest last):\n' + thread)
-      const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content, 1200), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
+      // Only the newest messages, one by one: a 98-message thread in one read was too big and was skipped silently.
+      const tail = msgs.slice(-MSGS_TO_MODEL)
+      const full = await Promise.all(tail.map(m => gmailGet(token, '/messages/' + encodeURIComponent(str(m.id)) + '?format=full')))
+      if (full.some(f => !f.ok)) return fail(id)
+      const fm = full.map(f => (f.ok ? f.data : null) as any)
+      const thread = fm.map(m => '--- ' + etStamp(Number(m.internalDate) || 0) + ' · from ' + hdr(m, 'From') + ' · to ' + hdr(m, 'To') + (hdr(m, 'Cc') ? ' · cc ' + hdr(m, 'Cc') : '') + '\n' + bodyOf(m.payload)).join('\n\n')
+      // Later mail on the same subject OR with the same person (any thread), so a matter answered elsewhere is not left
+      // open. Each related thread shows its newest message's date, sender and snippet.
+      const person = replyTarget(froms, mailbox)[0] || ''
+      const terms = [subject.length >= 6 ? 'subject:"' + subject.replace(/"/g, '').slice(0, 80) + '"' : '', person ? 'from:' + person : '', person ? 'to:' + person : ''].filter(Boolean)
+      let related = ''
+      if (terms.length) {
+        const rl = await gmailGet(token, '/threads?maxResults=6&q=' + encodeURIComponent('{' + terms.join(' ') + '} -in:chats -in:drafts after:' + Math.floor(Date.parse(lastAt) / 1000 - 3600)))
+        const others = rl.ok ? ((rl.data?.threads || []) as any[]).filter(x => str(x.id) !== id).slice(0, 4) : []
+        const lines: string[] = []
+        for (const x of others) {
+          const m = await gmailGet(token, '/threads/' + encodeURIComponent(str(x.id)) + '?format=metadata&metadataHeaders=From')
+          const lm = m.ok ? ((m.data?.messages || []) as any[]).slice(-1)[0] : null
+          if (lm && Number(lm.internalDate) > Date.parse(lastAt) - 3600_000) lines.push('- ' + etStamp(Number(lm.internalDate)) + ' · from ' + hdr(lm, 'From') + ': ' + str(lm.snippet || x.snippet).slice(0, 240))
+        }
+        if (lines.length) related = '\n\nLater mail with the same person or subject, in OTHER threads (newest message of each):\n' + lines.join('\n')
+      }
+      const content = maskSecrets(nowLine + '\nMailbox owner: ' + mailbox + '\nSubject: ' + subject + '\nGmail labels: ' + labels.join(', ') + (archived ? '\nThis thread was archived and Jon has not replied.' : '') + '\nMessages in thread: ' + msgs.length + '\n\nThread (newest last):\n' + thread + related)
+      // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
+      const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + lessons, 1200), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
       const s = a ? readSort(a, subject) : null
-      if (!s) { out.stopped = out.stopped || 'model'; continue }
+      if (!s) { out.stopped = out.stopped || 'model'; return fail(id) }
       const set = settle(s.bucket, b ? readAudit(b) : null)
-      const draft = s.draft ? { to: addressesIn(from).filter(x => x !== mailbox.toLowerCase()).slice(0, 1), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft } : null
-      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: s.what, todo: s.todo, plan: s.plan, private: false }
+      const draft = s.draft ? { to: replyTarget(froms, mailbox), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() } : null
+      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo: s.todo, plan: s.plan, private: false }
+      if (s.due && !(cur && (await jonChose(cur.id, 'due')))) row.due = s.due
       // A draft Jon (or an edit he asked for) already changed is his: a new message updates the summary, not his words.
       if (!cur || !cur.draft || !(await hasEdits(cur.id))) row.draft = draft
+      else if (!force) row.todo = 'New reply since you edited this. ' + s.todo
+      if (!force && person) people.add(person)
     }
     if (cur) {
-      // A thread that moved reopens; a pile Jon chose by hand stays his.
-      const jonMoved = await jonChose(cur.id, 'bucket')
-      if (jonMoved) delete row.bucket
-      // A new reply after Jon approved the draft takes the approval back: he sees the new message before anything goes.
-      const reopen = cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready'
-      const note = cur.status === 'ready' ? 'a new reply came in after you approved; approval taken back, check the draft' : 'new message, sorted again'
+      // A pile Jon chose stays on a recheck; a NEWER message may move it again.
+      if (force && (await jonChose(cur.id, 'bucket'))) delete row.bucket
+      // A newer message reopens anything closed (Done, Later, Approved, No, Given); a recheck never reopens.
+      const reopen = !force && (cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready' || cur.status === 'no' || cur.status === 'given')
+      const note = force ? 'checked again against today\'s date' : cur.status === 'ready' ? 'a new reply came in after you approved; approval taken back, check the draft' : 'new message, sorted again'
       const r = await sb.from('gm_desk_items').update({ ...row, status: reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: note }].slice(-50) }).eq('id', cur.id)
-      if (!r.error) out.updated++
+      if (!r.error) out.updated++; else fail(id)
     } else {
       const r = await sb.from('gm_desk_items').insert({ ...row, status: 'open', receipt: [{ at: nowIso(), by: 'Sorter', what: 'sorted' }] })
-      if (!r.error) out.made++
+      if (!r.error) out.made++; else fail(id)
     }
   }
-  // Only move the mark when the run finished, so a stopped run picks up the rest next time. (More than 25 changed
-  // threads between two runs: the oldest wait for the next "Sort now".)
-  if (!out.stopped) await setSetting(DESK_KEY, { ...(st || {}), lastRunAt: startedAt }, opts.by)
+
+  let next = 0
+  const worker = async () => {
+    while (next < ids.length) {
+      if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
+      const id = ids[next++]
+      try { await one(id) } catch { fail(id) }
+    }
+  }
+  await Promise.all(Array.from({ length: WORKERS }, worker))
+  out.left = Math.max(0, ids.length - next)
+  // Then the daily recheck: open drafts and due dates sorted on an earlier day are read again against today.
+  if (!out.stopped) {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+    const { data: open } = await sb.from('gm_desk_items').select('*').eq('status', 'open').eq('private', false).like('source_key', 'gmail:%').order('updated_at', { ascending: true }).limit(200)
+    const again = ((open || []) as any[]).map(itemFromRow)
+      .filter(it => needsRecheck(it, today) || addressesIn(it.sender).some(a => people.has(a)))
+      .map(it => it.source_key.slice(6)).filter(id => !done.has(id)).slice(0, 30)
+    let k = 0
+    const reworker = async () => {
+      while (k < again.length) {
+        if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
+        const id = again[k++]
+        try { await one(id, true); out.rechecked++ } catch { fail(id) }
+      }
+    }
+    await Promise.all(Array.from({ length: WORKERS }, reworker))
+  }
+  if (page) out.stopped = out.stopped || 'more'
+  // Only move the mark when every thread was read, so a stopped or failed run picks up the rest next time.
+  const clean = !out.stopped && out.failed === 0
+  await setSetting(DESK_KEY, { ...(st || {}), runningSince: null, ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
   return out
+}
+
+/** Jon's corrections, newest first: pile moves, No with a reason, and his own draft wording. Never private items. */
+async function learned(): Promise<string> {
+  const sb = supabaseAdmin()
+  const { data: vs } = await sb.from('gm_desk_versions').select('item_id,by,changes,at').is('undone_at', null).order('id', { ascending: false }).limit(300)
+  const mine = ((vs || []) as any[]).filter(v => !/^Claude|^Sorter/.test(str(v.by)))
+  if (!mine.length) return ''
+  const ids = Array.from(new Set(mine.map(v => str(v.item_id)))).slice(0, 100)
+  const { data: its } = await sb.from('gm_desk_items').select('id,sender,title,private,reason').in('id', ids)
+  const byId = new Map(((its || []) as any[]).filter(i => !i.private).map(i => [str(i.id), i]))
+  const out: Lesson[] = []
+  let wording = 0
+  for (const v of mine) {
+    const it = byId.get(str(v.item_id))
+    if (!it) continue
+    for (const c of (v.changes || []) as any[]) {
+      if (c.field === 'bucket') out.push({ kind: 'pile', sender: str(it.sender), title: str(it.title), from: str(c.before), to: str(c.after) })
+      else if (c.field === 'status' && c.after === 'no' && str(it.reason).trim()) out.push({ kind: 'no', sender: str(it.sender), title: str(it.title), text: str(it.reason) })
+      else if (c.field === 'draft.body' && wording < 3 && str(c.after).trim()) { wording++; out.push({ kind: 'wording', sender: str(it.sender), title: str(it.title), text: str(c.after) }) }
+    }
+    if (out.length >= 20) break
+  }
+  return lessonLines(out)
+}
+
+/** Is there a message on the thread newer than the one the item was sorted from? A read error counts as "yes", so Yes
+ *  never goes through on a thread we could not check. */
+async function newerMessage(threadId: string, lastMsgAt: string | null): Promise<boolean> {
+  const grant = await getGoogleReadGrant()
+  if (!grant.email || !grant.granted) return true
+  const t = await accessTokenFor(grant.email)
+  if (!t.token) return true
+  const meta = await gmailGet(t.token, '/threads/' + encodeURIComponent(threadId) + '?format=minimal')
+  if (!meta.ok) return true
+  const msgs = (meta.data?.messages || []) as any[]
+  const last = Number(msgs[msgs.length - 1]?.internalDate) || 0
+  return !!lastMsgAt && last > Date.parse(lastMsgAt) + 1000
 }
 
 async function hasEdits(itemId: string): Promise<boolean> {

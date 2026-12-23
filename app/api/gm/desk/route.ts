@@ -8,7 +8,7 @@
 //   POST {action:'ask', id, text}        "change it to ...": the model edits under the model's rules
 //   POST {action:'new', text}           New ask: Jon's words become a draft item (nothing happens until his Yes)
 //   POST {action:'undo', version}        put a change back
-//   POST {action:'sort'}                 read the inbox now (read-only Gmail) and sort what changed
+//   POST {action:'sort', days?}          read received mail now (read-only Gmail; inbox and archived) and sort what changed
 // Nothing here sends, archives or labels mail.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
@@ -52,8 +52,9 @@ export async function POST(req: NextRequest) {
   try {
     const act = String(b?.action || '')
     if (act === 'sort') {
-      const r = await sortMail({ by: who })
-      await logAdmin({ email: who, area: 'gm-desk', action: 'sort', detail: r.ok ? { looked: r.looked, made: r.made, updated: r.updated } : { why: r.why } }).catch(() => {})
+      const days = Number(b?.days) > 0 ? Number(b.days) : undefined
+      const r = await sortMail({ by: who, days })
+      await logAdmin({ email: who, area: 'gm-desk', action: 'sort', detail: r.ok ? { looked: r.looked, made: r.made, updated: r.updated, failed: r.failed, rechecked: r.rechecked, left: r.left, days: days || null } : { why: r.why } }).catch(() => {})
       return NextResponse.json(r, { status: r.ok ? 200 : 409 })
     }
     if (act === 'new') {
