@@ -10,6 +10,7 @@ import { hkPlan } from '@/lib/garden/hk-plan'
 import { linkSettings } from '@/lib/garden/calendar-link'
 import { APP_URL } from './ui'
 import { gardenMailHtml } from './garden-mail'
+import { paceModel, monthSpan, type Pace, type PaceBooked } from './garden-pace'
 import { gardenModel, gardenSubject, mdy, type GRow, type GardenModel } from './garden-morning-rules'
 
 const s = (v: any) => (v == null ? '' : String(v))
@@ -49,17 +50,30 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
 }
 
 /** The email from a model. The look is lib/briefs/garden-mail.ts (2026-12-23). */
-export function renderGarden(model: GardenModel, syncAt: string | null = null): { subject: string; html: string } {
+export function renderGarden(model: GardenModel, syncAt: string | null = null, pace: Pace | null = null): { subject: string; html: string } {
   const html = gardenMailHtml(model, {
     dayLabel: niceDay(model.date), tomorrowLabel: mdy(addDays(model.date, 1)),
     synced: syncAt ? new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(new Date(syncAt)) : undefined,
-    boardUrl: `${APP_URL}/garden`, leafUrl: `${APP_URL}/garden-leaf-lime.png`,
+    boardUrl: `${APP_URL}/garden`, leafUrl: `${APP_URL}/garden-leaf-white.png`, pace,
   })
   return { subject: gardenSubject(model, niceDay(model.date)), html }
 }
 
-export async function buildGardenMorning(): Promise<{ subject: string; html: string; counts: { checkouts: number; arrivals: number } }> {
-  const { model, syncAt } = await loadGardenModel()
+/** Revenue and pace from the nightly report's own reader. null when a read was cut short or failed: no figure beats a wrong one. */
+export async function loadGardenPace(): Promise<Pace | null> {
+  try {
+    const [{ gardenNightly }, { loadBooked, narrow }, { channelName }] = await Promise.all([import('@/lib/garden/nightly'), import('@/lib/garden/segments'), import('@/lib/garden/revenue')])
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    const [nightly, week] = await Promise.all([gardenNightly({ from: monthSpan(today, -1).from, to: monthSpan(today, 1).to }), loadBooked(addDays(today, -7), today)])
+    if (nightly.partial || week.partial) return null
+    const booked: PaceBooked[] = (['garden', 'botanica'] as const).flatMap(side => narrow({ rooms: [], stays: week.stays }, side, null, channelName).stays.map(x => ({ side, status: x.status, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, total: x.total })))
+    return paceModel({ today, days: nightly.days as any, booked })
+  } catch { return null }
+}
+
+/** `htmlWithRevenue` is the same email with Revenue and pace at the end, for the people allowed to see it. */
+export async function buildGardenMorning(opts: { revenue?: boolean } = {}): Promise<{ subject: string; html: string; htmlWithRevenue?: string; counts: { checkouts: number; arrivals: number } }> {
+  const [{ model, syncAt }, pace] = await Promise.all([loadGardenModel(), opts.revenue ? loadGardenPace() : Promise.resolve(null)])
   const r = renderGarden(model, syncAt)
-  return { ...r, counts: { checkouts: model.counts.departures, arrivals: model.counts.arrivals } }
+  return { ...r, ...(pace ? { htmlWithRevenue: renderGarden(model, syncAt, pace).html } : {}), counts: { checkouts: model.counts.departures, arrivals: model.counts.arrivals } }
 }
