@@ -7,7 +7,7 @@
 // failure.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BUCKETS, BUCKET_LABEL, BUCKET_HINT, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine,
+  BUCKETS, BUCKET_LABEL, BUCKET_HINT, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems,
   type Bucket, type Item, type Version,
 } from '@/lib/gm-desk-rules'
 
@@ -23,6 +23,7 @@ const when = (iso: string | null) => {
 const senderName = (s: string) => (s.replace(/<[^>]*>/, '').replace(/"/g, '').trim() || s).slice(0, 60)
 const QUICK: Record<string, string[]> = { email: ['Shorter', 'Warmer', 'More direct', 'Ask for an answer by Friday'], task: ['Simpler', 'Add a photo step'] }
 const OPEN = new Set(['open', 'failed'])
+const fromLine = (it: Item) => (it.sender === 'Your ask' ? 'From your ask' : KIND_LABEL[it.kind] + ' from ' + senderName(it.sender))
 
 /** The words that changed between two drafts, as runs to highlight (a word-level LCS, as in the sample). */
 export function diffRuns(a: string, b: string): { t: string; new: boolean }[] {
@@ -40,6 +41,9 @@ export function diffRuns(a: string, b: string): { t: string; new: boolean }[] {
   }
   return out
 }
+
+const grow = (e: { currentTarget: HTMLTextAreaElement }) => { const t = e.currentTarget; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px' }
+const growRef = (t: HTMLTextAreaElement | null) => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px' } }
 
 type State = { on: boolean; lastRunAt: string | null; mailbox: string | null; granted: boolean }
 
@@ -69,7 +73,7 @@ export function GmDesk() {
 
   const live = useMemo(() => (items || []).filter(it => OPEN.has(it.status)), [items])
   const counts = useMemo(() => { const c: Record<string, number> = {}; for (const it of live) c[it.bucket] = (c[it.bucket] || 0) + 1; return c }, [live])
-  const shown = useMemo(() => live.filter(it => it.bucket === pile), [live, pile])
+  const shown = useMemo(() => sortItems(live.filter(it => it.bucket === pile)), [live, pile])
   const others = useMemo(() => (items || []).filter(it => it.bucket === pile && !OPEN.has(it.status)), [items, pile])
   const open = useMemo(() => (items || []).find(x => x.id === openId) || null, [items, openId])
   const replace = (it: Item) => setItems(list => { const l = list || []; return l.some(x => x.id === it.id) ? l.map(x => (x.id === it.id ? it : x)) : [it, ...l] })
@@ -140,7 +144,7 @@ function Row({ it, on, onOpen }: { it: Item; on: boolean; onOpen: () => void }) 
   return (
     <button type="button" onClick={onOpen} aria-current={on || undefined}>
       <span className="gd-r1"><b>{lead}</b><em className={now ? 'gd-now' : ''}>{OPEN.has(it.status) ? due : STATUS_LABEL[it.status]}</em></span>
-      <span className="gd-r2">{it.title !== lead && !it.private ? it.title + ' · ' : ''}{KIND_LABEL[it.kind]} from {senderName(it.sender)}{it.audit && !it.audit.agreed ? ' · checker differed' : ''}</span>
+      <span className="gd-r2">{it.title !== lead && !it.private ? it.title + ' · ' : ''}{fromLine(it)}{it.audit && !it.audit.agreed ? ' · checker differed' : ''}</span>
     </button>
   )
 }
@@ -196,7 +200,7 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
   const gap = /\[[^\]\n]{1,80}\]/.test((item.draft?.body || '') + ' ' + (item.draft?.subject || ''))
   const differ = differLine(item)
   const isTask = item.kind === 'task'
-  const noTo = !isTask && !(item.draft?.to.length)
+  const noTo = item.kind === 'email' && !!item.draft && !item.draft.to.length
 
   return (
     <>
@@ -208,18 +212,18 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
               {item.link ? <a className="gd-text" href={item.link} target="_blank" rel="noopener noreferrer">Open in Gmail</a> : null}</span>
           </div>
           <div>
-            <p className="gd-meta">{KIND_LABEL[item.kind]} from {senderName(item.sender)}{item.last_msg_at ? ' · ' + when(item.last_msg_at) : ''} · {BUCKET_LABEL[item.bucket]}</p>
+            <p className="gd-meta">{fromLine(item)}{item.last_msg_at ? ' · ' + when(item.last_msg_at) : ''} · {BUCKET_LABEL[item.bucket]}</p>
             <h2>{item.title}</h2>
             {item.what ? <p style={{ marginTop: 6 }}>{item.what}</p> : null}
             {item.todo ? <p style={{ marginTop: 4 }} className="gd-meta">To do: {item.todo}</p> : null}
-            {open && !item.private && item.draft ? <p className="gd-does">{yesLine(item)}</p> : null}
+            {open && !item.private && (item.draft || item.kind === 'bill') ? <p className="gd-does">{yesLine(item)}</p> : null}
             {!open ? <p className="gd-does">{STATUS_LABEL[item.status]}{item.status === 'ready' ? '. Not sent, because sending is off.' : ''}{item.reason ? ' · ' + item.reason : ''}</p> : null}
           </div>
-          {differ ? <p className="gd-alert">{differ}</p> : item.audit?.agreed ? <p className="gd-meta">The checker agreed with this pile.</p> : null}
+          {differ ? <p className="gd-alert">{differ}</p> : null}
 
           {item.private ? (
             <p className="gd-alert">Private mail. It is not read, summarised or sent to any model. Open it in Gmail.</p>
-          ) : (
+          ) : !item.draft && item.kind === 'bill' ? null : (
             <div>
               <h3>{isTask ? 'What ' + (item.owner || 'they') + ' will see' : 'What goes out'}</h3>
               <div className="gd-paper">
@@ -229,7 +233,7 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
                   <div className="gd-field"><span>Cc</span>{(item.draft?.cc || []).map((n, x) => <span key={n} className="gd-who">{n}<button type="button" aria-label={'Remove ' + n} onClick={() => drop('draft.cc', x)}>&times;</button></span>)}<button type="button" className="gd-text" onClick={() => addTo('draft.cc')}>Add</button></div>
                 </>}
                 <div className="gd-field"><label htmlFor="gd-subj">{isTask ? 'Task' : 'Subject'}</label>
-                  <input id="gd-subj" key={'s' + item.updated_at} defaultValue={item.draft?.subject || ''} onBlur={e => { if (e.target.value !== (item.draft?.subject || '')) patch('subject', { 'draft.subject': e.target.value }, true) }} /></div>
+                  <textarea id="gd-subj" rows={1} className="gd-grow" key={'s' + item.updated_at} defaultValue={item.draft?.subject || ''} onInput={grow} ref={growRef} onBlur={e => { if (e.target.value !== (item.draft?.subject || '')) patch('subject', { 'draft.subject': e.target.value }, true) }} /></div>
                 <Editable key={'b' + item.updated_at} value={item.draft?.body || ''} before={before} onSave={saveBody} placeholder={isTask ? 'The steps, one a line' : 'No reply drafted. Tap here to write one, or ask for a change below.'} />
                 {isTask ? <div className="gd-tf"><span className="gd-ava">{(item.owner || '?').slice(0, 1).toUpperCase()}</span><span>{item.owner || 'Nobody yet'}</span><span>{item.due ? 'Due ' + dayWord(item.due) : 'No due date'}</span></div> : null}
               </div>
@@ -240,12 +244,14 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
             </div>
           )}
 
+          {!item.private && item.link ? <Answers id={item.id} /> : null}
+
           {!item.private ? (
             <div>
               <h3>After your yes</h3>
               <ul className="gd-steps">
                 {steps.map((s, x) => (
-                  <li key={x}><input aria-label={'Step ' + (x + 1)} value={s} onChange={e => setSteps(st => st.map((y, i) => (i === x ? e.target.value : y)))}
+                  <li key={x}><textarea rows={1} className="gd-grow" ref={growRef} onInput={grow} aria-label={'Step ' + (x + 1)} value={s} onChange={e => setSteps(st => st.map((y, i) => (i === x ? e.target.value : y)))}
                     onBlur={() => { const p = steps.filter(Boolean).join('\n'); if (p !== item.plan) patch('plan', { plan: p }, true) }} />
                     <button type="button" aria-label={'Remove step ' + (x + 1)} onClick={() => { const n = steps.filter((_, i) => i !== x); setSteps(n); patch('plan', { plan: n.filter(Boolean).join('\n') }, true) }}>&times;</button></li>
                 ))}
@@ -285,8 +291,8 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
               <button type="button" className="gd-main" disabled={!!busy} onClick={no}>Drop it</button><button type="button" className="gd-text" onClick={() => setNoOpen(false)}>Cancel</button></div>
           ) : (
             <div className="gd-go">
-              {item.draft && !item.private ? <button type="button" className="gd-main" disabled={!!busy || gap || noTo} onClick={yes}>
-                {gap ? 'Fill in the [blank] first' : noTo ? 'Add who it goes to first' : isTask ? 'Yes, create it' : 'Yes, send it'}</button>
+              {(item.draft || item.kind === 'bill') && !item.private ? <button type="button" className="gd-main" disabled={!!busy || gap || noTo} onClick={yes}>
+                {gap ? 'Fill in the [blank] first' : noTo ? 'Add who it goes to first' : 'Yes, approve it'}</button>
                 : <button type="button" className="gd-main" disabled={!!busy} onClick={() => patch('done', { status: 'done' })}>Done</button>}
               <button type="button" className="gd-text" disabled={!!busy} onClick={later}>Later</button>
               <button type="button" className="gd-text" disabled={!!busy} onClick={() => setNoOpen(true)}>No</button>
@@ -295,6 +301,26 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
         </> : <div className="gd-go"><button type="button" style={{ flex: 1 }} disabled={!!busy} onClick={() => patch('reopen', { status: 'open' })}>Bring it back</button></div>}
       </div>
     </>
+  )
+}
+
+/** "The email it answers": read from Gmail when opened (masked on the server, never stored). */
+function Answers({ id }: { id: string }) {
+  const [mails, setMails] = useState<{ from: string; at: string; body: string }[] | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const load = async () => {
+    if (mails) return
+    const r = await fetch('/api/gm/desk?thread=1&id=' + id, { cache: 'no-store' })
+    const j = await r.json().catch(() => ({}))
+    if (j?.ok) setMails(j.mails || []); else setErr(j?.error || 'Could not read the email just now.')
+  }
+  return (
+    <details className="gd-details" onToggle={e => { if ((e.currentTarget as HTMLDetailsElement).open) load() }}>
+      <summary>The email it answers</summary>
+      {err ? <p className="gd-meta">{err}</p> : !mails ? <p className="gd-meta">Reading it from Gmail…</p> : !mails.length ? <p className="gd-meta">Nothing to show.</p> : mails.map((m, i) => (
+        <div key={i} className="gd-mail"><b>{senderName(m.from)}</b> <span className="gd-meta">{when(m.at)}</span><p>{m.body}</p></div>
+      ))}
+    </details>
   )
 }
 
@@ -342,9 +368,14 @@ function Style() {
   return <style>{`
 .gd{--navy:#0A175F;--ink:#171D3A;--soft:#565C78;--sand:#F6F2EA;--sand2:#E9E1D3;--line:#DDD4C3;--red:#A3271F;background:var(--sand);color:var(--ink);font:16px/1.5 Montserrat,Helvetica,Arial,sans-serif;border-radius:16px;overflow:hidden;border:1px solid var(--line)}
 .gd *{box-sizing:border-box;min-width:0}
+.gd button,.gd input,.gd select,.gd textarea{font-family:inherit}
+.gd-grow{flex:1;width:100%;resize:none;overflow:hidden;border:0;background:none;font-size:16px;line-height:1.45;padding:10px 4px;color:var(--ink);font-weight:600}
+.gd-steps .gd-grow{font-weight:400}
+.gd-mail{padding:12px 0;border-bottom:1px solid var(--sand2)}.gd-mail p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px;font-size:15px}
 .gd button{cursor:pointer;min-height:44px;border:1px solid #A9A08D;border-radius:22px;background:#fff;padding:0 16px;font-weight:600;color:var(--ink);font-size:15px}
 .gd button:disabled{color:#6D6A62;background:var(--sand2);border-color:var(--line);cursor:default}
 .gd h2,.gd h3,.gd p{margin:0}
+.gd h2,.gd h3{font-weight:700}
 .gd .gd-text{border:0;background:none;color:var(--navy);text-decoration:underline;padding:0 6px;min-height:36px;font-weight:600;font-size:15px}
 .gd .gd-text:disabled{background:none}
 .gd .gd-main{background:var(--navy);color:#fff;border-color:var(--navy)}
@@ -421,8 +452,8 @@ function Style() {
 .gd-wide{display:none}
 .gd-open .gd-list{display:none}.gd-open .gd-item{display:flex}
 @media(min-width:900px){
-.gd-list{flex:0 0 400px;max-height:80vh;overflow-y:auto}.gd-item,.gd-open .gd-item{display:flex}.gd-open .gd-list{display:block}
-.gd-back{visibility:hidden}.gd-scroll{padding:16px 32px 32px;max-height:calc(80vh - 120px);overflow-y:auto}.gd-wide{display:inline;margin-left:6px}
+.gd-wrap{height:calc(100vh - 230px);min-height:560px}.gd-list{flex:0 0 400px;overflow-y:auto}.gd-item{overflow:hidden}.gd-item,.gd-open .gd-item{display:flex}.gd-open .gd-list{display:block}
+.gd-back{visibility:hidden}.gd-scroll{padding:16px 32px 32px;overflow-y:auto;min-height:0}.gd-wide{display:inline;margin-left:6px}
 }
 `}</style>
 }

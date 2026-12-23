@@ -2,6 +2,7 @@
 // cookie). No admin, no read-everything person and no API key reads it.
 //   GET                         the open items, the desk's state
 //   GET ?id=<uuid>              one item and its versions
+//   GET ?id=<uuid>&thread=1     "the email it answers": read from Gmail now, masked, not stored
 //   POST {action:'patch', id, patch, expect?}  Jon's own edit (any field, including approve, pile and amount); expect =
 //                                        the updated_at it was made on, refused if the item moved (two devices)
 //   POST {action:'ask', id, text}        "change it to ...": the model edits under the model's rules
@@ -12,7 +13,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { logAdmin } from '@/lib/activity'
-import { askEdit, newAsk, deskState, itemById, listDesk, patchItem, sortMail, undoVersion, versionsFor, DeskNotReady } from '@/lib/gm-desk'
+import { askEdit, newAsk, threadFor, deskState, itemById, listDesk, patchItem, sortMail, undoVersion, versionsFor, DeskNotReady } from '@/lib/gm-desk'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -29,6 +30,10 @@ export async function GET(req: NextRequest) {
     const id = req.nextUrl.searchParams.get('id')
     if (id) {
       if (!UUID.test(id)) return NextResponse.json({ ok: false, error: 'Bad id.' }, { status: 400 })
+      if (req.nextUrl.searchParams.get('thread') === '1') {
+        const t = await threadFor(id)
+        return t.ok ? NextResponse.json({ ok: true, mails: t.mails }) : NextResponse.json({ ok: false, error: t.why }, { status: 409 })
+      }
       const item = await itemById(id)
       if (!item) return NextResponse.json({ ok: false, error: 'That item is gone.' }, { status: 404 })
       return NextResponse.json({ ok: true, item, versions: await versionsFor(id) })

@@ -247,7 +247,7 @@ Money (an invoice, refund, claim, repair or payment) is never "close" or "noise"
 
 export const SORT_PROMPT = COMMON + `
 Return ONLY a JSON object:
-{"bucket": one of the piles, "title": a short title in plain words (under 80 characters), "what": one sentence on what this is, "todo": one sentence on what to do next (empty for notification/noise), "plan": up to 3 short steps an assistant would take (empty if none), "reply": true if Jon should send a reply, "draft": if reply, the reply in Jon's voice (short, warm, direct, no emoji, signed "Jon"), else ""}
+{"bucket": one of the piles, "title": a short title in plain words (under 80 characters), "what": one sentence on what this is, "todo": one sentence on what to do next (empty for notification/noise), "plan": up to 3 short steps an assistant would take (empty if none), "bill": true if this is an invoice or bill to pay (then no reply draft: Jon approves it and it goes to payables), "reply": true if Jon should send a reply, "draft": if reply, the reply in Jon's voice (short, warm, direct, no emoji, signed "Jon"), else ""}
 Never invent facts, amounts, dates or promises that are not in the thread. If a reply needs a figure or a decision you do not have, write [Jon: ...] in the draft where it goes.`
 
 /** The second pass sees the same thread and NOT the first answer, so it cannot just agree. */
@@ -268,7 +268,7 @@ export function parseJson(text: unknown): any | null {
   try { return JSON.parse(t.slice(a, b + 1)) } catch { return null }
 }
 
-export type Sorted = { bucket: Bucket; title: string; what: string; todo: string; plan: string; draft: string }
+export type Sorted = { bucket: Bucket; title: string; what: string; todo: string; plan: string; draft: string; bill: boolean }
 export function readSort(text: unknown, fallbackTitle: string): Sorted | null {
   const j = parseJson(text)
   if (!j || !isBucket(j.bucket)) return null
@@ -280,7 +280,8 @@ export function readSort(text: unknown, fallbackTitle: string): Sorted | null {
     what: one(j.what, 400),
     todo: j.bucket === 'notification' || j.bucket === 'noise' ? '' : one(j.todo, 400),
     plan: maskSecrets(plan).slice(0, 1000),
-    draft: j.reply && str(j.draft).trim() ? maskSecrets(str(j.draft).replace(/\r\n/g, '\n').trim()).slice(0, 6000) : '',
+    bill: j.bill === true,
+    draft: j.bill !== true && j.reply && str(j.draft).trim() ? maskSecrets(str(j.draft).replace(/\r\n/g, '\n').trim()).slice(0, 6000) : '',
   }
 }
 export function readAudit(text: unknown): { bucket: Bucket; what: string } | null {
@@ -359,11 +360,14 @@ export function readNewAsk(text: unknown): NewAsk | null {
 /** The one line that says what Yes does. Sending is off, so it says that too. */
 export function yesLine(it: Pick<Item, 'kind' | 'draft' | 'owner'>): string {
   const to = (it.draft?.to || []).join(' and ')
-  if (it.kind === 'task') return 'Yes creates this task for ' + (it.owner || 'whoever you pick') + '.'
+  if (it.kind === 'task') return 'Yes creates this task for ' + (it.owner || 'whoever you pick') + '. Creating is off for now, so Yes marks it approved.'
+  if (it.kind === 'bill') return 'Yes approves this bill for payables. Forwarding it is off for now, so Yes marks it approved.'
   return 'Yes sends this to ' + (to || 'no one yet') + ' from your email. Sending is off for now, so Yes marks it approved.'
 }
 /** The list row's lead: what Yes does, in a few words. */
-export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title'>): string {
+export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner'>): string {
+  if (it.kind === 'task') return 'Create a task for ' + (it.owner || 'someone')
+  if (it.kind === 'bill') return 'Approve a bill: ' + it.title
   if (it.kind === 'email' && it.draft) {
     const to = it.draft.to[0] || ''
     // The sender's own name when the reply goes back to them ("Reply to Sam"), else the address.

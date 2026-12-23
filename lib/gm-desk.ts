@@ -164,6 +164,22 @@ export async function newAsk(text: string, by: string) {
   return { ok: true as const, item: itemFromRow((ins.data as any[])[0]) }
 }
 
+/** "The email it answers": the thread's last few messages, read from Gmail when Jon opens the item, masked, never stored. */
+export async function threadFor(id: string): Promise<{ ok: true; mails: { from: string; at: string; body: string }[] } | { ok: false; why: string }> {
+  const it = await itemById(id)
+  if (!it) return { ok: false, why: 'That item is gone.' }
+  if (it.private) return { ok: false, why: 'Private mail is not read here. Open it in Gmail.' }
+  if (!it.source_key.startsWith('gmail:')) return { ok: true, mails: [] }
+  const grant = await getGoogleReadGrant()
+  if (!grant.email || !grant.granted) return { ok: false, why: 'Gmail read permission is off.' }
+  const t = await accessTokenFor(grant.email)
+  if (!t.token) return { ok: false, why: 'Google is not connected.' }
+  const r = await gmailGet(t.token, '/threads/' + encodeURIComponent(it.source_key.slice(6)) + '?format=full')
+  if (!r.ok) return { ok: false, why: 'Gmail answered ' + r.status + '.' }
+  const msgs = ((r.data?.messages || []) as any[]).slice(-MSGS_TO_MODEL)
+  return { ok: true, mails: msgs.map(m => ({ from: maskSecrets(hdr(m, 'From')).slice(0, 200), at: new Date(Number(m.internalDate) || 0).toISOString(), body: maskSecrets(bodyOf(m.payload)) })) }
+}
+
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; skipped: number; stopped?: string } | { ok: false; why: string }
@@ -236,7 +252,7 @@ export async function sortMail(opts: { by: string; max?: number } = { by: 'cron'
       if (!s) { out.stopped = out.stopped || 'model'; continue }
       const set = settle(s.bucket, b ? readAudit(b) : null)
       const draft = s.draft ? { to: addressesIn(from).filter(x => x !== mailbox.toLowerCase()).slice(0, 1), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft } : null
-      row = { ...base, bucket: set.bucket, audit: set.audit, title: s.title, what: s.what, todo: s.todo, plan: s.plan, private: false }
+      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: s.what, todo: s.todo, plan: s.plan, private: false }
       // A draft Jon (or an edit he asked for) already changed is his: a new message updates the summary, not his words.
       if (!cur || !cur.draft || !(await hasEdits(cur.id))) row.draft = draft
     }
