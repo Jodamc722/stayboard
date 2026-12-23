@@ -3,7 +3,7 @@
 // access. This should be a per user setting vs a role").
 //
 // GET  → every active app user × their vault_access row (or none), with how they have used it:
-//        last unlock, unlocks, reveals and opens in the last 30 days, wrong PINs. Admins only.
+//        last unlock, unlocks, opens and copies in the last 30 days, wrong PINs. Admins only.
 // POST → { email, enabled?, level?, collections?, clearPin?, note?, revoke? }. Every change writes its own
 //        audit row ('grant', 'revoke', 'pin', 'access'). A revoke bumps `version`, which kills any
 //        unlock window the person holds on their next request.
@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAccess, isSuperadmin } from '@/lib/access'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { ACCESS, LOG, allVaultAccess, logAccess, isMissingTable, setVaultPin } from '@/lib/vault'
+import { ACCESS, LOG, allVaultAccess, logAccess, isMissingTable, openWindow, setVaultPin } from '@/lib/vault'
 import { accessChangeProblem } from '@/lib/vault-rules'
 import { hasVr } from '@/lib/access'
 
@@ -44,14 +44,14 @@ export async function GET() {
       db.from(LOG).select('email,action,detail,created_at').gte('created_at', since).limit(5000),
     ])
     const byEmail = new Map(rows.map(r => [r.email, r]))
-    const use: Record<string, { unlocks: number; reveals: number; opens: number; wrong: number; last: string | null }> = {}
+    const use: Record<string, { unlocks: number; copies: number; opens: number; wrong: number; last: string | null }> = {}
     for (const l of (log || []) as any[]) {
       const e = lower(l.email); if (!e) continue
-      const u = (use[e] ||= { unlocks: 0, reveals: 0, opens: 0, wrong: 0, last: null })
+      const u = (use[e] ||= { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null })
       const a = String(l.action || '')
       if (a === 'unlock') u.unlocks++
-      else if (a === 'reveal' || a === 'copy') u.reveals++
-      else if (a === 'open' || a === 'download' || a === 'file') u.opens++
+      else if (a === 'copy') u.copies++
+      else if (a === 'reveal' || a === 'open' || a === 'download' || a === 'file') u.opens++
       else if (a === 'denied' && /wrong/i.test(String(l.detail || ''))) u.wrong++
       if (!u.last || l.created_at > u.last) u.last = l.created_at
     }
@@ -65,7 +65,7 @@ export async function GET() {
         hasRow: !!a, hasPin: !!a?.hasPin, grantedBy: a?.grantedBy || null, grantedAt: a?.grantedAt || null,
         revokedAt: a?.revokedAt || null, revokedBy: a?.revokedBy || null, note: a?.note || null,
         lastUnlockAt: a?.lastUnlockAt || null, unlockCount: a?.unlockCount || 0,
-        use30: use[email] || { unlocks: 0, reveals: 0, opens: 0, wrong: 0, last: null },
+        use30: use[email] || { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null },
       }
     }).sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.email.localeCompare(b.email))
     // Rows for people no longer in app_users (left the company, row never removed) — still shown so they can be revoked.
@@ -73,7 +73,7 @@ export async function GET() {
     for (const a of rows) if (!known.has(a.email)) people.push({
       email: a.email, name: '', role: null, owner: false, enabled: a.enabled, level: a.level, collections: a.collections, hasRow: true, hasPin: a.hasPin,
       grantedBy: a.grantedBy, grantedAt: a.grantedAt, revokedAt: a.revokedAt, revokedBy: a.revokedBy, note: (a.note ? a.note + ' · ' : '') + 'no longer an app user',
-      lastUnlockAt: a.lastUnlockAt, unlockCount: a.unlockCount, use30: use[a.email] || { unlocks: 0, reveals: 0, opens: 0, wrong: 0, last: null },
+      lastUnlockAt: a.lastUnlockAt, unlockCount: a.unlockCount, use30: use[a.email] || { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null },
     })
     return NextResponse.json({ ok: true, people, isOwner: isSuperadmin(g.access.email) })
   } catch (e: any) {
@@ -86,6 +86,8 @@ export async function POST(req: NextRequest) {
   const g = await admin()
   if ('res' in g) return g.res
   const me = lower(g.access.email)
+  const win = await openWindow(req, me, isSuperadmin(g.access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const b = await req.json().catch(() => ({} as any))
   const email = lower(b.email)
   if (!email || !email.includes('@')) return NextResponse.json({ ok: false, error: 'Whose access?' }, { status: 400 })

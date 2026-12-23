@@ -33,7 +33,7 @@ export function useVaultPeople(on: boolean): VaultPerson[] | null {
 /** What the sharer needs to hear after a share, in one sentence. */
 export function sharedMessage(j: { person?: VaultPerson; door?: { on: boolean; hasPin: boolean } }): string {
   const who = j.person?.name || j.person?.email || 'They'
-  if (j.door && !j.door.on) return 'Shared with ' + who + ', but they do not have vault access yet. The owner switches that on under Access.'
+  if (j.door && !j.door.on) return 'Shared with ' + who + ', but they do not have vault access yet. The owner lets them in under People.'
   if (j.person && !j.person.page) return 'Shared with ' + who + ', but their role does not show the Vault page. Turn Vault on for them in Users & admin.'
   if (j.door && !j.door.hasPin) return 'Shared with ' + who + '. The first time they open the Vault page, it asks them to choose a PIN.'
   return 'Shared with ' + who + '. They open it with their own PIN.'
@@ -67,7 +67,7 @@ export function BankForm({ editing, onDone, onCancel }: {
       if (editing) { onDone('Saved.'); return }
       if (!who) { onDone('Stored. Only you can open it until you share it.'); return }
       const s = await fetch('/api/vault/grants', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: j.item.id, email: who }) }).then(r => r.json()).catch(() => ({}))
-      onDone(s.ok ? 'Stored. ' + sharedMessage(s) : 'Stored, but not shared: ' + (s.error || 'that did not go through') + ' Share it from the ⋯ menu.')
+      onDone(s.ok ? 'Stored. ' + sharedMessage(s) : 'Stored, but not shared: ' + (s.error || 'that did not go through') + ' Open its menu and choose Who can open it.')
     } catch (e: any) { setErr(String(e?.message || e)) } finally { setBusy(false) }
   }
 
@@ -113,11 +113,11 @@ export function BankForm({ editing, onDone, onCancel }: {
   )
 }
 
-/** Opened bank details: one line per field, each with its own Copy. */
-export function BankReveal({ plain, onHide }: { plain: string; onHide: () => void }) {
+/** Opened bank details: one line per field, each with its own Copy, logged like any other. */
+export function BankReveal({ plain, onHide, onCopy }: { plain: string; onHide: () => void; onCopy: () => Promise<unknown> }) {
   const [copied, setCopied] = useState('')
   const v = readBank(plain)
-  const copy = async (id: string, s: string) => { try { await navigator.clipboard.writeText(s); setCopied(id); setTimeout(() => setCopied(''), 1500) } catch { /* no clipboard */ } }
+  const copy = async (id: string, s: string) => { try { await onCopy(); await navigator.clipboard.writeText(s); setCopied(id); setTimeout(() => setCopied(''), 1500) } catch { /* no clipboard */ } }
   return (
     <div className="px-3 sm:px-4 pb-3">
       <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-3 space-y-1.5">
@@ -137,7 +137,7 @@ export function BankReveal({ plain, onHide }: { plain: string; onHide: () => voi
 }
 
 /** Choose or change your own PIN. `needsCurrent` is the label of what is asked first, or null for a first PIN. */
-export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'PIN' | 'vault code' | null; onDone: () => void; onCancel?: () => void }) {
+export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'PIN' | 'vault code' | null; onDone: (pin: string) => void; onCancel?: () => void }) {
   const [current, setCurrent] = useState('')
   const [pin, setPin] = useState('')
   const [again, setAgain] = useState('')
@@ -152,7 +152,7 @@ export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'PI
     try {
       const j = await fetch('/api/vault/pin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ pin, current: current || undefined }) }).then(r => r.json())
       if (!j.ok) throw new Error(j.error || 'Could not save the PIN.')
-      onDone()
+      onDone(pin.trim())
     } catch (e: any) { setErr(String(e?.message || e)) } finally { setBusy(false) }
   }
   const box = inp + ' sm:w-44'
@@ -160,7 +160,7 @@ export function PinSetup({ needsCurrent, onDone, onCancel }: { needsCurrent: 'PI
     <form onSubmit={save} className="rounded-2xl border border-brand-200 bg-brand-50/40 p-4 space-y-3">
       <div>
         <div className="text-[13.5px] font-bold text-ink flex items-center gap-1.5"><Lock size={14} /> {needsCurrent === 'PIN' ? 'Change your vault PIN' : 'Choose your vault PIN'}</div>
-        <p className="text-[12px] text-muted mt-0.5">You type it each time you open something here. Only you know it, so don’t reuse your password or tell anyone.</p>
+        <p className="text-[12px] text-muted mt-0.5">It opens the Vault. Only you know it, so don’t reuse your password or tell anyone.</p>
       </div>
       <div className="flex flex-wrap gap-3">
         {needsCurrent && <label className="block w-full sm:w-auto"><span className={lbl}>{needsCurrent === 'PIN' ? 'Current PIN' : 'Vault code'}</span><input type="password" autoComplete="off" value={current} onChange={e => setCurrent(e.target.value)} className={box} /></label>}

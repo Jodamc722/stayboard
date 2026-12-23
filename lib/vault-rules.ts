@@ -86,3 +86,57 @@ export function accessChangeProblem(o: { byOwner: boolean; self: boolean; target
   if (o.self || o.targetAdmin) return 'Only the owner can change an admin’s vault access.'
   return null
 }
+
+/** The bank details form (built 2026-12-22) stays out of the Vault's screens until Jon says to turn it on. */
+export const BANK_ENTRY = false
+
+// ── The log, in words (Jon, 2026-12-23: "a log of whose access it and whatever they copy … or open up") ─────
+const FIELD_WORDS: Record<string, string> = {
+  title: 'name', secret_cipher: 'password', notes_cipher: 'notes', category: 'type', property_id: 'property', unit_no: 'unit',
+  username: 'username', url: 'link', expires_on: 'expiry date', collection_id: 'who can open it', tags: 'tags', reservation_id: 'reservation',
+}
+/** Which fields an edit touched, never what they became. */
+export const changedWords = (keys: string[]): string => Array.from(new Set(keys.map(k => FIELD_WORDS[k]).filter(Boolean))).join(', ') || 'no change'
+
+export type LogKind = 'in' | 'open' | 'copy' | 'refused' | 'change'
+export type LogRow = { action: string; detail?: string | null; title?: string | null }
+
+/** One line of the log as a sentence without its subject: { verb: 'Copied the password for', thing: 'Airbnb' }. */
+export function logWords(r: LogRow): { kind: LogKind; verb: string; thing: string } {
+  const d = String(r.detail || ''), t = String(r.title || '')
+  const f = ['password', 'username', 'notes'].includes(d) ? 'the ' + d : 'the login'
+  switch (r.action) {
+    case 'unlock': return { kind: 'in', verb: 'Opened the Vault', thing: '' }
+    case 'lock': return { kind: 'in', verb: 'Locked the Vault', thing: '' }
+    case 'open': return { kind: 'open', verb: 'Looked at ' + f + ' for', thing: t }
+    case 'copy': return { kind: 'copy', verb: 'Copied ' + f + ' for', thing: t }
+    // Before 2026-12-23 one action covered both, with the copy in the detail.
+    case 'reveal': return /copied/i.test(d) ? { kind: 'copy', verb: 'Copied the password for', thing: t } : { kind: 'open', verb: 'Looked at the password for', thing: t }
+    case 'download': {
+      const rec = d.match(/(salato-verify|reservation-docs):/)
+      return rec ? { kind: 'open', verb: 'Opened a record', thing: rec[1] === 'salato-verify' ? 'Salato verification' : 'Registration form' } : { kind: 'open', verb: 'Opened the file for', thing: t }
+    }
+    case 'guest_id_view': return { kind: 'open', verb: 'Looked at a guest ID', thing: '' }
+    case 'export': return { kind: 'copy', verb: 'Downloaded every login', thing: '' }
+    case 'denied':
+      if (/locked out/i.test(d)) return { kind: 'refused', verb: 'Was locked out after wrong tries', thing: t }
+      if (/^wrong/i.test(d)) return { kind: 'refused', verb: 'Entered a wrong PIN', thing: t }
+      if (/no vault access/i.test(d)) return { kind: 'refused', verb: 'Tried to open the Vault without access', thing: t }
+      return { kind: 'refused', verb: 'Was refused', thing: t }
+    case 'create': return { kind: 'change', verb: 'Added', thing: t || d.replace(/^\w+: /, '') }
+    case 'update': return { kind: 'change', verb: t ? 'Changed ' + (d && d !== 'no change' ? d + ' on' : '') : 'Changed', thing: t || d }
+    case 'delete': return { kind: 'change', verb: 'Deleted', thing: t || d }
+    case 'import': return { kind: 'change', verb: 'Loaded logins from a file:', thing: d }
+    case 'move': return { kind: 'change', verb: 'Changed who can open', thing: d.replace(/ item\(s\) → /, ' logins to ') }
+    case 'grant': return { kind: 'change', verb: 'Shared ' + (t || 'a group') + ' with', thing: d.replace(/ \((view|manage)\)$/, '').replace(/ → vault .*/, '') }
+    case 'revoke': return { kind: 'change', verb: 'Stopped sharing ' + (t || 'a group') + ' with', thing: d.replace(/ ✕ vault .*/, '') }
+    case 'access_grant': return { kind: 'change', verb: 'Let in', thing: d.split(' · ')[0] }
+    case 'access_revoke': return { kind: 'change', verb: 'Took access away from', thing: d.split(' · ')[0] }
+    case 'access': return { kind: 'change', verb: 'Changed access for', thing: d.split(' · ')[0] }
+    case 'access_pin': return { kind: 'change', verb: /cleared/.test(d) ? 'Cleared the PIN of' : 'Chose a new PIN', thing: /cleared/.test(d) ? d.split(' · ')[0] : '' }
+    case 'code-set': return { kind: 'change', verb: 'Changed the vault code', thing: '' }
+    default: return { kind: 'change', verb: String(r.action || '').replace(/[_-]/g, ' '), thing: t || d }
+  }
+}
+/** Automatic lines nobody needs to read in the log. */
+export const quietLog = (r: LogRow): boolean => r.action === 'backup'
