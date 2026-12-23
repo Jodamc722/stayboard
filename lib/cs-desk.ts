@@ -9,7 +9,7 @@ import { getStaff } from './staffing'
 import { marketOf, buildingOf, deskUnit } from './segments'
 import { stateOfTask, isTaskGone } from './task-categories'
 import { slackGet, getDirectory } from './slack'
-import { CCS_SLACK_GROUP_ID, SULAMAN_SLACK_ID } from './slack-rules'
+import { CCS_SLACK_GROUP_ID } from './slack-rules'
 import { scrubStoredText } from './eve/redact'
 import { noCodes } from './briefs/field-recap'
 import { isTeamReply } from './eve/draft-grade-rules'
@@ -144,14 +144,14 @@ async function names(): Promise<Record<string, string>> {
   if (!_names) { const d = await getDirectory(); _names = Object.fromEntries((d.users || []).map((u: any) => [str(u.id), str(u.name)])) }
   return _names
 }
-/** Customer care's Slack ids: the @ccs group, or the people Jon named (12-11) when Slack will not list it. Only their word confirms PTE. */
+/** Customer care's Slack ids, from the @ccs group. Only their word confirms PTE. When Slack will not list the group, nobody
+ *  counts and nothing is ever "confirmed"; the next read tries again. */
 let _ccs: Set<string> | null = null
 async function careTeam(): Promise<Set<string>> {
-  if (!_ccs) {
-    const r = await slackGet('usergroups.users.list', { usergroup: CCS_SLACK_GROUP_ID })
-    _ccs = new Set<string>(r?.ok && Array.isArray(r.users) && r.users.length ? r.users : ['U07L4S8798X', 'U07L4SCFZFZ', SULAMAN_SLACK_ID, 'U0A5JGF7EH2', 'U0B0X2L4BHB'])
-  }
-  return _ccs
+  if (_ccs) return _ccs
+  const r = await slackGet('usergroups.users.list', { usergroup: CCS_SLACK_GROUP_ID })
+  if (!r?.ok || !Array.isArray(r.users) || !r.users.length) return new Set()
+  return (_ccs = new Set<string>(r.users.map(str)))
 }
 /** The whole thread, oldest first. Null when Slack would not give it: with half the story the agent does not decide. */
 async function readThread(channel: string, ts: string, unit?: string | null): Promise<Line[] | null> {
