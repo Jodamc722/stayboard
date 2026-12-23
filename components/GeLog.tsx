@@ -169,7 +169,7 @@ const NOTE_TONES: Record<string, string> = {
 }
 const noteTone = (t: string) => NOTE_TONES[t] || NOTE_TONES.slate
 
-export default function GeLog({ date }: { date: string }) {
+export default function GeLog({ date, lockMarket }: { date: string; lockMarket?: string }) {
   const [data, setData] = useState<Payload | null>(null)
   const [crew, setCrew] = useState<Person[]>([])
   const [loading, setLoading] = useState(true)
@@ -178,7 +178,9 @@ export default function GeLog({ date }: { date: string }) {
   const [view, setView] = useState<'dept' | 'person'>('dept')
   const [noteFor, setNoteFor] = useState('')
   const [showEmpty, setShowEmpty] = useState(true)
-  const [market, setMarket] = useState('')   // '' = every market
+  // A market desk (ops preview) opens the log on its own market and hides the switch (Jon, 2026-12-23).
+  const locked = !!lockMarket && lockMarket !== 'All'
+  const [market, setMarket] = useState(locked ? String(lockMarket) : '')   // '' = every market
   // "order them if we need to" (Jon, 2026-10-26). The sheet gets its order from whoever typed it;
   // a grid has to be told. These are the four orders somebody actually works in.
   const [sortBy, setSortBy] = useState<'building' | 'unit' | 'type' | 'notes'>('building')
@@ -785,7 +787,7 @@ export default function GeLog({ date }: { date: string }) {
         </div>
         <div className="px-3 py-1.5 border-t border-line flex flex-wrap items-center gap-2">
           {/* MARKET FIRST. Nobody runs Miami and Broward in the same breath. */}
-          {markets.length > 1 && (
+          {!locked && markets.length > 1 && (
             <div className="inline-flex items-center gap-0.5 border border-line rounded-lg p-0.5 bg-white">
               {([['', 'All markets'] as const] as [string, string][]).concat(markets.map(m => [m, m] as [string, string])).map(([v, l]) => (
                 <button key={v || 'all'} onClick={() => setMarket(v)}
