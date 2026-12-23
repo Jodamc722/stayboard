@@ -349,3 +349,46 @@ export async function sendWalkRequest(r: OORecord, origin: string, to: string[],
   const res = await sendOnboardingMail({ to: list, subject: `Walkthrough needed: ${where}`, html })
   return { ok: res.ok, error: res.error, to: list }
 }
+
+/** NEW OWNERS THIS WEEK, FOR BETHANY (Jon, 2026-12-23: "send 1 weekly email with all new owners"). Every owner added to
+ *  owner onboarding in the last 7 days, one row each, to Bethany alone. Her other onboarding emails are blocked
+ *  (lib/mail-block-rules); this subject and the W-9/ACH handoff are the ones let through. Monday with the weekly update. */
+export const WEEKLY_OWNERS_TO = ['bethany@stay-hospitality.com']
+export async function sendWeeklyNewOwners(origin: string, opts: { preview?: boolean } = {}): Promise<{ ok: boolean; error?: string; owners: number; subject?: string }> {
+  const since = Date.now() - 7 * 86400000
+  const rs: OORecord[] = []
+  for (const row of await listRecords().catch(() => [])) {
+    if ((row as any).archived) continue
+    const r = await readRecord(row.code).catch(() => null)
+    if (r && Date.parse(r.createdAt) >= since) rs.push(r)
+  }
+  rs.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  if (!rs.length) return { ok: true, owners: 0 }
+  const base = origin.replace(/\/$/, '')
+  const rows = rs.map(r => {
+    const w = homeWhere(r), d = r.deal || ({} as any)
+    const live = d.liveDate ? liveLabel(d.liveDate, new Date(0)) : d.liveTbd ? 'Not known yet' : 'Missing'
+    const added = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric' }).format(new Date(r.createdAt))
+    return [
+      `<a href="${escHtml(base + '/owner-onboarding/' + r.code)}" style="color:#0A175F;font-weight:600">${escHtml(r.custom.ownerName || 'New owner')}</a>`,
+      escHtml(w.where || r.attach.property || r.home?.address || 'Home not entered'),
+      escHtml(String(w.n || 1)), escHtml(added), escHtml(live),
+      r.payout || (r.entities || []).some((e: any) => e && e.payout) ? 'Received' : 'Not yet',
+    ]
+  })
+  const n = rs.length
+  const day = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())
+  const subject = `New owners this week: ${n} · ${day}`
+  if (opts.preview) return { ok: true, owners: n, subject }
+  const html = stayEmail({
+    origin, preheader: `${n} new ${n === 1 ? 'owner' : 'owners'} added to owner onboarding this week.`,
+    eyebrow: 'Owner onboarding · weekly', heading: n === 1 ? '1 new owner this week' : `${n} new owners this week`,
+    paragraphs: ['Hi Bethany,', `${n === 1 ? 'This owner was' : 'These owners were'} added to owner onboarding in the last 7 days. You will still get the setup email for each one as soon as their W-9 and ACH are in.`],
+    table: { head: ['Owner', 'Home', 'Units', 'Added', 'Live', 'W-9 / ACH'], rows, alignRight: [2] },
+    cta: { label: 'Open owner onboarding', url: base + '/owner-onboarding' },
+    footer: 'Sent by Lighthouse for Stay Hospitality · Owner onboarding · once a week',
+  })
+  const res = await sendOnboardingMail({ to: WEEKLY_OWNERS_TO, subject, html })
+  return { ok: res.ok, error: res.error, owners: n, subject }
+}
+
