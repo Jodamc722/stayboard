@@ -41,6 +41,7 @@ import { getSetting, setSetting, getOpsPresets } from './app-settings'
 import { vendorRegex } from './ops-presets'
 import { getNoService, skipsInspectionsIn } from './no-service'
 import { marketOf, buildingOf } from './segments'
+import { autoPickOk } from './home-market'
 import { linkedSets } from './linked-units'
 import { pendingForUnits, stampDescription, type PendingTask } from './pending-work'
 import { isLiveStay } from './stay-status'
@@ -694,8 +695,8 @@ export async function buildSuggestions(date: string): Promise<SuggestionRun> {
 
       const bKey = `${meta.bucket}|${c.dept}`
       const mKey = `${meta.market}|${c.dept}`
-      const here = Array.from(onSite[bKey] || []).filter(n => !neverAssign(n))
-      const near = Array.from(inMarket[mKey] || []).filter(n => !neverAssign(n))
+      const here = Array.from(onSite[bKey] || []).filter(n => !neverAssign(n) && autoPickOk(n, meta.market))
+      const near = Array.from(inMarket[mKey] || []).filter(n => !neverAssign(n) && autoPickOk(n, meta.market))
       // THE ESCAPE VALVE NEEDS REAL HISTORY BEHIND IT.
       //
       // First live run, 2026-08-27: 503 jobs cleared every filter, because a unit with no record of
