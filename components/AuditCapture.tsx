@@ -2,6 +2,7 @@
 // Property Audit - mobile capture form (share-code link). The TEAM identifies what to fix or
 // replace; AI only assists (photo tagging + per-room suggestions). Breezeway tasks are created
 // in the desktop app, never here.
+import { useLang } from '@/lib/lang'
 import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_PAR, parForRoom, parKey, type ParTable, type UnitShape } from '@/lib/par-levels'
 
@@ -158,11 +159,11 @@ export default function AuditCapture({ code }: { code: string }) {
   // v1.5: who is walking + which language they read. Both stick per device.
   const [walker, setWalker] = useState('')
   const [walkerDraft, setWalkerDraft] = useState('')
-  const [lang, setLang] = useState<'en' | 'es'>('en')
+  const [lang, setLang] = useLang()
   const [essEdit, setEssEdit] = useState<Record<string, string>>({})
-  useEffect(() => { try { const w = localStorage.getItem('lh_walker') || ''; setWalker(w); setWalkerDraft(w); if (localStorage.getItem('lh_lang') === 'es') setLang('es') } catch {} }, [])
+  useEffect(() => { try { const w = localStorage.getItem('lh_walker') || ''; setWalker(w); setWalkerDraft(w) } catch {} }, [])
   function T(s: string): string { return lang === 'es' ? (ES[s] || s) : s }
-  function setLangPersist(l: 'en' | 'es') { setLang(l); try { localStorage.setItem('lh_lang', l) } catch {} }
+  function setLangPersist(l: 'en' | 'es') { setLang(l) }
 
   async function load() {
     try {

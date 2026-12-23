@@ -243,8 +243,10 @@ export const config = {
   // nothing else. A static asset added in a SUBDIRECTORY of public/ would be gated by this and must
   // be named here explicitly rather than by widening the pattern back out.
   //
+  // public/i18n/ (2026-12-23): the Spanish words of the app. Phone links without a login need them, and they hold
+  // nothing but the screens' own labels.
   // public/guides/ (2026-11-03): the maps shown inside the public guest guidebook (/g/) — the Boynton
   // walk-to-the-beach and parking maps. Guests are signed out, so these files are exempted by folder,
   // one level deep, images only; nothing else under public/ is.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|manifest.json|api/|guides/[^/]+\\.(?:png|jpe?g|webp)$|[^/]+\\.(?:png|jpe?g|gif|svg|webp|ico|avif|woff2?)$).*)']
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|manifest.json|api/|i18n/[a-z]+\\.json$|guides/[^/]+\\.(?:png|jpe?g|webp)$|[^/]+\\.(?:png|jpe?g|gif|svg|webp|ico|avif|woff2?)$).*)']
 }

@@ -18,6 +18,7 @@
 // Rules live in lib/admin-desk-shared.ts (tested); rows come from /api/admin-desk; blocks from
 // /api/blocked-units; the report from /api/reviews/kpi. Clean rows and tags, buttons not menus, and
 // every icon explains itself on hover (lib/lean rules).
+import { englishText } from '@/lib/lang'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
@@ -265,7 +266,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
   }, [stopped, noFee, fees, expLines, expedia, counts])
   const goTo = (go: { section?: string; tile?: TileKey }) => {
     if (go.tile) { onTile(go.tile); return }
-    const h = Array.from(document.querySelectorAll('h2')).find(el => (el.textContent || '').trim().toLowerCase().startsWith(String(go.section).toLowerCase()))
+    const h = Array.from(document.querySelectorAll('h2')).find(el => englishText(el).trim().toLowerCase().startsWith(String(go.section).toLowerCase()))
     if (!h) return
     // A closed section opens first, so the line lands on its list and not on a shut bar.
     const shut = h.querySelector('button[aria-expanded="false"]') as HTMLButtonElement | null

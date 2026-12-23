@@ -3,6 +3,7 @@
 // the link they get by email is the key. Onboarding (apps, training + quizzes, the handbook), their
 // schedule once it is pushed, hours, tasks, the inspections a supervisor has sent them, and their
 // profile. English or Spanish, one tap, remembered.
+import { applyLang } from '@/lib/lang'
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import type { Profile, Lang } from '@/components/MemberProfile'
@@ -46,7 +47,7 @@ export function LearnPage({ code, preview = false }: { code: string; preview?: b
   }, [url, preview, store])
   useEffect(() => { load(true) }, [load])
 
-  const pickLang = (l: Lang) => { setLang(l); act({ action: 'lang', lang: l }).catch(() => {}) }
+  const pickLang = (l: Lang) => { setLang(l); if (!preview) applyLang(l); act({ action: 'lang', lang: l }).catch(() => {}) }
 
   if (loading) return <div className="min-h-[100dvh] bg-app flex items-center justify-center text-muted"><Loader2 className="animate-spin" /></div>
   if (!data) return <div className="min-h-[100dvh] bg-app px-6 py-16 text-center text-[15px] text-ink/80">{BAD.en}<br /><span className="text-muted">{BAD.es}</span></div>

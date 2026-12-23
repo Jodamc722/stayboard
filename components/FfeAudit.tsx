@@ -26,6 +26,7 @@
 //
 // Everything else is unchanged and deliberate: every tap saves on its own with no Submit to forget,
 // a failed save says so on that row and keeps the tap, and EN/ES flips the whole page at once.
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FFE_ANSWERS, FFE_UI, roomsFor, type FfeRoom } from '@/lib/ffe-checklist'
 
@@ -74,7 +75,7 @@ const VERBS = [
 ] as const
 
 export function FfeAudit({ code }: { code: string }) {
-  const [lang, setLang] = useState<Lang>('en')
+  const [lang, setLang] = useLang()
   const [data, setData] = useState<Data | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState<Record<string, 'saving' | 'saved' | 'error'>>({})

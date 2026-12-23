@@ -1,5 +1,7 @@
 import './globals.css'
 import type { Metadata, Viewport } from 'next'
+import { PhoneLangBar, SpanishLayer } from '@/components/SpanishLayer'
+import { LANG_BOOT, LANG_BOOT_CSS } from '@/lib/lang-boot'
 // FONTS BY <link>, NOT next/font (2026-11-03). next/font downloads Google's CSS at BUILD time, and
 // when that response changes shape the whole deploy fails ("next/font … Cannot read properties of
 // null") — two production builds died on it today with nothing wrong in the code. The browser
@@ -63,9 +65,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Playfair+Display:wght@500;600&family=Julius+Sans+One&display=swap" />
         <style dangerouslySetInnerHTML={{ __html: FONT_VARS }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
+        {/* Spanish for whoever picked it (lib/lang.ts): no flash of English first. */}
+        <style dangerouslySetInnerHTML={{ __html: LANG_BOOT_CSS }} />
+        <script dangerouslySetInnerHTML={{ __html: LANG_BOOT }} />
       </head>
       <body className="bg-app text-ink antialiased font-sans">
+        <PhoneLangBar />
         {children}
+        <SpanishLayer />
       </body>
     </html>
   )

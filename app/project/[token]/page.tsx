@@ -12,6 +12,7 @@
 // grant EDIT. The passcode is kept in this browser so the owner types it once, not every morning,
 // and a name is asked for the same way so their comments and tasks are signed by a person rather
 // than by "vendor".
+import { applyLang, readLang } from '@/lib/lang'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Camera, Check, Loader2, AlertTriangle, Building2, Lock, Plus, X, Wrench, FileText, MessageSquare, ChevronRight, ChevronDown, Paperclip, Layers, Sparkles, ClipboardCheck } from 'lucide-react'
 
@@ -340,7 +341,7 @@ export default function VendorProjectPage({ params }: { params: { token: string 
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    try { const raw = localStorage.getItem(KEY); if (raw) { const v = JSON.parse(raw); setPass(v.pass || ''); setWho(v.who || ''); if (v.lang === 'es' || v.lang === 'en') setLang(v.lang) } } catch { /* fresh browser */ }
+    try { const raw = localStorage.getItem(KEY); if (raw) { const v = JSON.parse(raw); setPass(v.pass || ''); setWho(v.who || ''); if (v.lang === 'es' || v.lang === 'en') setLang(v.lang) } else setLang(readLang()) } catch { /* fresh browser */ }
     setReady(true)
   }, [KEY])
 
@@ -402,7 +403,7 @@ export default function VendorProjectPage({ params }: { params: { token: string 
    * overwritten, so nothing can be lost in a round trip.
    */
   const switchTo = async (next: Lang) => {
-    setLang(next)
+    setLang(next); applyLang(next)
     try { localStorage.setItem(KEY, JSON.stringify({ pass, who, lang: next })) } catch { /* fine */ }
     if (!p) return
     if (next === 'en') { setTr({}); return }

@@ -2,6 +2,7 @@
 // ORDERS LIVE — the field team's link. Today's guest orders by building → unit, who has each one,
 // and one tap to mark it delivered. Same team password as the delivery plan / vendor boards.
 // Phone-first: big type, big tap targets, no chrome.
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useState } from 'react'
 
 type Line = { name: string; qty: number; unit_label?: string | null }
@@ -16,7 +17,7 @@ export default function OrdersLivePage() {
   const [pwErr, setPwErr] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
   const [who, setWho] = useState('')
-  const [lang, setLang] = useState<'en' | 'es'>('en')
+  const [lang, setLang] = useLang()
 
   const load = useCallback(async () => {
     try {
@@ -108,7 +109,7 @@ export default function OrdersLivePage() {
             <div className="text-[10px] uppercase tracking-[0.18em] text-neutral-400 font-bold">Stay Hospitality</div>
             <h1 className="text-[26px] font-bold text-neutral-900 leading-tight">{t('Guest orders', 'Pedidos de huéspedes')} · {data.todayLabel}</h1>
           </div>
-          <button onClick={() => setLang(l => l === 'en' ? 'es' : 'en')} className="text-[12px] font-bold px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white">{lang === 'en' ? 'ES' : 'EN'}</button>
+          <button onClick={() => setLang(lang === 'en' ? 'es' : 'en')} className="text-[12px] font-bold px-2.5 py-1.5 rounded-lg border border-neutral-200 bg-white">{lang === 'en' ? 'ES' : 'EN'}</button>
         </div>
         <div className="mt-3 flex items-center gap-2">
           <input value={who} onChange={e => setWho(e.target.value)} placeholder={t('Your name (for the delivered stamp)', 'Tu nombre (para marcar entregado)')} className="flex-1 text-[14px] px-3 py-2 rounded-xl border border-neutral-200 bg-white" />

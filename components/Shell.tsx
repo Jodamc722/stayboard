@@ -3,6 +3,8 @@ import { ConnectNudge } from '@/components/MyAccount'
 import { HandoffFloater, HandoffMenuRows } from '@/components/HandoffAlerts'
 import { MentionPopups } from '@/components/MentionPopups'
 import { applyTheme, isThemeKey } from '@/lib/theme'
+import { applyLang, asLang, englishText, readLang, spanishOf } from '@/lib/lang'
+import { LangSwitch } from '@/components/LangSwitch'
 import { LighthouseMark } from '@/components/ui/LighthouseMark'
 import { GardenBrand } from '@/components/GardenBrand'
 import Link from 'next/link'
@@ -190,6 +192,9 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
       cachedJson('/api/access/prefs').then(p => {
         // The saved theme wins over the device copy (a new device, or a change made elsewhere).
         if (p && p.ok && isThemeKey(p.theme)) applyTheme(p.theme)
+        // So does the saved language. Nobody who never picked one is changed.
+        const lg = p && p.ok ? asLang(p.lang) : null
+        if (lg && lg !== readLang()) applyLang(lg)
         if (pinsLoaded.current) return
         pinsLoaded.current = true
         if (p && p.ok && Array.isArray(p.pins) && p.pins.length) {
@@ -311,7 +316,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
       const main = document.querySelector('main')
       if (!main) return
       const h1 = main.querySelector('h1')
-      if (!h1 || norm(h1.textContent || '') !== norm(currentLabel)) return
+      if (!h1 || norm(englishText(h1)) !== norm(currentLabel)) return
       h1.classList.add('lh-dupe-title')
       // The eyebrow sits either right before the h1 or right before the row that wraps it.
       let prev = h1.previousElementSibling
@@ -567,6 +572,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
         {/* Shift brief + Alerts (Jon, 2026-12-19): menu rows, not buttons floating over the page. */}
         {business !== 'garden' && <div className="border-t border-line px-2 py-1.5"><HandoffMenuRows /></div>}
         <NotificationsBell />
+        <div className="border-t border-line px-2 py-1.5"><LangSwitch kind="row" /></div>
         <div className="border-t border-line p-3">
           <div className="flex items-center gap-2.5 px-1.5 py-1.5">
             <div className="w-8 h-8 rounded-full bg-ink text-white text-xs font-semibold flex items-center justify-center flex-shrink-0">
@@ -669,7 +675,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
               <Link key={'bb-' + to} href={to} prefetch={false}
                 className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${active ? 'text-brand-600' : 'text-muted'}`}>
                 <Icon size={20} strokeWidth={active ? 2.25 : 2} />
-                <span className="truncate max-w-full px-1">{label}</span>
+                <span className="lh-bar-label truncate max-w-full px-0.5 tracking-tight">{label}</span>
               </Link>
             )
           })}
@@ -702,6 +708,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
               {navBody(() => setDrawerOpen(false), true)}
             </nav>
             {business !== 'garden' && <div className="border-t border-line px-2 py-1.5"><HandoffMenuRows onPick={() => setDrawerOpen(false)} /></div>}
+            <div className="border-t border-line px-2 py-1.5"><LangSwitch kind="row" /></div>
             <div className="border-t border-line p-3 flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-full bg-ink text-white text-xs font-semibold flex items-center justify-center flex-shrink-0">
                 {initials}
@@ -743,7 +750,7 @@ function JumpPalette({ sections, onClose }: { sections: { title: string; items: 
   // here, and the box matched the page's name alone: "payroll" found nothing, though Team is the payroll
   // page. A name or heading match still comes first; then pages whose one-line description has the words.
   const needle = q.trim().toLowerCase()
-  const byName = needle ? all.filter(x => x.label.toLowerCase().indexOf(needle) >= 0 || x.group.toLowerCase().indexOf(needle) >= 0) : all
+  const byName = needle ? all.filter(x => x.label.toLowerCase().indexOf(needle) >= 0 || x.group.toLowerCase().indexOf(needle) >= 0 || spanishOf(x.label).toLowerCase().indexOf(needle) >= 0) : all
   const hits = needle && needle.length >= 3
     ? byName.concat(all.filter(x => byName.indexOf(x) < 0 && x.hint.toLowerCase().indexOf(needle) >= 0))
     : byName

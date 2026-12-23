@@ -41,6 +41,11 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npx tsc --noEmit
+      # A line a team screen shows in English with no Spanish in public/i18n is listed here with its file and line.
+      # It warns and does not block: a pull request that was open before Spanish shipped should not turn red for it.
+      - name: Spanish check
+        continue-on-error: true
+        run: node lib/__tests__/i18n-engine.test.mjs && node scripts/i18n/check.mjs
       - name: Build
         env:
           NODE_OPTIONS: --max-old-space-size=6144

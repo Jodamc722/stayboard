@@ -9,6 +9,7 @@
 // NO MIGRATION: app_users.prefs is the JSONB column added by migration 013 (notification mutes
 // live in the same object, so every write merges rather than replaces).
 import { isThemeKey } from '@/lib/theme'
+import { asLang } from '@/lib/lang-key'
 import { NextResponse } from 'next/server'
 import { getAccess } from '@/lib/access'
 import { supabaseAdmin } from '@/lib/supabase-admin'
@@ -42,7 +43,7 @@ export async function GET() {
     if (!prefs) return NextResponse.json({ ok: false, pins: null })
     const saved = Array.isArray(prefs.nav_pins) ? cleanPins(prefs.nav_pins, validPaths()) : null
     const theme = isThemeKey(prefs.theme) ? prefs.theme : null
-    return NextResponse.json({ ok: true, pins: saved, theme })
+    return NextResponse.json({ ok: true, pins: saved, theme, lang: asLang(prefs.lang) })
   } catch {
     return NextResponse.json({ ok: false, pins: null })
   }
@@ -68,6 +69,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, theme: body.theme, saved: !error })
     } catch {
       return NextResponse.json({ ok: true, theme: body.theme, saved: false })
+    }
+  }
+  // LANGUAGE (2026-12-23): `{ lang: 'es' | 'en' }` saves the language this person reads Lighthouse in.
+  if (body && asLang(body.lang) && !Array.isArray(body.pins)) {
+    const lang = asLang(body.lang)
+    try {
+      const prefs = await readPrefs(a.email)
+      if (!prefs) return NextResponse.json({ ok: true, lang, saved: false })
+      const { error } = await supabaseAdmin().from('app_users').update({ prefs: { ...prefs, lang } }).eq('email', a.email)
+      return NextResponse.json({ ok: true, lang, saved: !error })
+    } catch {
+      return NextResponse.json({ ok: true, lang, saved: false })
     }
   }
   if (!body || !Array.isArray(body.pins)) {

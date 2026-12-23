@@ -84,7 +84,7 @@ export function Stage({ slide, width, lang, model, at, n }: { slide: SlideDef; w
   const foot = `${tr(lang, 'Weekly market meeting')} · ${dayIn(lang, model.week.from)} ${tr(lang, 'to')} ${dayIn(lang, model.week.to)}`
   const dark = !!s.dark
   return (
-    <div style={{ width, height: STAGE_H * scale, position: 'relative', overflow: 'hidden' }}>
+    <div translate="no" style={{ width, height: STAGE_H * scale, position: 'relative', overflow: 'hidden' }}>
       <div style={{ width: STAGE_W, height: STAGE_H, transform: `scale(${scale})`, transformOrigin: 'top left', fontFamily: UI }}>
         <div className="relative h-full w-full overflow-hidden flex flex-col" style={{ background: dark ? NAVY : SAND, color: dark ? '#fff' : INK, padding: s.bare ? 0 : '40px 64px 64px' }}>
           {s.bare ? s.body : <>

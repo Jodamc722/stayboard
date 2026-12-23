@@ -5,6 +5,7 @@
 // the code behind it, and comes back with why and a proposed fix. Data fixes are applied only when an
 // admin taps Approve; code fixes come with a ready prompt for Claude, who builds them as a pull request.
 // All reports: /fixes.
+import { englishText } from '@/lib/lang'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { Wrench, X, Crosshair, Send, Check, Undo2, Copy, Loader2, ExternalLink } from 'lucide-react'
@@ -210,7 +211,8 @@ function pageApis(): string[] {
   } catch { return [] }
 }
 
-const textOf = (el: Element | null) => (el && (el as HTMLElement).innerText ? (el as HTMLElement).innerText : el?.textContent || '').replace(/\s+/g, ' ').trim()
+// In Spanish the agent still gets the English the code is written in.
+const textOf = (el: Element | null) => ((window as any).__lhEnglish && el ? englishText(el) : el && (el as HTMLElement).innerText ? (el as HTMLElement).innerText : el?.textContent || '').replace(/\s+/g, ' ').trim()
 
 function describe(el: HTMLElement): { text: string; label: string; context: string } {
   const text = textOf(el).slice(0, 300)

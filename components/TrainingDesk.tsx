@@ -7,6 +7,7 @@
 // their personal link to copy, and the language they get. ASSIGN is the sheet that puts items on
 // people — Lighthouse users get a bell item; field staff with no login get a /learn/<code> link the
 // manager sends by text or WhatsApp. No drop-downs: every choice is a row of buttons.
+import { useLang } from '@/lib/lang'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Loader2, RefreshCw, Plus, Play, Check, Copy, Link2, Pencil, Archive, RotateCcw, Users, Search, X, Upload, BookOpen, FileText, Video, Languages, ArrowUp, ArrowDown, ArrowRight, ExternalLink, ChevronDown, ClipboardCheck } from 'lucide-react'
 import { LeanHead, Pill, Tag, IconBtn, LeanList, LeanRow, LeanEmpty, LeanTabs, LeanPick, Tip } from '@/components/lean'
@@ -78,7 +79,7 @@ export function TrainingDesk() {
   const [err, setErr] = useState<string | null>(null)
   const [tab, setTab] = useState<TabKey>('library')
   const opened = useRef(false)
-  const [lang, setLang] = useState<Lang>('en')
+  const [lang, setLang] = useLang()
   const [tag, setTag] = useState<string>('all')
   const [q, setQ] = useState('')
   const [showArchived, setShowArchived] = useState(false)
@@ -109,8 +110,7 @@ export function TrainingDesk() {
   const [pushing, setPushing] = useState(false)
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(null), 6000) }
 
-  useEffect(() => { try { const l = localStorage.getItem('training-lang'); if (l === 'es' || l === 'en') setLang(l) } catch {} }, [])
-  const pickLang = (l: Lang) => { setLang(l); try { localStorage.setItem('training-lang', l) } catch {} }
+  const pickLang = (l: Lang) => { setLang(l) }
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true)
