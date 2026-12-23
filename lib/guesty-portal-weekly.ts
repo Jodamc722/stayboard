@@ -23,8 +23,8 @@ export const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Ameri
 export async function loadPortalList(skip: string[] = []): Promise<{ list: GPList; checkedAt: string }> {
   const sb = supabaseAdmin()
   const [owners, listings, index] = await Promise.all([
-    sb.from('guesty_owners').select('id, full_name, email, listing_ids, synced_at, active:raw->>active').limit(2000),
-    sb.from('guesty_listings').select('id, nickname, title, active:raw->>active').limit(2000),
+    sb.from('guesty_owners').select('id, full_name, email, listing_ids, synced_at, active:raw->>active').limit(1000),
+    sb.from('guesty_listings').select('id, nickname, title, active:raw->>active').limit(1000),
     listRecords(),
   ])
   if (owners.error) throw new Error('owners: ' + owners.error.message)
