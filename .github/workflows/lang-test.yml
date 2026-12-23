@@ -6,8 +6,10 @@ permissions: { contents: read }
 jobs:
   phone:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3] } }
     env:
+      SHARD: ${{ matrix.shard }}/4
       NODE_OPTIONS: --max-old-space-size=6144
       NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
       NEXT_PUBLIC_SUPABASE_ANON_KEY: test-only
@@ -26,4 +28,4 @@ jobs:
           node .lang-test/run.mjs
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: phone, path: "out/\nnext.log" }
+        with: { name: "phone-${{ matrix.shard }}", path: "out/\nnext.log" }

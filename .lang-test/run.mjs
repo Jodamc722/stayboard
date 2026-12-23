@@ -5,7 +5,7 @@ const routes=all.filter(p=>partOfPage(p)&&!/^\s*(export default function \w+\([^
 const b64=s=>Buffer.from(s).toString('base64url')
 const tok=b64('{"alg":"HS256","typ":"JWT"}')+'.'+b64(JSON.stringify({sub:user.id,exp:4e9,email:user.email,aud:'authenticated',role:'authenticated'}))+'.x'
 const cookie='base64-'+b64(JSON.stringify({access_token:tok,refresh_token:'r',token_type:'bearer',expires_in:1e6,expires_at:4e9,user}))
-const ch=spawn('google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--remote-debugging-port=9222','--user-data-dir=/tmp/cp','about:blank'],{stdio:'ignore'}); await wait(4000)
+const ch=spawn('google-chrome',['--headless=new','--no-sandbox','--disable-gpu','--remote-debugging-port=9222','--user-data-dir=/tmp/cp','about:blank'],{stdio:'ignore'}); for(let i=0;i<80;i++){try{await fetch('http://127.0.0.1:9222/json/version');await fetch(B+'/login');break}catch(e){await wait(500)}}
 async function tab(lang,signed=true){
   const ctx=await (await fetch('http://127.0.0.1:9222/json/version')).json()
   const ws=new WebSocket(ctx.webSocketDebuggerUrl); await new Promise(r=>ws.onopen=r); let id=0; const p=new Map(), ev=[]
@@ -29,7 +29,7 @@ const WIDE=`(()=>{const W=innerWidth,o=[];if(document.documentElement.scrollWidt
 const CLIP=`(()=>{const o=[];document.querySelectorAll('button,a,th,label,h1,h2,h3,summary').forEach(e=>{const s=getComputedStyle(e);if(e.offsetParent&&s.overflow!=='visible'&&e.scrollWidth>e.clientWidth+2&&e.clientWidth>0)o.push(e.innerText.slice(0,50))});return o.slice(0,8)})()`
 const CLICK=i=>`(()=>{const b=[...document.querySelectorAll('main button, main [role=tab], main summary, main select')].filter(e=>e.offsetParent&&!e.disabled&&!/Español|English|^\\s*(ES|EN)\\s*$|EN\\s*[/·]\\s*ES/.test(e.innerText));const e=b[${i}];if(!e)return null;if(e.tagName==='SELECT'){if(e.options.length>1){e.selectedIndex=1;e.dispatchEvent(new Event('change',{bubbles:true}))}}else e.click();return (e.innerText||e.getAttribute('aria-label')||'').slice(0,40)})()`
 const SHOTS=/^\/(login|command|plan|day|tasks|scheduler|field|inventory|count|walk|requests|lot|doorcode|approve|team|timecards|ops|ops-board|reservations|onboard|admin|checklist|kit|inbox|bulletin|front-desk|glitches|learn|training)(\/x1)?$/
-const res=[]; const q=routes.slice()
+const res=[]; const [SH,OF]=(process.env.SHARD||'0/1').split('/').map(Number), q=routes.filter((_,i)=>i%OF===SH)
 async function worker(){ const en=await tab('en'), es=await tab('es'); let r
   while(r=q.shift()){ const o={r}; for(const [k,t] of [['en',en],['es',es]]){ await t.go(r); o[k]={at:await t.ev1('location.pathname'),lang:await t.ev1('document.documentElement.lang'),text:await t.ev1(TEXT)||[],wide:await t.ev1(WIDE)||[],clip:await t.ev1(CLIP)||[],errs:t.errs()}
       if(SHOTS.test(r)) await t.shot(r.slice(1).replace(/\//g,'_')+'-'+k)
@@ -56,5 +56,5 @@ console.log('STILL ENGLISH',left.size); for(const [t,r] of left)console.log('LEF
 const mix=new Map(); for(const o of res)for(const t of new Set(o.es.text.concat(o.es.text2)))if(/\b(the|of|with|from|your|this|that|and)\b/.test(t)&&!(left.has(t)))mix.set(t,o.r); console.log('MIXED',mix.size); for(const [t,r] of [...mix].slice(0,80))console.log('MIX',JSON.stringify(t.slice(0,200)),r)
 for(const o of res){const c=o.es.clip.filter(x=>x);if(c.length>o.en.clip.length)console.log('CLIP',o.r,JSON.stringify(c.slice(0,5)))}
 console.log('WORDS', res.reduce((a,o)=>a+o.es.text.length,0))
-for(const f of fs.readdirSync('out').filter(f=>/\.jpg$/.test(f)&&(/-es/.test(f)||/^(command|login|scheduler)-en/.test(f)))){const b=fs.readFileSync('out/'+f).toString('base64');console.log('IMG '+f+' '+b.length);for(let i=0;i<b.length;i+=8000)console.log('IMGD '+b.slice(i,i+8000))}
+for(const f of fs.readdirSync('out').filter(f=>/\.jpg$/.test(f)&&(/-es/.test(f)||/^(command|scheduler)-en/.test(f)))){const b=fs.readFileSync('out/'+f).toString('base64');console.log('IMG '+f+' '+b.length);for(let i=0;i<b.length;i+=8000)console.log('IMGD '+b.slice(i,i+8000))}
 await wait(3000); ch.kill(); process.exit(0)
