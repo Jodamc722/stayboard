@@ -53,6 +53,9 @@ async function run(req: NextRequest) {
     try { const { runSalatoWatch } = await import('@/lib/salato-watch'); const w = await runSalatoWatch({ fromCron: true }); salato = { announced: w.announced, oneNight: w.oneNight, nudged: w.nudged, resolved: w.resolved, error: w.error, skipped: w.skipped } } catch (e: any) { salato = { error: String(e?.message || e).slice(0, 120) } }
     // NEW SALATO BOOKINGS BY EMAIL (Jon, 2026-10-28): every new booking to the front desk list, with
     // the board link. Own try: an email hiccup never fails the booking feed. lib/salato-new-bookings.ts.
+    // CANCELLATIONS (Jon, 2026-12-23): each new one, once, to the market housekeeping room. lib/cancel-watch.ts.
+    let cancels: any = null
+    try { const { runCancelWatch } = await import('@/lib/cancel-watch'); cancels = await runCancelWatch() } catch (e: any) { cancels = { error: String(e?.message || e).slice(0, 120) } }
     let salatoEmail: any = null
     try { const { runSalatoNewBookingEmail } = await import('@/lib/salato-new-bookings'); const m = await runSalatoNewBookingEmail(); salatoEmail = { fresh: m.fresh, sent: m.sent, seeded: m.seeded, skipped: m.skipped, error: m.error } } catch (e: any) { salatoEmail = { error: String(e?.message || e).slice(0, 120) } }
     // OPEN FOLIOS, HOURLY (Jon, 2026-10-21: "if we fix the folio it should update the report"). The
@@ -76,7 +79,7 @@ async function run(req: NextRequest) {
     try { const { retryPending } = await import('@/lib/garden/calendar-link'); calendarLink = await retryPending() } catch (e: any) { calendarLink = { error: String(e?.message || e).slice(0, 120) } }
     // …and its safety net: a whole pass and the audit, each at most every 25 minutes (see safetyNet).
     try { const { safetyNet } = await import('@/lib/garden/calendar-link'); calendarLink = { ...(calendarLink || {}), net: await safetyNet() } } catch (e: any) { calendarLink = { ...(calendarLink || {}), netError: String(e?.message || e).slice(0, 120) } }
-    return NextResponse.json({ ranAt: new Date().toISOString(), mode, reservations: n, salato, salatoEmail, folios, banned, midstay, calendarLink, elapsed_ms: Date.now() - started })
+    return NextResponse.json({ ranAt: new Date().toISOString(), mode, reservations: n, salato, salatoEmail, cancels, folios, banned, midstay, calendarLink, elapsed_ms: Date.now() - started })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 200) }, { status: 500 })
   }

@@ -59,6 +59,8 @@ export type EventKey =
   | 'saver_inactivity'
   // Botanica checkouts (hotel / Airbnb) and stayover cleans, one morning post (Jon, 2026-12-16). Own switch: garden_botanica_slack.
   | 'botanica_turnover'
+  // Any reservation canceled (Jon, 2026-12-23): once, to the market's housekeeping room. lib/cancel-watch.ts.
+  | 'reservation_cancel'
 
 export const EVENT_LABELS: Record<EventKey, string> = {
   late_cleans: 'Cleans running behind',
@@ -91,6 +93,7 @@ export const EVENT_LABELS: Record<EventKey, string> = {
   ops_duty: 'Ops board — a duty due, then its backup and the approvals room when still open',
   hk_kpi: 'Housekeeping KPI — cleans running long, same-day turns at risk, team running high (DM)',
   botanica_turnover: 'Botanica — today\'s checkouts (hotel / Airbnb) and stayover cleans, one morning post',
+  reservation_cancel: 'Cancellation — a reservation was canceled (once, to the market housekeeping room)',
   saver_inactivity: 'Board inactivity — clocked in with no task activity for an hour, or a task running twice as long (DM to Jon + supervisor)',
 }
 
@@ -392,6 +395,8 @@ export const DEFAULT_RULES: SlackRules = {
     // EXTENSION MOVES (Jon, 2026-12-17): asked for by name, so on. Each move is said once (group key = task + date).
     extension_move: { enabled: true, approval: false, quietStart: 7 * 60, quietEnd: 21 * 60, cooldownMin: 0 },
     pte_needed: { enabled: true, approval: false, quietStart: 6 * 60, quietEnd: 22 * 60, cooldownMin: 0 },
+    // CANCELLATIONS (Jon, 2026-12-23): asked for by name, so on. Each is said once (group key = reservation).
+    reservation_cancel: { enabled: true, approval: false, quietStart: 6 * 60, quietEnd: 22 * 60, cooldownMin: 0 },
     // THE BOOKING AUDIT (Jon, 2026-12-02: "flags them and notifies us in Slack and tags leadership
     // team"). On from the start because he asked for it by name. Each flag is said once; the group
     // key carries the day and the flags, so no cooldown.
@@ -491,7 +496,7 @@ function mergeRule(stored: any, dflt: EventRule): EventRule {
 /** Follow-ups Jon asked for by name: they speak through the master mute (each can still be switched off with its own toggle). */
 // hk_kpi (Jon 12-11, calibration DMs to Jon only): it has its own on/off (app_settings hk_kpi_alerts.mode), so the
 // onlyEvents allowlist must not silence it. Before this, every pass returned 'event disabled' and nothing was sent.
-const ASKED_FOR = new Set<EventKey>(['owner_arrivals', 'no_cleaning_fee', 'airbnb_offline', 'expedia_promo', 'unpaid_reservations', 'extension_move', 'pte_needed', 'booking_audit', 'hk_kpi', 'saver_inactivity', 'botanica_turnover'])
+const ASKED_FOR = new Set<EventKey>(['owner_arrivals', 'no_cleaning_fee', 'airbnb_offline', 'expedia_promo', 'unpaid_reservations', 'extension_move', 'pte_needed', 'booking_audit', 'hk_kpi', 'saver_inactivity', 'botanica_turnover', 'reservation_cancel'])
 export function broadcastAllowed(rules: SlackRules, key: EventKey): boolean {
   if (rules.onlyEvents && !rules.onlyEvents.includes(key) && !ASKED_FOR.has(key)) return false
   const rule = rules.events[key]
