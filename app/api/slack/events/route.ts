@@ -302,6 +302,10 @@ async function handle(body: any, ev: any, isRetry: boolean): Promise<NextRespons
   // colleagues talking to each other under her post are left alone.
   // Needs the Slack app subscribed to message.groups / message.channels; without that nothing arrives
   // here and tagging still works exactly as before.
+  // DOOR-CODE NUDGE, DM half (Jon 2026-12-23): a code posted in an ops room earns its poster a private reminder.
+  // Runs on every person message in those rooms (message.* events, or a tag), before any of Eve's own gating.
+  if (ev.type === 'message' || ev.type === 'app_mention') { const { maybeNudgeCodeReply } = await import('@/lib/eve/code-nudge'); await maybeNudgeCodeReply(ev) }
+
   let viaReply = false
   if (ev.type === 'message') {
     if (ev.subtype || !ev.thread_ts || String(ev.thread_ts) === String(ev.ts) || !ev.user) return ok()
@@ -500,6 +504,18 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     const out = await translateChecked(kept.text)
     let posted: { ok: boolean; error?: string } = { ok: true }
     if (out) posted = await say(channel, threadTs, kept.restore(out.text), { raw: true })
+    // DOOR-CODE NUDGE, thread half (Jon 2026-12-23): a code request she translated in an ops room gets one more line.
+    // say() drops the same line twice in one thread.
+    try {
+      const { inNudgeRoom, isCodeRequest, THREAD_LINE } = await import('@/lib/eve/code-nudge-rules')
+      if (posted.ok && inNudgeRoom(channel) && isCodeRequest(String(ev.text || ''))) {
+        const { nudgeOn } = await import('@/lib/eve/code-nudge')
+        if (await nudgeOn()) {
+          const n = await say(channel, threadTs, THREAD_LINE, { raw: true })
+          await recordRun({ name: 'code-nudge', ok: n.ok, itemCount: n.ok && n.ts ? 1 : 0, detail: { kind: 'thread', channel, ts: String(ev.ts || '') }, error: n.ok ? null : 'Slack post failed: ' + n.error })
+        }
+      }
+    } catch (e: any) { console.error('[slack-events] code nudge', String(e?.message || e).slice(0, 200)) }
     if (posted.ok) await finish(eventId)
     // THE RECEIPT. Every back-tag writes one (automation_runs, 'slack-translate'), so "is the
     // translation working?" is answered by the Health page and by Eve herself, not by guessing:
