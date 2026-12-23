@@ -12,12 +12,13 @@ import { getAccess, isSuperadmin } from '@/lib/access'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import {
   logAccess, checkVaultEntry, codeFrom, mintUnlock, unlockValid, vaultAccessFor, ACCESS,
-  UNLOCK_COOKIE, UNLOCK_SECONDS, vaultKeyReady,
+  UNLOCK_COOKIE, UNLOCK_SECONDS, vaultKeyReady, sealOldNotes,
 } from '@/lib/vault'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { snapshotVault } from '@/lib/vault-backup'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 20
+export const maxDuration = 30
 
 const ipOf = (req: NextRequest) => req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null
 
@@ -54,6 +55,13 @@ export async function POST(req: NextRequest) {
   // which answer "and what did they actually look at".
   await logAccess({ itemId: null, email: me, action: 'unlock', detail: (a?.hasPin ? 'PIN entered' : 'code entered') + ' · ' + UNLOCK_SECONDS + 's window', ip: ipOf(req) })
   try { await supabaseAdmin().from(ACCESS).update({ last_unlock_at: new Date().toISOString(), unlock_count: (a?.unlockCount || 0) + 1 }).eq('email', me) } catch { /* bookkeeping */ }
+
+  if (isSuperadmin(access.email)) {
+    try {
+      const n = await sealOldNotes(() => snapshotVault('before-sealing-notes', me))
+      if (n) { await logAccess({ email: me, action: 'update', detail: n + ' notes encrypted', ip: ipOf(req) }); await snapshotVault('notes-sealed', me) }
+    } catch { /* the next unlock tries again; opening the vault does not wait on it */ }
+  }
 
   const res = NextResponse.json({ ok: true, expires, seconds: UNLOCK_SECONDS })
   res.cookies.set(UNLOCK_COOKIE, token, {

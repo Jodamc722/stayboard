@@ -3,16 +3,19 @@
 // access. This should be a per user setting vs a role").
 //
 // GET  → every active app user × their vault_access row (or none), with how they have used it:
-//        last unlock, unlocks, reveals and opens in the last 30 days, wrong PINs. Admins only.
-// POST → { email, enabled?, level?, collections?, pin?, note?, revoke? }. Every change writes its own
+//        last unlock, unlocks, opens and copies in the last 30 days, wrong PINs. Admins only.
+// POST → { email, enabled?, level?, collections?, clearPin?, note?, revoke? }. Every change writes its own
 //        audit row ('grant', 'revoke', 'pin', 'access'). A revoke bumps `version`, which kills any
-//        unlock window the person holds on their next request. The PIN is stored hashed (scrypt) and
-//        is never in a log line or a response.
+//        unlock window the person holds on their next request.
+// WHO MAY (2026-12-22): letting someone in is the owner's alone; closing a team member's door is any
+// admin's (lib/vault-rules accessChangeProblem). Nobody sets a PIN for anyone else — each person
+// chooses their own (/api/vault/pin), so a line in the log is that person; here it can only be cleared.
 import { NextRequest, NextResponse } from 'next/server'
 import { getAccess, isSuperadmin } from '@/lib/access'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { ACCESS, LOG, allVaultAccess, logAccess, isMissingTable, setVaultPin } from '@/lib/vault'
+import { ACCESS, LOG, allVaultAccess, logAccess, isMissingTable, openWindow, setVaultPin } from '@/lib/vault'
+import { accessChangeProblem } from '@/lib/vault-rules'
 import { hasVr } from '@/lib/access'
 
 export const dynamic = 'force-dynamic'
@@ -41,14 +44,14 @@ export async function GET() {
       db.from(LOG).select('email,action,detail,created_at').gte('created_at', since).limit(5000),
     ])
     const byEmail = new Map(rows.map(r => [r.email, r]))
-    const use: Record<string, { unlocks: number; reveals: number; opens: number; wrong: number; last: string | null }> = {}
+    const use: Record<string, { unlocks: number; copies: number; opens: number; wrong: number; last: string | null }> = {}
     for (const l of (log || []) as any[]) {
       const e = lower(l.email); if (!e) continue
-      const u = (use[e] ||= { unlocks: 0, reveals: 0, opens: 0, wrong: 0, last: null })
+      const u = (use[e] ||= { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null })
       const a = String(l.action || '')
       if (a === 'unlock') u.unlocks++
-      else if (a === 'reveal' || a === 'copy') u.reveals++
-      else if (a === 'open' || a === 'download' || a === 'file') u.opens++
+      else if (a === 'copy') u.copies++
+      else if (a === 'reveal' || a === 'open' || a === 'download' || a === 'file') u.opens++
       else if (a === 'denied' && /wrong/i.test(String(l.detail || ''))) u.wrong++
       if (!u.last || l.created_at > u.last) u.last = l.created_at
     }
@@ -62,7 +65,7 @@ export async function GET() {
         hasRow: !!a, hasPin: !!a?.hasPin, grantedBy: a?.grantedBy || null, grantedAt: a?.grantedAt || null,
         revokedAt: a?.revokedAt || null, revokedBy: a?.revokedBy || null, note: a?.note || null,
         lastUnlockAt: a?.lastUnlockAt || null, unlockCount: a?.unlockCount || 0,
-        use30: use[email] || { unlocks: 0, reveals: 0, opens: 0, wrong: 0, last: null },
+        use30: use[email] || { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null },
       }
     }).sort((a, b) => Number(b.enabled) - Number(a.enabled) || a.email.localeCompare(b.email))
     // Rows for people no longer in app_users (left the company, row never removed) — still shown so they can be revoked.
@@ -70,9 +73,9 @@ export async function GET() {
     for (const a of rows) if (!known.has(a.email)) people.push({
       email: a.email, name: '', role: null, owner: false, enabled: a.enabled, level: a.level, collections: a.collections, hasRow: true, hasPin: a.hasPin,
       grantedBy: a.grantedBy, grantedAt: a.grantedAt, revokedAt: a.revokedAt, revokedBy: a.revokedBy, note: (a.note ? a.note + ' · ' : '') + 'no longer an app user',
-      lastUnlockAt: a.lastUnlockAt, unlockCount: a.unlockCount, use30: use[a.email] || { unlocks: 0, reveals: 0, opens: 0, wrong: 0, last: null },
+      lastUnlockAt: a.lastUnlockAt, unlockCount: a.unlockCount, use30: use[a.email] || { unlocks: 0, copies: 0, opens: 0, wrong: 0, last: null },
     })
-    return NextResponse.json({ ok: true, people })
+    return NextResponse.json({ ok: true, people, isOwner: isSuperadmin(g.access.email) })
   } catch (e: any) {
     const msg = String(e?.message || e)
     return NextResponse.json({ ok: false, needsMigration: isMissingTable(msg), error: msg.slice(0, 200) }, { status: 500 })
@@ -83,13 +86,24 @@ export async function POST(req: NextRequest) {
   const g = await admin()
   if ('res' in g) return g.res
   const me = lower(g.access.email)
+  const win = await openWindow(req, me, isSuperadmin(g.access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const b = await req.json().catch(() => ({} as any))
   const email = lower(b.email)
   if (!email || !email.includes('@')) return NextResponse.json({ ok: false, error: 'Whose access?' }, { status: 400 })
-  if (isSuperadmin(email) && (b.revoke || b.enabled === false)) return NextResponse.json({ ok: false, error: 'The workspace owner cannot be locked out of the vault.' }, { status: 400 })
   const ip = ipOf(req)
   try {
     const db = supabaseAdmin()
+    const { data: target, error: tErr } = await db.from('app_users').select('role').eq('email', email).maybeSingle()
+    if (tErr) throw tErr
+    const problem = accessChangeProblem({
+      byOwner: isSuperadmin(me), self: email === me, targetOwner: isSuperadmin(email), targetAdmin: (target as any)?.role === 'admin',
+      closing: b.revoke === true || (b.enabled === false && b.level === undefined && b.collections === undefined && !b.clearPin),
+    })
+    if (problem) {
+      await logAccess({ email: me, action: 'denied', detail: 'change vault access of ' + email, ip })
+      return NextResponse.json({ ok: false, error: problem }, { status: 403 })
+    }
     const { data: cur } = await db.from(ACCESS).select('*').eq('email', email).maybeSingle()
     const now = new Date().toISOString()
     const changed: string[] = []
@@ -109,7 +123,9 @@ export async function POST(req: NextRequest) {
       if (row.enabled) { row.revoked_at = null; row.revoked_by = null; if (!cur || !(cur as any).enabled) { row.granted_by = me; row.granted_at = now } }
       else { row.revoked_at = now; row.revoked_by = me; row.version = (Number((cur as any)?.version) || 1) + 1 }
       changed.push(row.enabled ? 'switched on' : 'switched off')
-    } else if (!cur) { row.enabled = true; row.granted_by = me; row.granted_at = now; changed.push('switched on') }
+    } else if (!cur) return NextResponse.json({ ok: false, error: 'Switch them on first.' }, { status: 400 })
+    // Nobody starts with every vault open: a new row sees named items only until the owner widens it.
+    if (row.enabled && !cur && b.collections === undefined) { row.collections = []; changed.push('named items only') }
     if (b.level === 'view' || b.level === 'manage') { row.level = b.level; changed.push('level ' + b.level) }
     if (b.collections !== undefined) {
       row.collections = Array.isArray(b.collections) ? b.collections.map((x: any) => String(x)).filter(Boolean).slice(0, 100) : null
@@ -123,12 +139,9 @@ export async function POST(req: NextRequest) {
       if (changed.length) await logAccess({ email: me, action: changed.includes('switched on') && (!cur || !(cur as any).enabled) ? 'access_grant' : 'access', detail: email + ' · ' + changed.join(', '), ip })
     }
 
-    const pin = typeof b.pin === 'string' ? b.pin.trim() : ''
-    if (pin) {
-      if (pin.length < 4 || pin.length > 32) return NextResponse.json({ ok: false, error: 'A PIN is 4 to 32 characters.' }, { status: 400 })
-      await setVaultPin(email, pin, me)
-      // A new PIN bumps the version too (inside setVaultPin): any window minted on the old PIN dies.
-      await logAccess({ email: me, action: 'access_pin', detail: email + ' · PIN ' + (cur && (cur as any).pin_hash ? 'reset' : 'set'), ip })
+    if (b.clearPin === true) {
+      await setVaultPin(email, null)
+      await logAccess({ email: me, action: 'access_pin', detail: email + ' · PIN cleared', ip })
     }
     return NextResponse.json({ ok: true })
   } catch (e: any) {
