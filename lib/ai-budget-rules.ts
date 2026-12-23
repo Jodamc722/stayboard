@@ -52,12 +52,13 @@ export const WEEKLY_EXEMPT: ReadonlySet<string> = new Set(['eve-review', 'qualit
 // so their spend skipped the automatic cap and ate the headroom kept for chat. Those callers now use
 // AUTO_TWIN's keys, which are NOT on this list and so stop at the automatic cap like any other job.
 //
+// 'screen-translate' (2026-12-23): someone reading a screen in Spanish, waiting for a typed note (lib/typed-spanish).
 // 'ad-image' (2026-11-12) is Ad Studio's AI picture: a person presses Generate and waits for it. It is not an
 // Anthropic call (OpenAI Images, app/api/ads/image), but its cost goes into the same ai_usage ledger, so the same
 // daily, monthly and hourly caps apply to it.
 // 'ad-script' (2026-11-12): writing an Ad Studio script is also someone pressing a button and waiting.
 // 'adx-*' (2026-11-20): the rebuilt Ad Studio's three steps, each a person pressing a button and waiting.
-export const INTERACTIVE: ReadonlySet<string> = new Set(['eve', 'eve-fast', 'eve-vision', 'eve-investigate', 'listing-copy', 'review-reply', 'reports', 'guidebook', 'project-plan', 'expectations', 'guest-reply', 'translate', 'memory-recall', 'ad-image', 'ad-script', 'adx-concept', 'adx-copy', 'adx-compose', 'adx-mia', 'adx-chat', 'fix-agent'])
+export const INTERACTIVE: ReadonlySet<string> = new Set(['eve', 'eve-fast', 'eve-vision', 'eve-investigate', 'listing-copy', 'review-reply', 'reports', 'guidebook', 'project-plan', 'expectations', 'guest-reply', 'translate', 'screen-translate', 'memory-recall', 'ad-image', 'ad-script', 'adx-concept', 'adx-copy', 'adx-compose', 'adx-mia', 'adx-chat', 'fix-agent'])
 
 /** A person's task key → the key its scheduled caller bills under. Each twin runs on its parent's model (lib/ai-models `inherit`). */
 export const AUTO_TWIN: Readonly<Record<string, string>> = { 'guest-reply': 'guest-reply-auto', 'eve-investigate': 'eve-investigate-auto', expectations: 'expectations-auto' }
@@ -83,9 +84,9 @@ export function nightlyAllowance(b: AiBudget): number {
  */
 export const EVAL_TASKS: ReadonlySet<string> = new Set(['eval-run', 'eval-judge'])
 
-/** Most calls one task may make in an hour (Eve's chat and the answer check's Eve loop get 3x). */
+/** Most calls one task may make in an hour (Eve's chat and the answer check's Eve loop get 3x; screens read in Spanish 5x, up to 25 lines a call). */
 export function hourLimit(task: string, b: AiBudget): number {
-  return (task === 'eve' || task === 'eval-run' ? 3 : 1) * (Number(b.perTaskHour) || 40)
+  return (task === 'eve' || task === 'eval-run' ? 3 : task === 'screen-translate' ? 5 : 1) * (Number(b.perTaskHour) || 40)
 }
 
 export type SpendState = {
