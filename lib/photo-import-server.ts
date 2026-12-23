@@ -123,10 +123,10 @@ export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awai
           const sharp = (await import('sharp')).default
           const img = sharp(bytes, { limitInputPixels: 80_000_000 }).rotate()
           const m = await img.metadata()
-          if (Math.max(m.width || 0, m.height || 0) > edge || bytes.length > MAX_IMAGE_BYTES / 2) {
-            bytes = await img.resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85, mozjpeg: true }).toBuffer()
-            type = 'image/jpeg'
-          }
+          // Always re-encode (Vic 12-23): sharp drops EXIF, so no GPS from the photographer's camera reaches a public listing.
+          const big = Math.max(m.width || 0, m.height || 0) > edge
+          bytes = await (big ? img.resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true }) : img).jpeg({ quality: 85, mozjpeg: true }).toBuffer()
+          type = 'image/jpeg'
         } catch { failed.push('photo ' + (k + 1) + ': could not be resized'); continue }
       }
       const ext = /png/.test(type) ? 'png' : /webp/.test(type) ? 'webp' : 'jpg'

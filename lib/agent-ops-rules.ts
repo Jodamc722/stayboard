@@ -38,7 +38,8 @@ export type CleanArgs =
   | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
   | { op: 'photo_import_push'; listingId: string; deliveryUrl: string; max: number
       /** replace (Ray 12-23, Gale 2008): swap a set an earlier import loaded for these Aryeo originals, in this order */
-      replace: boolean; photos: { url: string; caption: string }[] }
+      replace: boolean; photos: { url: string; caption: string }[]
+      /** the dry run's liveSet; a live replace refuses without it or when the live set changed */ expectSet: string }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
 
@@ -57,6 +58,14 @@ export function onlyOurPhotos(pictures: unknown, listingId: string): boolean {
   if (!Array.isArray(pictures) || !pictures.length) return false
   const mark = `/storage/v1/object/public/unit-photos/${listingId}/`
   return pictures.every((p: any) => { const o = String(p?.original || p?.thumbnail || ''); const x = httpsUrl(o); return !!x && x.pathname.includes(mark) })
+}
+/** A short fingerprint of a listing's live picture set (Guesty picture ids, order-free). The dry run shows it and the live
+ *  row must carry it as expectSet, so a replace removes exactly the set the dry run saw (Vic 12-23: Guesty re-hosts
+ *  photos on assets.guesty.com, so the live URLs alone can't show they are ours). */
+export async function pictureSetKey(pictures: unknown): Promise<string> {
+  const ids = (Array.isArray(pictures) ? pictures : []).map((p: any) => String(p?._id || p?.original || '')).sort().join('|')
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ids))
+  return Array.from(new Uint8Array(d)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 }
 /** Long edge for a replace upload: big originals are scaled down to this (Guesty's per-file limit). */
 export const REPLACE_LONG_EDGE = 3000
@@ -773,7 +782,9 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         }
       }
       if (replace && !photos.length) return { ok: false, error: 'replace:true needs photos (the Aryeo originals, in order)' }
-      return { ok: true, args: { op, listingId, deliveryUrl, max, replace, photos } }
+      const expectSet = o.expectSet === undefined || o.expectSet === null ? '' : s(o.expectSet)
+      if (expectSet && (!replace || !/^[0-9a-f]{16}$/.test(expectSet))) return { ok: false, error: 'expectSet is the 16-hex liveSet from the replace dry run' }
+      return { ok: true, args: { op, listingId, deliveryUrl, max, replace, photos, expectSet } }
     }
     case 'guesty_rooms_set': {
       // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
