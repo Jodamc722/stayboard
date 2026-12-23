@@ -71,7 +71,7 @@ export async function GET(req: NextRequest) {
     fetchCheckouts(db, qFrom, qTo),
     db.from('guesty_listings').select('id,nickname,title,building,address_city,bedrooms').limit(1000), // deliberate cap: one row per listing, ~290
     getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null),
-    db.from('breezeway_tasks_sync').select('reference_property_id, scheduled_date, name, status').ilike('name', '%Departure%').gte('scheduled_date', weekStart).lte('scheduled_date', weekEnd),
+    db.from('breezeway_tasks_sync').select('reference_property_id, scheduled_date, name, status, assignees, finished_at').ilike('name', '%Departure%').gte('scheduled_date', weekStart).lte('scheduled_date', weekEnd),
     Promise.resolve(db.from('guesty_reservations').select('id,check_in,check_out,status,created_at').gte('created_at', sinceIso).lte('check_in', newEnd).gte('check_out', today).limit(500))
       .catch((e: any) => { console.error('schedule/forecast: new-booking read failed', e); return { data: null as any[] | null } }),
   ])
@@ -163,6 +163,7 @@ export async function GET(req: NextRequest) {
     bb[bdate][bm.market] = (bb[bdate][bm.market] || 0) + 1;
     addHrs(bdate, bm);
   }
+  const movedOff = new Set<string>()
   // MOVED dedupe: a checkout whose departure task sits on a DIFFERENT day was counted twice
   // (checkout day + task day). Uncount the checkout day — the daily board shows the clean only
   // on its Breezeway day. Guarded so a genuinely missing task (no bz row) still counts.
@@ -177,7 +178,7 @@ export async function GET(req: NextRequest) {
       const m = meta[id];
       if (!m) continue;
       const bb = m.vendor ? wkVendorBy : wkBy;
-      if (bb[gd] && bb[gd][m.market] > 0) { bb[gd][m.market] = bb[gd][m.market] - 1; addHrs(gd, m, -1); deducted++; }
+      if (bb[gd] && bb[gd][m.market] > 0) { bb[gd][m.market] = bb[gd][m.market] - 1; addHrs(gd, m, -1); deducted++; movedOff.add(id + '__' + gd) }
     }
   }
 
@@ -206,6 +207,34 @@ export async function GET(req: NextRequest) {
     return out
   }
 
+  // UNASSIGNED CLEANS PER DAY (Jon, 2026-12-23: the day card's pill "should show how many cleans are unassigned").
+  // The board's own rule (isUnassigned): one of our cleans, not moved off the day, not finished, nobody on its
+  // Breezeway task and no cleaner staged on it. Today onward only; a past day's pill shows nothing.
+  const unassignedBy: Record<string, Record<string, number>> = {}
+  try {
+    const { data: staged } = await db.from('schedule_staged').select('listing_id,date,cleaner_id').gte('date', weekStart).lte('date', weekEnd)
+    const stagedKeys = new Set(((staged || []) as any[]).filter(r => r && r.cleaner_id != null).map(r => String(r.listing_id) + '__' + str(r.date).slice(0, 10)))
+    const bzState: Record<string, { assigned: boolean; done: boolean }> = {}
+    for (const t of bzWeek) {
+      const k = String((t as any).reference_property_id || '') + '__' + str((t as any).scheduled_date).slice(0, 10)
+      const st = bzState[k] || (bzState[k] = { assigned: false, done: false })
+      if (Array.isArray((t as any).assignees) && (t as any).assignees.length) st.assigned = true
+      if ((t as any).finished_at || /complet|finish|approv/i.test(str((t as any).status))) st.done = true
+    }
+    const days = new Set<string>()
+    for (const k of Object.keys(bzState)) days.add(k)
+    for (const id of Object.keys(gDates)) for (const d of gDates[id]) days.add(id + '__' + d)
+    for (const k of days) {
+      const [id, d] = k.split('__')
+      if (!d || d < today || movedOff.has(k) || stagedKeys.has(k)) continue
+      const m = meta[id]; if (!m || m.vendor) continue
+      const st = bzState[k]
+      if (st && (st.assigned || st.done)) continue
+      if (!unassignedBy[d]) unassignedBy[d] = {}
+      unassignedBy[d][m.market] = (unassignedBy[d][m.market] || 0) + 1
+    }
+  } catch (e) { console.error('schedule/forecast: unassigned count failed', e) }
+
   const week: any[] = []
   for (let i = 0; i < 7; i++) {
     const d = addDays(weekStart, i)
@@ -217,7 +246,9 @@ export async function GET(req: NextRequest) {
       hours[m] = Math.max(0, Math.round(((wkHrs[d] && wkHrs[d][m]) || 0) * 100) / 100)
       vendor[m] = (wkVendorBy[d] && wkVendorBy[d][m]) || 0
     })
-    week.push({ date: d, dow: dow(d), day: DAYLABEL[dow(d)], actual, vendor, hours, isToday: d === today, isPast: d < today })
+    const unassigned: Record<string, number> = {}
+    MARKETS.forEach(m => { unassigned[m] = (unassignedBy[d] && unassignedBy[d][m]) || 0 })
+    week.push({ date: d, dow: dow(d), day: DAYLABEL[dow(d)], actual, vendor, hours, unassigned, isToday: d === today, isPast: d < today })
   }
 
   return NextResponse.json({
