@@ -28,6 +28,7 @@ import Link from 'next/link'
 import { ExternalLink, UserPlus, Loader2, Phone, PhoneCall, PhoneOff, Eye, Send } from 'lucide-react'
 import { Tag, type Tone } from '@/components/lean'
 import { EveLearningTab, LEARN_LIGHT_URL } from '@/components/EveLearningTab'
+import { CancellationsTab } from '@/components/command/CancellationsTab'
 import { useCachedFetch, invalidateCache } from '@/lib/swr'
 import { useAccess } from '@/lib/useAccess'
 import type { CommandDay, NextItem, TaskRow } from '@/lib/command-day'
@@ -740,10 +741,10 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
   // be required to teach Eve"). A third view beside By team and Today plan, for Customer Care, Ops and
   // Admin; the tab carries the person's own count against the week's target. It is never the view the
   // page opens on by itself (it is not remembered) — /command?tab=learning opens it.
-  const [view, setViewState] = useState<'tiles' | 'plan' | 'learn'>(() => {
-    try { if (new URLSearchParams(window.location.search).get('tab') === 'learning') return 'learn'; return localStorage.getItem('today.view') === 'plan' ? 'plan' : 'tiles' } catch { return 'tiles' }
+  const [view, setViewState] = useState<'tiles' | 'plan' | 'learn' | 'cancels'>(() => {
+    try { const qt = new URLSearchParams(window.location.search).get('tab'); if (qt === 'cancellations') return 'cancels'; if (qt === 'learning') return 'learn'; return localStorage.getItem('today.view') === 'plan' ? 'plan' : 'tiles' } catch { return 'tiles' }
   })
-  const setView = (v: 'tiles' | 'plan' | 'learn') => { setViewState(v); if (v !== 'learn') { try { localStorage.setItem('today.view', v) } catch { /* fine */ } } }
+  const setView = (v: 'tiles' | 'plan' | 'learn' | 'cancels') => { setViewState(v); if (v === 'tiles' || v === 'plan') { try { localStorage.setItem('today.view', v) } catch { /* fine */ } } }
   const learnQ = useCachedFetch<{ ok: boolean; can: boolean; target?: number; me?: { total: number; met: boolean } }>(LEARN_LIGHT_URL, { ttl: 120_000, persist: false })
   const learn = learnQ.data
   const canLearn = !!learn?.ok && !!learn.can
@@ -792,7 +793,7 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
           Today plan, with the person's own count on it (amber until they have answered this week's 5). */}
       <div className="flex items-center gap-1 mb-5">
         <span className="inline-flex rounded-lg border border-line bg-white overflow-hidden">
-          {([['tiles', 'By team'], ['plan', 'Today plan']] as const).map(([k, label]) => (
+          {([['tiles', 'By team'], ['plan', 'Today plan'], ['cancels', 'Cancellations']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setView(k)} aria-pressed={view === k} className={'h-8 px-3 text-[12px] font-semibold ' + (view === k ? 'bg-brand-800 text-white' : 'text-muted hover:text-ink')}>{label}</button>
           ))}
           {canLearn ? (
@@ -802,9 +803,11 @@ export function DayKpis({ d, live, roster, can, onChanged }: {
             </button>
           ) : null}
         </span>
-        <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'learn' ? 'Five questions, ten at most: true, not true, or pass it to someone who knows' : view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
+        <span className="ml-2 text-[11.5px] text-muted hidden sm:inline">{view === 'cancels' ? 'Every cancellation the watch caught, newest first — each one also goes to the market housekeeping room in Slack' : view === 'learn' ? 'Five questions, ten at most: true, not true, or pass it to someone who knows' : view === 'plan' ? 'Everything that needs doing today in one list — click a line to open it' : 'One tile per area — click a tile for its list'}</span>
       </div>
       {view === 'learn' ? <EveLearningTab onCount={learnQ.refresh} /> : null}
+      {/* CANCELLATIONS (Jon, 2026-12-23: "also add to today page as a tab"). /command?tab=cancellations opens it. */}
+      {view === 'cancels' ? <CancellationsTab /> : null}
       {view === 'plan' ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4 mb-2">
           {plan.map(sec => {
