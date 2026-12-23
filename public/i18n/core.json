@@ -12,7 +12,7 @@
 "Access, house manual, rules & {0} more": "Acceso, manual de la casa, reglas y {0} más",
 "Account": "Cuenta",
 "Adam": "Adam",
-"Add": "Agregar",
+"Add": {"_":"Agregar","/plan":"Tarea"},
 "Add a note": "Agregar una nota",
 "Add a note, or something to keep on top of": "Agrega una nota o algo que tener presente",
 "Add a task": "Agregar una tarea",
