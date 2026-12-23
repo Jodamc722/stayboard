@@ -260,6 +260,13 @@ export async function runRepair(id: string, fingerprint: string, by: string): Pr
   if (p0.fingerprint !== fingerprint) return finish('refused', 'the booking changed in Guesty since the dry run; run it again and look')
   if (p0.clean) return finish('refused', 'nothing to change: the folio is already on the net rule', live.money)
 
+  // RUN LOCK (Vic, PR 613): a 'stopped' entry marked in flight goes on the log BEFORE any write, so a second click,
+  // tab or person is refused by the prior-stop check above. A clean finish logs 'done' on top; if the run dies
+  // half way, the in-flight entry stays and a person must check the folio before anyone runs it again.
+  await writeLog({ ...entry, status: 'stopped', reason: 'repair: in flight (started ' + entry.at.slice(0, 16) + ' by ' + by + ')', ops: [] })
+  const lock = (await readLog()).filter(e => e.reservationId === id && e.status === 'stopped')
+  if (lock.length !== 1 || lock[0].at !== entry.at || lock[0].by !== by) return finish('refused', 'another repair of this booking started at the same time; a person checks it in Guesty')
+
   const write = async (step: number, label: string, body: any): Promise<boolean> => {
     const { path, ...rest } = body
     const op: LogOp = { step, label, method: 'POST', path, body: rest, ok: false, status: '', at: now() }
@@ -293,7 +300,16 @@ export async function runRepair(id: string, fingerprint: string, by: string): Pr
   if (Math.abs(bal) > 0.005) problems.push('balance due is ' + bal.toFixed(2))
   if (Math.abs(paid - p0.totalPaid) > 0.005) problems.push('total paid moved to ' + paid.toFixed(2))
   if (problems.length) return finish('stopped', 'the folio does not match the net rule: ' + problems.join('; '), fin.money)
-  return finish('done', null, fin.money)
+  const res = await finish('done', null, fin.money)
+  await clearInFlight(id, entry.at)
+  return res
+}
+
+/** After a clean repair, the in-flight marker becomes a plain record so it no longer reads as a stop. */
+async function clearInFlight(id: string, at: string): Promise<void> {
+  const cur = await readLog()
+  const next = cur.map(e => e.reservationId === id && e.at === at && e.status === 'stopped' && /in flight/.test(e.reason || '') ? { ...e, status: 'refused' as const, reason: 'repair: in-flight marker, run finished' } : e)
+  await setSetting(SPLIT_LOG_KEY, { entries: next }, 'lighthouse')
 }
 
 export type SplitResult = { ok: boolean; status: LogEntry['status']; reason: string | null; entry: LogEntry; folio?: { lines: ReturnType<typeof lineView>; balanceDue: number; totalPaid: number; total: number } }
