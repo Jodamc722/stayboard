@@ -675,7 +675,7 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
               <Link key={'bb-' + to} href={to} prefetch={false}
                 className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold ${active ? 'text-brand-600' : 'text-muted'}`}>
                 <Icon size={20} strokeWidth={active ? 2.25 : 2} />
-                <span className="truncate max-w-full px-0.5 tracking-tight">{label}</span>
+                <span className="lh-bar-label truncate max-w-full px-0.5 tracking-tight">{label}</span>
               </Link>
             )
           })}
