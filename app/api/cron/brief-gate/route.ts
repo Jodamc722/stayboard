@@ -37,7 +37,7 @@ async function run(req: NextRequest) {
       const lids = Array.from(new Set(un.map(u => u.lid).filter(Boolean)))
       // Read on its own, not from the brief's own lookup, so a bug there cannot hide here.
       const stays: GateStay[] = lids.length && today
-        ? await Promise.resolve(supabaseAdmin().from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', lids).lte('check_in', today).gt('check_out', today).limit(500)).then(r => ((r as any).data || []) as GateStay[])
+        ? await Promise.resolve(supabaseAdmin().from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', lids).lt('check_in', today).gt('check_out', today).limit(500)).then(r => ((r as any).data || []) as GateStay[])
         : []
       const name = (lid: string) => un.find(u => u.lid === lid)?.unit || lid
       const r = checkBrief({ html: b.html, counts: b.counts }, lids, stays, today, name)
