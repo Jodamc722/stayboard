@@ -32,6 +32,17 @@ const translate: Tr = (s, ctx) => (current ? current(s, ctx) : null)
 const show = () => document.documentElement.removeAttribute('data-es-wait')
 const wanted = () => readLang() === 'es' && !OUTSIDE.test(window.location.pathname)
 
+// React has to take over the server's HTML before any word on it changes, or it reports a mismatch and draws that part
+// again. Parts behind <Suspense> are taken over late: each starts at a "$" comment, and its first element carries
+// React's own mark once it is done.
+function taken(): boolean {
+  const own = (e: Element | null) => !e || Object.keys(e).some(k => k.startsWith('__reactFiber$'))
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT)
+  for (let n = walk.nextNode() as Comment | null; n; n = walk.nextNode() as Comment | null) if (/^\$[?!]?$/.test(n.data) && !own(n.nextElementSibling)) return false
+  return true
+}
+async function pageReady() { for (let i = 0; i < 60 && !taken(); i++) await new Promise(r => setTimeout(r, 25)) }
+
 async function sync() {
   if (!wanted()) {
     layer?.stop(); layer = null
@@ -43,6 +54,7 @@ async function sync() {
     if (!loading) loading = load()
     await loading
     const { startLayer } = await import('@/lib/i18n/dom.mjs')
+    await pageReady()
     if (!wanted() || layer) return
     layer = startLayer({ translate }) as Layer
     ;(window as any).__lhSpanish = translate
