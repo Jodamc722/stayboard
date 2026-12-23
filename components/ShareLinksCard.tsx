@@ -95,7 +95,7 @@ export function ShareLinksCard() {
       if (!r.ok || !j.ok) { setVcErr(j.error || 'Could not save'); setVcBusy(false); return }
       const wasSet = vault.set
       setVault(saved(j, 'vault')); setVcDraft('')
-      setVcMsg(wasSet ? 'Vault code changed. The next reveal, by anyone, needs the new code.' : 'Vault code set. Every reveal in the vault now asks for it and records who entered it.')
+      setVcMsg(wasSet ? 'Vault code changed. It opens the vault on your own login only.' : 'Vault code set. It opens the vault on your own login only.')
     } catch (e: any) { setVcErr(String(e?.message || e)) }
     setVcBusy(false)
   }
@@ -139,10 +139,10 @@ export function ShareLinksCard() {
       </div>
       <div className="border-t border-line pt-4 mt-4">
         <div className="flex flex-wrap items-center gap-2"><label className="text-xs uppercase tracking-wide text-muted">Vault code &mdash; the second lock on the vault</label><StateTag s={vault} /></div>
-        <p className="text-xs text-muted mt-0.5 mb-1">Signing in shows the shelf (names, usernames, hints). Entering it opens a <b>one-minute window</b>; inside that window revealing is still a click per item, and every click is recorded with the person&rsquo;s name in the vault log. Wrong codes are recorded too, and eight in fifteen minutes locks that person out. Downloading the whole vault as a CSV always asks again. {vault.set ? '' : 'Nothing in the vault can be revealed until one is set.'}</p>
+        <p className="text-xs text-muted mt-0.5 mb-1">Signing in shows the shelf (names, usernames, hints). It works on the owner&rsquo;s login only; everyone else has their own PIN. Entering it opens a <b>short window</b>; inside that window revealing is still a click per item, and every click is recorded with the person&rsquo;s name in the vault log. Wrong codes are recorded too, and eight in fifteen minutes locks that person out. Downloading the whole vault as a CSV always asks again. {vault.set ? '' : 'Nothing in the vault can be revealed until one is set.'}</p>
         <div className="flex gap-2 mt-1 max-w-md">
-          <input type="password" autoComplete="new-password" value={vcDraft} onChange={e => setVcDraft(e.target.value)} placeholder={vault.set ? 'New vault code' : 'Create vault code'} className="flex-1 text-sm border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-200" />
-          <button onClick={saveVc} disabled={vcBusy || vcDraft.trim().length < 4} className="text-sm font-medium px-3 py-2 rounded-lg bg-ink text-white disabled:opacity-40">{vcBusy ? 'Saving…' : vault.set ? 'Change' : 'Set'}</button>
+          <input type="password" autoComplete="new-password" value={vcDraft} onChange={e => setVcDraft(e.target.value)} disabled={!canSetAdmin} placeholder={vault.set ? 'New vault code' : 'Create vault code'} className="flex-1 text-sm border border-line rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-200" />
+          <button onClick={saveVc} disabled={vcBusy || !canSetAdmin || vcDraft.trim().length < 6} className="text-sm font-medium px-3 py-2 rounded-lg bg-ink text-white disabled:opacity-40">{vcBusy ? 'Saving…' : vault.set ? 'Change' : 'Set'}</button>
         </div>
         {vcMsg && <div className="text-xs text-emerald-700 mt-2">{vcMsg}</div>}
         {vcErr && <div className="text-xs text-red-600 mt-2">{vcErr}</div>}

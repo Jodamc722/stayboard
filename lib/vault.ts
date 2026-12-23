@@ -26,6 +26,7 @@ export type VaultLevel = 'view' | 'manage'
 // is last on purpose — old logins are kept for the day an old account resurfaces, not for daily use.
 // Keep in sync with CATEGORIES in components/VaultBoard.tsx.
 export const CATEGORIES = [
+  { id: 'bank', label: 'Bank details' },
   { id: 'building', label: 'Building & access' },
   { id: 'channel', label: 'Channel logins' },
   { id: 'email', label: 'Email accounts' },
@@ -123,7 +124,7 @@ export async function collectionsFor(email: string, accessRole: string | null, i
     }
   }
 
-  const { data: mem } = await db.from(COLLECTION_MEMBERS).select('collection_id').ilike('email', me)
+  const { data: mem } = await db.from(COLLECTION_MEMBERS).select('collection_id').eq('email', me)
   const byMember = new Set(((mem || []) as any[]).map(r => String(r.collection_id)))
 
   for (const c of cols as any[]) {
@@ -170,11 +171,34 @@ export async function allVaultAccess(): Promise<VaultAccess[]> {
   if (error) { if (isMissingTable(error.message)) return []; throw error }
   return ((data || []) as any[]).map(shapeAccess)
 }
-export async function setVaultPin(email: string, pin: string, by: string): Promise<void> {
+/** Store a person's own PIN (hashed), or clear it (pin = null) so they choose a new one. Either way every open window dies. */
+export async function setVaultPin(email: string, pin: string | null): Promise<void> {
   const me = lower(email)
-  const { data } = await supabaseAdmin().from(ACCESS).select('version').eq('email', me).maybeSingle()
-  const version = (Number((data as any)?.version) || 1) + 1
-  await supabaseAdmin().from(ACCESS).upsert({ email: me, pin_hash: storablePasscode(pin), pin_set_at: new Date().toISOString(), version, updated_at: new Date().toISOString(), granted_by: data ? undefined : by }, { onConflict: 'email' })
+  const { data, error: readErr } = await supabaseAdmin().from(ACCESS).select('version').eq('email', me).maybeSingle()
+  if (readErr) throw readErr
+  const now = new Date().toISOString()
+  const row: any = { email: me, pin_hash: pin ? storablePasscode(pin) : null, pin_set_at: pin ? now : null, version: (Number((data as any)?.version) || 1) + 1, updated_at: now }
+  if (!data) row.granted_by = me
+  const { error } = await supabaseAdmin().from(ACCESS).upsert(row, { onConflict: 'email' })
+  if (error) throw error
+}
+/**
+ * SHARING ONE ITEM LETS THE PERSON IN (2026-12-22). When the owner shares an item with someone who has
+ * no vault access yet, their row is switched on with an EMPTY vault list: they can open what is shared
+ * with them by name and nothing else. Someone already in keeps exactly what they had.
+ */
+export async function admitForItem(email: string, by: string): Promise<{ switchedOn: boolean; hasPin: boolean }> {
+  const who = lower(email)
+  const { data, error } = await supabaseAdmin().from(ACCESS).select('*').eq('email', who).maybeSingle()
+  if (error) throw error
+  if (data && (data as any).enabled) return { switchedOn: false, hasPin: !!(data as any).pin_hash }
+  const now = new Date().toISOString()
+  const up = await supabaseAdmin().from(ACCESS).upsert({
+    email: who, enabled: true, level: 'view', collections: [], granted_by: lower(by), granted_at: now,
+    revoked_at: null, revoked_by: null, updated_at: now,
+  }, { onConflict: 'email' })
+  if (up.error) throw up.error
+  return { switchedOn: true, hasPin: !!(data as any)?.pin_hash }
 }
 /** Does this item sit in a vault the person may open? (null collections = every vault.) */
 export function inAllowedVault(a: VaultAccess | null, collectionId: string | null | undefined): boolean {
@@ -211,7 +235,7 @@ export async function accessFor(
 
   let best: VaultLevel | null = null
   const { data } = await supabaseAdmin().from(GRANTS)
-    .select('level').eq('item_id', item.id).ilike('email', me).maybeSingle()
+    .select('level').eq('item_id', item.id).eq('email', me).maybeSingle()
   const lvl = (data as any)?.level
   if (lvl === 'manage') best = 'manage'
   else if (lvl === 'view') best = 'view'
@@ -228,11 +252,22 @@ export async function accessFor(
   return cap(best)
 }
 
+/** Ids of every item this person can open: theirs, shared with them by name, or in a vault they may open. */
+export async function visibleItemIds(email: string): Promise<Set<string>> {
+  const me = lower(email)
+  const out = new Set<string>(await grantedItemIds(me))
+  const a = await vaultAccessFor(me, false)
+  if (!a || !a.enabled) return new Set()
+  const { data } = await supabaseAdmin().from(ITEMS).select('id, owner_email, collection_id').is('deleted_at', null).limit(1000)
+  for (const r of (data || []) as any[]) if (lower(r.owner_email) === me || (r.collection_id && inAllowedVault(a, r.collection_id))) out.add(String(r.id))
+  return out
+}
+
 /** Item ids this person has been granted, for filtering the list. */
 export async function grantedItemIds(email: string): Promise<string[]> {
   const me = lower(email)
   if (!me) return []
-  const { data } = await supabaseAdmin().from(GRANTS).select('item_id').ilike('email', me)
+  const { data } = await supabaseAdmin().from(GRANTS).select('item_id').eq('email', me)
   return ((data || []) as any[]).map(r => String(r.item_id)).filter(Boolean)
 }
 
@@ -240,6 +275,7 @@ export async function grantedItemIds(email: string): Promise<string[]> {
  * Write the audit trail. Best-effort ON PURPOSE: a logging failure must not block someone from
  * opening a document they are entitled to, and must not roll back a write that already landed.
  * The one thing it never does is record the secret itself.
+ * It answers whether the row landed: bank details are not opened when it did not (reveal route).
  */
 export async function logAccess(entry: {
   itemId?: string | null
@@ -247,16 +283,17 @@ export async function logAccess(entry: {
   action: string
   detail?: string | null
   ip?: string | null
-}): Promise<void> {
+}): Promise<boolean> {
   try {
-    await supabaseAdmin().from(LOG).insert({
+    const { error } = await supabaseAdmin().from(LOG).insert({
       item_id: entry.itemId || null,
       email: lower(entry.email) || null,
       action: String(entry.action).slice(0, 40),
       detail: entry.detail ? String(entry.detail).slice(0, 500) : null,
       ip: entry.ip ? String(entry.ip).slice(0, 60) : null,
     })
-  } catch { /* never let the log break the thing being logged */ }
+    return !error
+  } catch { return false /* never let the log break the thing being logged */ }
 }
 
 /** Strip anything a list response has no business carrying. */
@@ -360,7 +397,7 @@ export async function checkVaultEntry(opts: {
   const me = lower(opts.email)
   if (!opts.access || !opts.access.enabled) {
     await logAccess({ itemId: opts.itemId, email: me, action: 'denied', detail: 'no vault access (' + opts.purpose + ')', ip: opts.ip })
-    return { ok: false, status: 403, error: 'You do not have vault access. Ask an admin to switch it on for you.' }
+    return { ok: false, status: 403, error: 'You do not have vault access. Ask the owner to share the item with you.' }
   }
   if (opts.access.hasPin) {
     try {
@@ -381,7 +418,7 @@ export async function checkVaultEntry(opts: {
     }
   } else if (!opts.isSuperadmin) {
     await logAccess({ itemId: opts.itemId, email: me, action: 'denied', detail: 'no PIN set (' + opts.purpose + ')', ip: opts.ip })
-    return { ok: false, status: 403, error: 'You have vault access but no PIN yet — ask an admin to set one for you.' }
+    return { ok: false, status: 403, error: 'You have vault access but no PIN yet — choose one on the Vault page first.' }
   }
   // The owner: their PIN if they have one (handled above), else the shared vault code.
   return checkVaultCode({ code: opts.code, email: me, ip: opts.ip, itemId: opts.itemId, purpose: opts.purpose })
@@ -393,7 +430,7 @@ export function codeEntered(extra?: string | null): string {
 }
 
 /** Vault-wide log — every entry of the code, right or wrong, across every item. Admins only (caller checks). */
-export async function vaultWideLog(days = 30, limit = 500): Promise<any[]> {
+export async function vaultWideLog(days = 30, limit = 500, canSee?: Set<string>): Promise<any[]> {
   const since = new Date(Date.now() - Math.max(1, Math.min(365, days)) * 86400000).toISOString()
   const db = supabaseAdmin()
   const { data } = await db.from(LOG).select('id, item_id, email, action, detail, ip, created_at')
@@ -405,7 +442,11 @@ export async function vaultWideLog(days = 30, limit = 500): Promise<any[]> {
     const { data: items } = await db.from(ITEMS).select('id, title').in('id', ids)
     for (const it of (items || []) as any[]) titles[String(it.id)] = String(it.title || '')
   }
-  return rows.map(r => ({ ...r, title: r.item_id ? (titles[String(r.item_id)] || '(deleted item)') : null }))
+  // An admin who is not the owner sees who did what and when, but not the NAME of an item nobody shared with them.
+  return rows.map(r => {
+    if (r.item_id && canSee && !canSee.has(String(r.item_id))) return { ...r, title: '(private item)', detail: r.action === 'denied' ? r.detail : null }
+    return { ...r, title: r.item_id ? (titles[String(r.item_id)] || '(deleted item)') : null }
+  })
 }
 
 // ── THE 60-SECOND UNLOCK ────────────────────────────────────────────────────────────────────────
