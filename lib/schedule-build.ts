@@ -561,7 +561,8 @@ const _to = Date.now()
           for (const key of Object.keys(mk)) {
             for (const c of ((mk[key] || []) as any[])) {
               const hit = smap.get(String(c.listingId) + '|' + String(c.date).slice(0, 10))
-              if (hit) {
+              // A pick staged before the clean was moved to another day belongs to no one now (2026-12-23).
+              if (hit && !c.movedTo) {
                 // The main pick, then its helpers (migration 239; absent columns read as none).
                 const hIds = Array.isArray(hit.helper_ids) ? hit.helper_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []
                 const hNames = Array.isArray(hit.helper_names) ? hit.helper_names.map(String) : []
