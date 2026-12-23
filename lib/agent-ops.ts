@@ -603,12 +603,18 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (a.replace) {
       // REPLACE (Ray 12-23, Gale 2008: the first import loaded 525px copies + a logo). Only a set an earlier import put
       // there: every mirrored picture is ours for this listing AND the live count matches it, so no one else's photo goes.
-      const { onlyOurPhotos, pictureSetKey, REPLACE_LONG_EDGE } = await import('@/lib/agent-ops-rules')
+      const { onlyOurPhotos, sameAsImport, pictureSetKey, REPLACE_LONG_EDGE } = await import('@/lib/agent-ops-rules')
       const { guestyGet } = await import('@/lib/guesty')
       const live: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
       if (!live?._id) return { status: 'failed', result: { error: 'could not read the live Guesty listing' } }
       const liveN = Array.isArray(live.pictures) ? live.pictures.length : 0
-      if (!onlyOurPhotos(u.raw.pictures, a.listingId) || liveN !== have) return { status: 'refused', result: { error: `replace only swaps photos a Lighthouse import loaded (mirror ${have}, live ${liveN}, ours: ${onlyOurPhotos(u.raw.pictures, a.listingId)}); fix by hand`, nickname: P.txt(u.row.nickname, 60) } }
+      // Or the live set is exactly what the last live import for this listing wrote (same captions, same order).
+      const ours = onlyOurPhotos(u.raw.pictures, a.listingId) || await (async () => {
+        const { data: prev } = await supabaseAdmin().from('agent_ops').select('args').eq('op', 'photo_import_push').eq('dry', false).eq('status', 'done').lt('id', row.id).filter('args->>listingId', 'eq', a.listingId).order('id', { ascending: false }).limit(1)
+        const ph: any[] = Array.isArray((prev as any)?.[0]?.args?.photos) ? (prev as any)[0].args.photos : []
+        return sameAsImport(live.pictures, ph.map((p: any) => noCodes(cleanText(String(p?.caption || '')) || '')))
+      })()
+      if (!ours || liveN !== have) return { status: 'refused', result: { error: `replace only swaps photos a Lighthouse import loaded (mirror ${have}, live ${liveN}, ours: ${ours}); fix by hand`, nickname: P.txt(u.row.nickname, 60) } }
       const liveSet = await pictureSetKey(live.pictures)
       if (!row.dry && a.expectSet !== liveSet) return { status: 'refused', result: { error: a.expectSet ? 'the live photo set changed since the dry run; dry-run again and check it' : 'a live replace needs expectSet = the liveSet from its dry run', liveSet } }
       const removed = (live.pictures as any[]).map((p: any) => String(p?.original || p?.thumbnail || '').replace(/^https:\/\/[^/]+/, '').slice(-70))

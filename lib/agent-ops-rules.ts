@@ -67,6 +67,15 @@ export async function pictureSetKey(pictures: unknown): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ids))
   return Array.from(new Uint8Array(d)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
 }
+/** A replace may also swap a set that an earlier Lighthouse import loaded but a Guesty sync has since re-hosted (Salato
+ *  306, 12-23: the mirror then shows assets.guesty.com URLs, so onlyOurPhotos can't see they are ours). That set is
+ *  recognised by its captions: every live picture carries, in order, the non-empty caption that import wrote. A set
+ *  someone reordered, re-captioned, added to or trimmed by hand does not match, so it is left for a person. */
+export function sameAsImport(pictures: unknown, captions: string[]): boolean {
+  if (!Array.isArray(pictures) || !pictures.length || pictures.length !== captions.length) return false
+  if (captions.some(c => !String(c || '').trim())) return false
+  return pictures.every((p: any, i: number) => String(p?.caption || '').trim() === String(captions[i]).trim())
+}
 /** Long edge for a replace upload: big originals are scaled down to this (Guesty's per-file limit). */
 export const REPLACE_LONG_EDGE = 3000
 
@@ -1244,6 +1253,13 @@ export const SLACK_REF = /^slack:[CDG][A-Z0-9]{6,}:\d{9,11}\.\d{6}$/
 
 /** A Jon-approval reference: the id of the message or card where he said yes. */
 export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
+/** LISTING CHANGES ARE MADE IN THIS PROJECT ONLY (Jon 12-23 "Yes, that works fine for me"): another chat queued a
+ *  second Salato 306 title, copy and photo set under its own approval, so a live listing write must cite a yes given in
+ *  the Agents project, whose message ids all start with this prefix. A speed bump against a parallel chat, not a
+ *  security control: the runner still needs an approver and a cmsg_ ref like any live row. */
+export const LISTING_OPS: readonly string[] = ['guesty_listing_create', 'guesty_listing_set', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'guesty_rooms_set', 'photo_import_push']
+export const PROJECT_REF_PREFIX = 'cmsg_01TLkxVSaMyT8E9pjAAXLsWq'
+export const LISTING_REF_REASON = 'listing changes are handled in the Agents project only (Jon 12-23): this approval_ref is not a yes given there, so ask Jon in that project and cite his message'
 
 /** May this row run now? Dry rows always may. A live row needs an approver who passes `isApprover` (the superadmin
  *  list, lib/access isSuperadmin), a cmsg_ reference to that yes, and room in this run's live budget.
@@ -1263,6 +1279,7 @@ export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) 
   if (!owner && !teamMate) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
   const ref = s(row.approval_ref)
   if (!(APPROVAL_REF.test(ref) || (teamMate && SLACK_REF.test(ref)))) return { run: false, status: 'blocked', reason: teamMate ? 'team approval needs approval_ref = slack:<channel>:<ts> of their yes, or a cmsg_ id' : 'live row needs approval_ref = the cmsg_ id of the yes' }
+  if (LISTING_OPS.includes(row.op) && !ref.startsWith(PROJECT_REF_PREFIX)) return { run: false, status: 'blocked', reason: LISTING_REF_REASON }
   if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, status: null, reason: 'live budget for this run is used; next run' }
   return st ? { run: true, standing: { by: who, ref: s(row.approval_ref) } } : { run: true }
 }
