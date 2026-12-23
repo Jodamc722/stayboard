@@ -7,8 +7,8 @@
 // failure.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BUCKETS, BUCKET_LABEL, BUCKET_HINT, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems, draftTimePassed,
-  type Bucket, type Item, type Version,
+  BUCKETS, BUCKET_LABEL, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems, draftTimePassed, deskView, WORTH_MAX, type DeskView,
+  type Item, type Version,
 } from '@/lib/gm-desk-rules'
 
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -52,7 +52,9 @@ export function GmDesk() {
   const [state, setState] = useState<State | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [notReady, setNotReady] = useState(false)
-  const [pile, setPile] = useState<Bucket>('needs_you')
+  const [pile, setPile] = useState<DeskView>('needs_you')
+  const [picked, setPicked] = useState<Set<string> | null>(null)   // Select mode: the ticked items
+  const [undoIds, setUndoIds] = useState<string[] | null>(null)    // the last Done, for the toast's Undo
   const [openId, setOpenId] = useState<string | null>(null)
   const [sorting, setSorting] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
@@ -77,11 +79,48 @@ export function GmDesk() {
   }, [load])
 
   const live = useMemo(() => (items || []).filter(it => OPEN.has(it.status)), [items])
-  const counts = useMemo(() => { const c: Record<string, number> = {}; for (const it of live) c[it.bucket] = (c[it.bucket] || 0) + 1; return c }, [live])
-  const shown = useMemo(() => sortItems(live.filter(it => it.bucket === pile)), [live, pile])
-  const others = useMemo(() => (items || []).filter(it => it.bucket === pile && !OPEN.has(it.status)), [items, pile])
+  // Where each open item shows (display only): Needs you, Worth a look (newest 7), Waiting, Filed, Private.
+  const views = useMemo(() => {
+    const v: Record<DeskView, Item[]> = { needs_you: [], worth: [], waiting: [], filed: [], private: [] }
+    const why: Record<string, string> = {}
+    for (const it of live) { const d = deskView(it); v[d.view].push(it); if (d.why) why[it.id] = d.why }
+    v.worth = [...v.worth].sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || ''))
+    v.filed = [...v.filed, ...v.worth.slice(WORTH_MAX)]
+    v.worth = v.worth.slice(0, WORTH_MAX)
+    return { v, why }
+  }, [live])
+  const shown = useMemo(() => (pile === 'worth' ? views.v.worth : sortItems(views.v[pile])), [views, pile])
+  const others = useMemo(() => (pile === 'needs_you' ? (items || []).filter(it => !OPEN.has(it.status) && deskView(it).view === 'needs_you').slice(0, 50) : []), [items, pile])
   const open = useMemo(() => (items || []).find(x => x.id === openId) || null, [items, openId])
   const replace = (it: Item) => setItems(list => { const l = list || []; return l.some(x => x.id === it.id) ? l.map(x => (x.id === it.id ? it : x)) : [it, ...l] })
+
+  const [closing, setClosing] = useState(false)
+  // Done, no reply: closes on the desk only (Gmail is never touched). Each is its own change, so each can be undone.
+  const doneMany = async (list: Item[]) => {
+    setClosing(true)
+    const ok: string[] = []
+    try {
+      for (const it of list) {
+        const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'patch', id: it.id, patch: { status: 'done' }, expect: it.updated_at }) })
+        const j = await r.json().catch(() => ({}))
+        if (j?.ok && j.item) { replace(j.item); ok.push(it.id) }
+      }
+      setPicked(null); setUndoIds(ok)
+      if (openId && ok.includes(openId)) { const rest = shown.filter(x => !ok.includes(x.id)); setOpenId(rest[0]?.id || null) }
+      say(ok.length === 1 ? 'Done.' : `Done: ${ok.length}.`, 8000)
+    } finally { setClosing(false) }
+  }
+  const undoDone = async () => {
+    const ids = undoIds || []
+    setUndoIds(null); setToast(null)
+    for (const id of ids) {
+      const it = (items || []).find(x => x.id === id)
+      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'patch', id, patch: { status: 'open' }, expect: it?.updated_at }) })
+      const j = await r.json().catch(() => ({}))
+      if (j?.item) replace(j.item)
+    }
+    say('Brought back.')
+  }
 
   const sortNow = async () => {
     setSorting(true)
@@ -95,14 +134,18 @@ export function GmDesk() {
 
   if (notReady) return <div className="gd"><Style /><p className="gd-none">The desk is built but its tables are not set up yet. It starts once the release is approved.</p></div>
 
+  const TITLE: Record<DeskView, string> = { needs_you: 'Needs you', worth: 'Worth a look', waiting: 'Waiting on others', filed: 'Filed', private: 'Private mail' }
   const heading = pile === 'needs_you'
     ? (shown.length ? `${shown.length} ${shown.length === 1 ? 'thing needs' : 'things need'} you` : 'Nothing needs you')
-    : `${BUCKET_LABEL[pile]}${shown.length ? ': ' + shown.length : ''}`
+    : `${TITLE[pile]}${shown.length ? ': ' + shown.length : ''}`
+  const unread = (state?.lastRun?.failed || 0) + (state?.lastRun?.left || 0)
+  const go = (v: DeskView) => { setPile(v); setOpenId(null); setPicked(null) }
+  const tick = (id: string) => setPicked(p => { const n = new Set(p || []); if (n.has(id)) n.delete(id); else n.add(id); return n })
 
   return (
     <div className={'gd' + (open ? ' gd-open' : '')}>
       <Style />
-      <p className="gd-sample">Practice mode. Nothing is sent, archived or labelled.{state?.lastRun?.at || state?.lastRunAt ? ' Updated ' + when(state?.lastRun?.at || state?.lastRunAt || '') + '.' : ''}{state?.on ? ' Refreshes every 15 minutes.' : ''}{state?.lastRun?.failed ? ' ' + state.lastRun.failed + ' email' + (state.lastRun.failed === 1 ? '' : 's') + ' could not be read last time.' : ''}{state && !state.granted ? ' Gmail read permission is off.' : ''}</p>
+      <p className="gd-sample">Practice mode. Nothing is sent, archived or labelled.{state?.lastRunAt ? ' Updated ' + when(state.lastRunAt) + '.' : ''}{state?.on ? ' Refreshes every 15 minutes.' : ''}{unread ? ' ' + unread + ' email' + (unread === 1 ? ' is' : 's are') + ' not read yet; they are read over the next refreshes.' : ''}{state && !state.granted ? ' Gmail read permission is off.' : ''}</p>
       {err ? <p className="gd-alert gd-bad" role="alert">{err} <button type="button" className="gd-text" onClick={load}>Try again</button></p> : null}
       <div className="gd-wrap">
         <main className="gd-list">
@@ -113,48 +156,69 @@ export function GmDesk() {
               <button type="button" onClick={sortNow} disabled={sorting}>{sorting ? 'Refreshing…' : 'Refresh'}</button>
             </span>
           </div>
-          <div className="gd-chips" role="group" aria-label="Piles">
-            {BUCKETS.map(b => (
-              <button key={b} type="button" aria-pressed={pile === b} title={BUCKET_HINT[b]} onClick={() => { setPile(b); setOpenId(null) }}>
-                {BUCKET_LABEL[b]}{counts[b] ? <span className="gd-n">{counts[b]}</span> : null}
-              </button>
-            ))}
+          <div className="gd-chips" role="group" aria-label="Lists">
+            <button type="button" aria-pressed={pile === 'needs_you'} onClick={() => go('needs_you')}>Needs you{views.v.needs_you.length ? <span className="gd-n">{views.v.needs_you.length}</span> : null}</button>
+            <button type="button" aria-pressed={pile === 'worth'} onClick={() => go('worth')}>Worth a look{views.v.worth.length ? <span className="gd-n">{views.v.worth.length}</span> : null}</button>
           </div>
+          <p className="gd-links">
+            <button type="button" className="gd-text" aria-pressed={pile === 'waiting'} onClick={() => go('waiting')}>Waiting on others ({views.v.waiting.length})</button>
+            {views.v.private.length ? <button type="button" className="gd-text" aria-pressed={pile === 'private'} onClick={() => go('private')}>Private mail: {views.v.private.length}</button> : null}
+            <button type="button" className="gd-text" aria-pressed={pile === 'filed'} onClick={() => go('filed')}>Filed</button>
+          </p>
+          {shown.length && pile !== 'private' && pile !== 'filed' ? (
+            <p className="gd-bulk">
+              {picked ? <>
+                <button type="button" className="gd-main" disabled={closing || !picked.size} onClick={() => doneMany(shown.filter(x => picked.has(x.id)))}>{closing ? 'Closing…' : `Done, no reply (${picked.size})`}</button>
+                <button type="button" className="gd-text" onClick={() => setPicked(null)}>Cancel</button>
+              </> : <>
+                <button type="button" className="gd-text" onClick={() => setPicked(new Set())}>Select</button>
+                {pile === 'worth' ? <button type="button" className="gd-text" disabled={closing} onClick={() => doneMany(shown)}>Close all</button> : null}
+              </>}
+            </p>
+          ) : null}
           <div className="gd-rows">
             {!items ? <p className="gd-none">Loading…</p> : null}
-            {items && !shown.length ? <p className="gd-none">Nothing here right now.</p> : null}
-            {shown.map(it => <Row key={it.id} it={it} on={openId === it.id} onOpen={() => setOpenId(it.id)} />)}
+            {items && !shown.length ? <p className="gd-none">{pile === 'needs_you' ? 'Nothing needs you right now.' : 'Nothing here right now.'}</p> : null}
+            {pile === 'private' ? shown.map(it => (
+              <div key={it.id} className="gd-prow"><span>{senderName(it.sender)} · {when(it.last_msg_at)}</span>{it.link ? <a className="gd-text" href={it.link} target="_blank" rel="noopener noreferrer">Open in Gmail</a> : null}</div>
+            )) : shown.map(it => <Row key={it.id} it={it} why={views.why[it.id] || ''} on={openId === it.id} onOpen={() => setOpenId(it.id)}
+              picked={picked ? picked.has(it.id) : undefined} onPick={() => tick(it.id)} onDone={pile === 'filed' ? undefined : () => doneMany([it])} />)}
           </div>
           {others.length ? (
             <details className="gd-done"><summary>Handled ({others.length})</summary>
-              <div className="gd-rows">{others.map(it => <Row key={it.id} it={it} on={openId === it.id} onOpen={() => setOpenId(it.id)} />)}</div>
+              <div className="gd-rows">{others.map(it => <Row key={it.id} it={it} why="" on={openId === it.id} onOpen={() => setOpenId(it.id)} />)}</div>
             </details>
           ) : null}
         </main>
         <section className="gd-item" aria-label="Selected item">
-          {open ? <ItemPane key={open.id} item={open} onChange={replace} onClose={() => setOpenId(null)} say={say} />
+          {open ? <ItemPane key={open.id} item={open} onChange={replace} onClose={() => setOpenId(null)} say={say} onDone={() => doneMany([open])} />
             : <div className="gd-scroll"><p className="gd-none">Pick something from the list.</p></div>}
         </section>
       </div>
-      {toast ? <div className="gd-toast" role="status"><span>{toast}</span><button type="button" onClick={() => setToast(null)}>OK</button></div> : null}
-      {asking ? <NewAsk onClose={() => setAsking(false)} onMade={it => { replace(it); setPile('needs_you'); setOpenId(it.id); setAsking(false); say('Drafted. Nothing happens until your Yes.') }} /> : null}
+      {toast ? <div className="gd-toast" role="status"><span>{toast}</span>{undoIds?.length ? <button type="button" onClick={undoDone}>Undo</button> : null}<button type="button" onClick={() => { setToast(null); setUndoIds(null) }}>OK</button></div> : null}
+      {asking ? <NewAsk onClose={() => setAsking(false)} onMade={it => { replace(it); go('needs_you'); setOpenId(it.id); setAsking(false); say('Drafted. Nothing happens until your Yes.') }} /> : null}
     </div>
   )
 }
 
-function Row({ it, on, onOpen }: { it: Item; on: boolean; onOpen: () => void }) {
+function Row({ it, why, on, onOpen, picked, onPick, onDone }: { it: Item; why: string; on: boolean; onOpen: () => void; picked?: boolean; onPick?: () => void; onDone?: () => void }) {
   const lead = it.private ? 'Private email' : actLine(it)
   const due = it.due ? dayWord(it.due) : when(it.last_msg_at)
   const now = OPEN.has(it.status) && !!it.due && it.due <= todayET()
+  const sub = why || ((it.title !== lead && !it.private ? it.title + ' · ' : '') + fromLine(it))
   return (
-    <button type="button" onClick={onOpen} aria-current={on || undefined}>
-      <span className="gd-r1"><b>{lead}</b><em className={now ? 'gd-now' : ''}>{OPEN.has(it.status) ? due : STATUS_LABEL[it.status]}</em></span>
-      <span className="gd-r2">{it.title !== lead && !it.private ? it.title + ' · ' : ''}{fromLine(it)}{it.audit && !it.audit.agreed ? ' · checker differed' : ''}</span>
-    </button>
+    <div className="gd-row">
+      {picked !== undefined ? <input type="checkbox" className="gd-tick" checked={picked} onChange={onPick} aria-label={'Select ' + it.title} /> : null}
+      <button type="button" onClick={onOpen} aria-current={on || undefined}>
+        <span className="gd-r1"><b>{lead}</b><em className={now ? 'gd-now' : ''}>{OPEN.has(it.status) ? due : STATUS_LABEL[it.status]}</em></span>
+        <span className="gd-r2">{sub}{it.audit && !it.audit.agreed ? ' · checker differed' : ''}</span>
+      </button>
+      {onDone && picked === undefined && OPEN.has(it.status) ? <button type="button" className="gd-rdone" onClick={onDone} aria-label={'Done, no reply: ' + it.title}>Done</button> : null}
+    </div>
   )
 }
 
-function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it: Item) => void; onClose: () => void; say: (m: string, ms?: number) => void }) {
+function ItemPane({ item, onChange, onClose, say, onDone }: { item: Item; onChange: (it: Item) => void; onClose: () => void; say: (m: string, ms?: number) => void; onDone: () => void }) {
   const [versions, setVersions] = useState<Version[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [ask, setAsk] = useState('')
@@ -299,7 +363,8 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
             <div className="gd-go">
               {(item.draft || item.kind === 'bill') && !item.private ? <button type="button" className="gd-main" disabled={!!busy || gap || noTo || !!late} onClick={yes}>
                 {gap ? 'Fill in the [blank] first' : noTo ? 'Add who it goes to first' : late ? '"' + late.trim() + '" has passed. Ask for a new draft' : 'Yes, approve it'}</button>
-                : <button type="button" className="gd-main" disabled={!!busy} onClick={() => patch('done', { status: 'done' })}>Done</button>}
+                : <button type="button" className="gd-main" disabled={!!busy} onClick={onDone}>Done</button>}
+              {(item.draft || item.kind === 'bill') && !item.private ? <button type="button" className="gd-text" disabled={!!busy} onClick={onDone} title={item.kind === 'bill' ? 'Handled elsewhere. This does not approve it.' : 'Closes it here. Gmail is not touched.'}>{item.kind === 'bill' ? 'Done, handled elsewhere' : 'Done, no reply'}</button> : null}
               <button type="button" className="gd-text" disabled={!!busy} onClick={later}>Later</button>
               <button type="button" className="gd-text" disabled={!!busy} onClick={() => setNoOpen(true)}>No</button>
             </div>
@@ -396,11 +461,22 @@ function Style() {
 .gd-plus{font:500 22px/1 Montserrat,sans-serif}
 .gd-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px;margin-bottom:14px}
 .gd-chips button{flex:none;font-weight:500}
+.gd-links{display:flex;flex-wrap:wrap;gap:0 14px;margin:-6px 0 8px}
+.gd-links .gd-text,.gd-bulk .gd-text{min-height:36px}
+.gd-links [aria-pressed=true]{text-decoration:underline;font-weight:700}
+.gd-bulk{display:flex;gap:10px;align-items:center;margin:0 0 10px}
+.gd-row{display:flex;align-items:stretch;gap:6px}
+.gd-row>button:first-of-type{flex:1;min-width:0}
+.gd-rdone{flex:none;min-width:56px;padding:0 10px}
+.gd-tick{width:22px;height:22px;margin:auto 4px;accent-color:var(--navy)}
+.gd-prow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--sand2)}
 .gd-chips [aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
 .gd-n{margin-left:6px;font-weight:700}
 .gd-rows{background:#fff;border-radius:12px;overflow:hidden}
-.gd .gd-rows>button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--sand2);border-radius:0;padding:14px 16px;font-weight:400;min-height:0}
-.gd .gd-rows>button[aria-current]{background:var(--sand2)}
+.gd .gd-row{border-bottom:1px solid var(--sand2)}
+.gd .gd-row>button:first-of-type{display:block;width:100%;text-align:left;border:0;border-radius:0;padding:14px 16px;font-weight:400;min-height:0;background:transparent}
+.gd .gd-row>button[aria-current]{background:var(--sand2)}
+.gd .gd-rdone{border:0;border-left:1px solid var(--sand2);border-radius:0;background:transparent;color:var(--navy);font-weight:600}
 .gd-r1{display:flex;justify-content:space-between;gap:12px;font-size:16px}
 .gd-r1 b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gd-r1 em{flex:none;font-style:normal;font-size:14px;color:var(--soft)}

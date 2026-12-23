@@ -24,7 +24,7 @@ import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
-  ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, type Lesson,
+  ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
@@ -229,8 +229,10 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   if (st?.runningSince && Date.now() - Date.parse(st.runningSince) < 290_000) return { ok: false, why: 'A refresh is already running. It will show here when it finishes.' }
   await setSetting(DESK_KEY, { ...(st || {}), runningSince: nowIso() }, opts.by)
   const days = Math.max(1, Math.min(14, Math.floor(Number(opts.days) || 0)))
-  const since = opts.days ? Math.floor(Date.now() / 1000) - days * 86400
-    : st?.lastRunAt ? Math.floor(Date.parse(st.lastRunAt) / 1000) - 600 : Math.floor(Date.now() / 1000) - 7 * 86400
+  // A run that did not finish (the hourly AI limit, a read error) leaves a backfill mark, so later runs reach back to it.
+  const back = st?.backfillSince ? Math.floor(Date.parse(st.backfillSince) / 1000) : 0
+  const fromLast = st?.lastRunAt ? Math.floor(Date.parse(st.lastRunAt) / 1000) - 600 : Math.floor(Date.now() / 1000) - 7 * 86400
+  const since = opts.days ? Math.floor(Date.now() / 1000) - days * 86400 : (back && back < fromLast ? back : fromLast)
   const startedAt = nowIso()
   // All received mail, not only the inbox: an archived thread with no reply is still open business.
   const q = '-in:chats -in:drafts -in:spam -in:trash -category:promotions -category:social after:' + since
@@ -257,6 +259,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const lessons = await learned().catch(() => '')
   const done = new Set<string>()
   const people = new Set<string>()
+  let aiStopped = false
   const one = async (id: string, force = false) => {
     done.add(id)
     out.looked++
@@ -278,14 +281,28 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const archived = archivedNoReply(last?.labelIds, from, mailbox)
     const base = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(from).slice(0, 200), contacts, link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso() }
     let row: Record<string, unknown>
+    let closeIt = false
     // Once private, always private: a sender later dropping off the list never re-opens an item to the model.
     // Every From line counts, so a private sender anywhere in the thread keeps it from the model.
     if (cur?.private || froms.some(f => isPrivateMail(f, subject, priv))) {
       row = { ...base, bucket: 'needs_you', title: 'Private email', what: '', todo: 'Open it in Gmail.', plan: '', draft: null, private: true, audit: null, due: null }
+      // Jon answered last: nothing for him to do (headers only).
+      if (addressesIn(from).includes(mailbox.toLowerCase())) closeIt = true
       out.private++
+    } else if (isCodeMail(subject)) {
+      // One-time codes and sign-in links: never shown, and the subject (which can hold the code) is not stored.
+      row = { ...base, bucket: 'noise', title: CODE_TITLE, what: '', todo: '', plan: '', draft: null, private: false, audit: null }
+      out.noise++
+    } else if (cur && addressesIn(from).includes(mailbox.toLowerCase()) && cur.bucket === 'needs_you') {
+      // Jon answered from his mail app and nobody has written since: it waits on them now. No model call.
+      row = { ...base, bucket: 'waiting', todo: 'You replied. Waiting on them.', draft: cur.draft && !(await hasEdits(cur.id)) ? null : cur.draft }
     } else if (noiseByLabel(labels)) {
       row = { ...base, bucket: 'noise', title: maskSecrets(subject).slice(0, 200), what: '', todo: '', plan: '', private: false, audit: null }
       out.noise++
+    } else if (froms.every(f => isMachineMail(f)) && isAccessAlert(subject, from)) {
+      // Access and security alerts always show, with no model.
+      row = { ...base, bucket: 'look_into', title: maskSecrets(subject).slice(0, 200), what: 'An access or security alert.', todo: 'Check it was you or someone you expect.', plan: '', private: false, audit: null }
+      out.machine++
     } else if (froms.every(f => isMachineMail(f)) && !machineNeedsRead(subject)) {
       // System mail, by sender, no model. A long run of alerts in one thread is one item to look into.
       const bucket = machineBucket(msgs.length)
@@ -325,7 +342,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
       const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + lessons, 1200), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
       const s = a ? readSort(a, subject) : null
-      if (!s) { out.stopped = out.stopped || 'model'; return fail(id) }
+      if (!s) { out.stopped = out.stopped || 'model'; aiStopped = true; return fail(id) }
       const set = settle(s.bucket, b ? readAudit(b) : null)
       const draft = s.draft ? { to: replyTarget(froms, mailbox), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() } : null
       row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo: s.todo, plan: s.plan, private: false }
@@ -339,12 +356,13 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       // A pile Jon chose stays on a recheck; a NEWER message may move it again.
       if (force && (await jonChose(cur.id, 'bucket'))) delete row.bucket
       // A newer message reopens anything closed (Done, Later, Approved, No, Given); a recheck never reopens.
-      const reopen = !force && (cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready' || cur.status === 'no' || cur.status === 'given')
+      // ...but only when the newest message is from a PERSON: a machine mail or Jon's own reply never reopens it.
+      const reopen = !force && reopensOn(from, mailbox) && (cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready' || cur.status === 'no' || cur.status === 'given')
       const note = force ? 'checked again against today\'s date' : cur.status === 'ready' ? 'a new reply came in after you approved; approval taken back, check the draft' : 'new message, sorted again'
-      const r = await sb.from('gm_desk_items').update({ ...row, status: reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: note }].slice(-50) }).eq('id', cur.id)
+      const r = await sb.from('gm_desk_items').update({ ...row, status: closeIt ? 'done' : reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: note }].slice(-50) }).eq('id', cur.id)
       if (!r.error) out.updated++; else fail(id)
     } else {
-      const r = await sb.from('gm_desk_items').insert({ ...row, status: 'open', receipt: [{ at: nowIso(), by: 'Sorter', what: 'sorted' }] })
+      const r = await sb.from('gm_desk_items').insert({ ...row, status: closeIt ? 'done' : 'open', receipt: [{ at: nowIso(), by: 'Sorter', what: 'sorted' }] })
       if (!r.error) out.made++; else fail(id)
     }
   }
@@ -353,6 +371,8 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const worker = async () => {
     while (next < ids.length) {
       if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
+      // The AI limit stopped answering: stop here rather than mark every remaining thread failed; the rest wait.
+      if (aiStopped) return
       const id = ids[next++]
       try { await one(id) } catch { fail(id) }
     }
@@ -379,7 +399,9 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   if (page) out.stopped = out.stopped || 'more'
   // Only move the mark when every thread was read, so a stopped or failed run picks up the rest next time.
   const clean = !out.stopped && out.failed === 0
-  await setSetting(DESK_KEY, { ...(st || {}), runningSince: null, ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
+  const sinceIso = new Date(since * 1000).toISOString()
+  const st2 = await getSettingFresh<any>(DESK_KEY, {})   // re-read: Jon may have turned the schedule on during the run
+  await setSetting(DESK_KEY, { ...(st2 || st || {}), runningSince: null, backfillSince: clean ? null : (st?.backfillSince && Date.parse(st.backfillSince) < since * 1000 ? st.backfillSince : sinceIso), ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
   return out
 }
 
@@ -390,8 +412,8 @@ async function learned(): Promise<string> {
   const mine = ((vs || []) as any[]).filter(v => !/^Claude|^Sorter/.test(str(v.by)))
   if (!mine.length) return ''
   const ids = Array.from(new Set(mine.map(v => str(v.item_id)))).slice(0, 100)
-  const { data: its } = await sb.from('gm_desk_items').select('id,sender,title,private,reason').in('id', ids)
-  const byId = new Map(((its || []) as any[]).filter(i => !i.private).map(i => [str(i.id), i]))
+  const { data: its } = await sb.from('gm_desk_items').select('id,sender,title,private,reason,draft').in('id', ids)
+  const byId = new Map(((its || []) as any[]).filter(i => !i.private).map(i => [str(i.id), { ...i, had_draft: !!i.draft }]))
   const out: Lesson[] = []
   let wording = 0
   for (const v of mine) {
@@ -399,6 +421,7 @@ async function learned(): Promise<string> {
     if (!it) continue
     for (const c of (v.changes || []) as any[]) {
       if (c.field === 'bucket') out.push({ kind: 'pile', sender: str(it.sender), title: str(it.title), from: str(c.before), to: str(c.after) })
+      else if (c.field === 'status' && c.after === 'done' && it.had_draft) out.push({ kind: 'done', sender: str(it.sender), title: str(it.title) })
       else if (c.field === 'status' && c.after === 'no' && str(it.reason).trim()) out.push({ kind: 'no', sender: str(it.sender), title: str(it.title), text: str(it.reason) })
       else if (c.field === 'draft.body' && wording < 3 && str(c.after).trim()) { wording++; out.push({ kind: 'wording', sender: str(it.sender), title: str(it.title), text: str(c.after) }) }
     }
