@@ -24,9 +24,9 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { rollupBuilding } from './optimize-score'
 import { logAdmin } from './activity'
 import {
-  SPLIT_SETTINGS_KEY, SPLIT_LOG_KEY, LOG_MAX, cleanSettings, planSplit, taxBody, checkFees, verifyFolio, auditSplit, wasSplit,
+  SPLIT_SETTINGS_KEY, SPLIT_LOG_KEY, LOG_MAX, cleanSettings, planSplit, planRepair, taxBody, checkFees, verifyFolio, auditSplit, wasSplit,
   splitByOf, proposeCleaning, typeKey, lineOf, folioTotal, isSplit, cents,
-  type SplitSettings, type SplitInput, type Plan, type Refusal, type AuditRow, type FeeProposal, type Line,
+  type SplitSettings, type SplitInput, type Plan, type Refusal, type AuditRow, type FeeProposal, type Line, type RepairPlan,
 } from './expedia-split-rules'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -204,6 +204,19 @@ async function liveListingFee(listingId: string): Promise<number | null> {
     const n = Number(l?.prices?.cleaningFee)
     return Number.isFinite(n) ? n : null
   } catch { return null }
+}
+
+/**
+ * REPAIR, DRY RUN ONLY (2026-12-23): what it takes to bring an already-split folio to the net rule, read live from
+ * Guesty. Writes nothing; Lighthouse has no live repair yet (a person makes the changes in Guesty).
+ */
+export async function repairDryRun(id: string): Promise<{ ok: boolean; reason?: string; plan?: RepairPlan }> {
+  if (!/^[a-f0-9]{24}$/.test(id)) return { ok: false, reason: 'not a Guesty reservation id' }
+  const settings = await getSplitSettings()
+  let live: SplitInput & { raw: any }
+  try { live = await readLive(id, 'Unassigned', null) } catch (e: any) { return { ok: false, reason: 'could not read the booking from Guesty: ' + str(e?.message).slice(0, 200) } }
+  const plan = planRepair(live, settings)
+  return plan.ok ? { ok: true, plan } : { ok: false, reason: plan.reason }
 }
 
 export type SplitResult = { ok: boolean; status: LogEntry['status']; reason: string | null; entry: LogEntry; folio?: { lines: ReturnType<typeof lineView>; balanceDue: number; totalPaid: number; total: number } }

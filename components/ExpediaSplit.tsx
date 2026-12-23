@@ -175,8 +175,8 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
                       <div><div className="text-[10.5px] uppercase tracking-wider text-muted mb-1">After</div><Lines lines={p.after} field="after" /></div>
                       <div><div className="text-[10.5px] uppercase tracking-wider text-muted mb-1">Guesty calls, in order</div>
                         <ol className="text-[12px] space-y-0.5">{p.ops.map((o: any, i: number) => <li key={i}><span className="text-muted">{o.step}.</span> {o.label} <span className="text-muted">· POST {o.path.split('/').slice(0, 3).join('/')}</span></li>)}</ol>
-                        <p className="text-[12px] text-muted mt-2">Cleaning fee = Service {money(p.service)} − Revenue Fee {money(p.revenueFee)} = {money(p.cleaning)}. Table {money(p.check?.table)}, Guesty {money(p.check?.guesty)}{p.check?.flag ? <span className="text-amber-800"> · {p.check.flag} (flagged, not blocked)</span> : null}. Lighthouse re-reads the booking and the listing from Guesty when you split.</p>
-                        <p className="text-[12px] text-muted mt-1">Total after {money(p.expectedTotal)} = paid {money(p.totalPaid)}. Revenue Fee {d.settings?.revenuePct}% × ({money(p.fare)} fare + {money(p.markup)} markup). Fees realized on {day(p.checkIn)}.</p>
+                        <p className="text-[12px] text-muted mt-2">Revenue Fee = Service {money(p.service)} − Cleaning fee {money(p.cleaning)} = {money(p.revenueFee)}. Table {money(p.check?.table)}, Guesty {money(p.check?.guesty)}{p.check?.flag ? <span className="text-amber-800"> · {p.check.flag} (flagged, not blocked)</span> : null}. Lighthouse re-reads the booking and the listing from Guesty when you split.</p>
+                        <p className="text-[12px] text-muted mt-1">Total after {money(p.expectedTotal)} = paid {money(p.totalPaid)}. Cleaning fee = Service − {d.settings?.revenuePct}% × net ({money(p.fare)} fare + {money(p.markup)} markup {money(p.hostFee)} host fee = {money(p.net)}), to the whole dollar. Fees realized on {day(p.checkIn)}.</p>
                       </div>
                     </div>) : null}
                 </td></tr>) : null,
@@ -202,7 +202,7 @@ function Audit({ d }: any) {
         {Object.keys(counts).map(k => <Pill key={k}>{AUDIT_LABEL[k] || k}: {counts[k]}</Pill>)}
         <label className="ml-auto inline-flex items-center gap-1.5 text-[12.5px] text-muted"><input type="checkbox" checked={only} onChange={() => setOnly(!only)} /> Mismatches only</label>
       </div>
-      <p className="text-[12px] text-muted mb-2">Every Expedia booking whose Service line was split, by Bernadette or by Lighthouse: Service $0, Revenue Fee = {d.settings?.revenuePct || 2}% × (fare + markup) within $0.02, Cleaning fee = the table, balance 0.</p>
+      <p className="text-[12px] text-muted mb-2">Every Expedia booking whose Service line was split, by Bernadette or by Lighthouse: Service $0, Cleaning fee = Service − {d.settings?.revenuePct || 2}% × net (fare + markup + host channel fee) to the whole dollar, Revenue Fee = the rest within $0.02, balance 0. Splits made on the gross before 2026-12-23 show here; Dry-run repair shows what would bring one to the net rule (it changes nothing).</p>
       {!list.length ? <LeanEmpty>{rows.length ? 'Every split checks out.' : 'No split Expedia bookings in this range.'}</LeanEmpty> : (
         <div className="rounded-2xl border border-line bg-white overflow-x-auto">
           <table className="w-full text-[13px]">
@@ -213,11 +213,35 @@ function Audit({ d }: any) {
                 <td className="px-3 py-2 text-muted">{r.unit}</td>
                 <td className="px-3 py-2 text-muted whitespace-nowrap">{day(r.checkIn)}</td>
                 <td className="px-3 py-2 text-muted">{r.splitBy || '—'}</td>
-                <td className="px-3 py-2">{r.ok ? <Tag tone="emerald">OK</Tag> : <div className="space-y-0.5">{r.issues.map((i: any, n: number) => <div key={n} className="text-[12.5px]"><Tag tone={i.kind === 'unpaid' || i.kind === 'no_fee' ? 'slate' : 'rose'}>{AUDIT_LABEL[i.kind] || i.kind}</Tag> <span className="text-ink">{i.text}</span></div>)}</div>}</td>
+                <td className="px-3 py-2">{r.ok ? <Tag tone="emerald">OK</Tag> : <div className="space-y-0.5">{r.issues.map((i: any, n: number) => <div key={n} className="text-[12.5px]"><Tag tone={i.kind === 'unpaid' || i.kind === 'no_fee' ? 'slate' : 'rose'}>{AUDIT_LABEL[i.kind] || i.kind}</Tag> <span className="text-ink">{i.text}</span></div>)}{r.issues.some((i: any) => i.kind === 'revfee' || i.kind === 'cleaning') ? <RepairDry id={r.id} /> : null}</div>}</td>
               </tr>))}</tbody>
           </table>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Dry run only: what would bring this split folio to the net rule, read live from Guesty. Changes nothing. */
+function RepairDry({ id }: { id: string }) {
+  const [st, setSt] = useState<{ busy: boolean; r: any | null }>({ busy: false, r: null })
+  const run = async () => {
+    setSt({ busy: true, r: null })
+    try { const r = await fetch('/api/expedia-split?view=repair&id=' + encodeURIComponent(id)).then(x => x.json()); setSt({ busy: false, r }) }
+    catch { setSt({ busy: false, r: { ok: false, reason: 'could not reach Lighthouse' } }) }
+  }
+  const r = st.r, p = r?.plan
+  return (
+    <div className="mt-1">
+      <button onClick={run} disabled={st.busy} className="text-[12px] font-semibold text-brand-700 underline underline-offset-2 disabled:text-muted">{st.busy ? 'Reading Guesty…' : 'Dry-run repair'}</button>
+      {r && !r.ok ? <div className="text-[12px] text-muted mt-0.5">{r.reason || r.error}</div> : null}
+      {p ? <div className="text-[12px] mt-1 text-ink">
+        {p.clean ? 'Already on the net rule: nothing to change.' : <>
+          <div className="text-muted">Net {money(p.net)} · Revenue Fee {money(p.revenueFee)} · Cleaning fee {money(p.cleaning)} · total after {money(p.totalAfter)} = paid {money(p.totalPaid)}</div>
+          <ul className="mt-0.5">{p.changes.map((c: any, i: number) => <li key={i}>{c.line} <span className="text-muted">({c.origin.toLowerCase()})</span> {money(c.now)} → {money(c.target)}</li>)}</ul>
+          <div className="text-muted">Dry run: nothing was changed in Guesty.</div>
+        </>}
+      </div> : null}
     </div>
   )
 }
