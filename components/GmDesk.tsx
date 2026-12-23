@@ -1,32 +1,45 @@
 'use client'
-// THE GM DESK (Jon, 2026-12-23): the first tab of the GM dashboard, Jon only. His email sorted into piles, each item
-// with what it is, what to do, a plan, and the reply drafted and shown as the email itself. He can edit anything by
-// hand, or tell Claude what to change in the box under it, and undo any change. Nothing here sends: "Approve" marks
-// an item ready to send, and sending stays off until Jon turns it on. The rules are in lib/gm-desk-rules.ts.
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Loader2, RefreshCw, Lock, ExternalLink, Undo2, Sparkles, Check, Clock, X, ChevronLeft } from 'lucide-react'
+// THE GM DESK (Jon, 2026-12-23): the first tab of the GM dashboard, Jon only. His email sorted into piles; each item
+// says what Yes does, shows the reply as the email itself (edit the words in place, or ask Claude for a change, and the
+// new words are highlighted), the steps after Yes, who has it and when it is due, and every change with Undo.
+// Nothing here sends: Yes marks an item "approved, not sent" while sending is off. The rules are in lib/gm-desk-rules.ts.
+// The look follows the desk sample Mia passed (12-23): navy, sand and white, 44px targets, 16px inputs, red only for a
+// failure.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BUCKETS, BUCKET_LABEL, BUCKET_HINT, KIND_LABEL, STATUS_LABEL, differLine, fieldWord,
-  type Bucket, type Item, type Version, type Status,
+  BUCKETS, BUCKET_LABEL, BUCKET_HINT, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine,
+  type Bucket, type Item, type Version,
 } from '@/lib/gm-desk-rules'
 
-const CARD = 'rounded-2xl border border-line bg-white'
-const EYEBROW = 'text-[10.5px] uppercase tracking-wider font-semibold text-muted'
-const btn = (on = false) => `inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12.5px] font-semibold ${on ? 'border-brand-600 bg-brand-600 text-white' : 'border-line bg-white text-ink hover:border-brand-600'}`
-const input = 'w-full rounded-lg border border-line bg-white px-2.5 py-1.5 text-[13px] text-ink focus:outline-none focus:border-brand-600'
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const tomorrowET = () => { const d = new Date(todayET() + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10) }
+const dayWord = (d: string | null) => { if (!d) return ''; const t = todayET(); if (d === t) return 'Today'; if (d < t) return 'Overdue'; return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }
 const when = (iso: string | null) => {
   if (!iso) return ''
   const d = new Date(iso); if (!Number.isFinite(d.getTime())) return ''
-  const sameDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d) === todayET()
-  return d.toLocaleString('en-US', sameDay ? { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' } : { month: 'short', day: 'numeric', timeZone: 'America/New_York' })
-}
-const PILE_TONE: Record<Bucket, string> = {
-  needs_you: 'bg-brand-600 text-white', look_into: 'bg-[#E9E3D6] text-ink', waiting: 'bg-slate-200 text-slate-800',
-  close: 'bg-emerald-50 text-emerald-800', notification: 'bg-slate-100 text-slate-600', noise: 'bg-slate-50 text-slate-500',
+  const same = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d) === todayET()
+  return d.toLocaleString('en-US', same ? { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' } : { month: 'short', day: 'numeric', timeZone: 'America/New_York' })
 }
 const senderName = (s: string) => (s.replace(/<[^>]*>/, '').replace(/"/g, '').trim() || s).slice(0, 60)
+const QUICK: Record<string, string[]> = { email: ['Shorter', 'Warmer', 'More direct', 'Ask for an answer by Friday'], task: ['Simpler', 'Add a photo step'] }
+const OPEN = new Set(['open', 'failed'])
+
+/** The words that changed between two drafts, as runs to highlight (a word-level LCS, as in the sample). */
+export function diffRuns(a: string, b: string): { t: string; new: boolean }[] {
+  const A = a.split(/(\s+)/), B = b.split(/(\s+)/)
+  if (A.length * B.length > 400_000) return [{ t: b, new: false }]
+  const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1))
+  for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1])
+  const out: { t: string; new: boolean }[] = []
+  const add = (t: string, n: boolean) => { const last = out[out.length - 1]; if (last && last.new === n) last.t += t; else out.push({ t, new: n }) }
+  let i = 0, j = 0
+  while (j < B.length) {
+    if (i < A.length && A[i] === B[j]) { add(B[j], false); i++; j++ }
+    else if (i >= A.length || L[i][j + 1] >= L[i + 1][j]) { add(B[j], !/^\s+$/.test(B[j])); j++ }
+    else i++
+  }
+  return out
+}
 
 type State = { on: boolean; lastRunAt: string | null; mailbox: string | null; granted: boolean }
 
@@ -35,10 +48,13 @@ export function GmDesk() {
   const [state, setState] = useState<State | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [notReady, setNotReady] = useState(false)
-  const [pile, setPile] = useState<Bucket | 'all'>('needs_you')
+  const [pile, setPile] = useState<Bucket>('needs_you')
   const [openId, setOpenId] = useState<string | null>(null)
   const [sorting, setSorting] = useState(false)
-  const [sortMsg, setSortMsg] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const tt = useRef<any>(null)
+  const say = (m: string, ms = 4000) => { clearTimeout(tt.current); setToast(m); tt.current = setTimeout(() => setToast(null), ms) }
 
   const load = useCallback(async () => {
     try {
@@ -51,94 +67,93 @@ export function GmDesk() {
   }, [])
   useEffect(() => { load() }, [load])
 
-  const counts = useMemo(() => {
-    const c: Record<string, number> = {}
-    for (const it of items || []) if (it.status !== 'done') c[it.bucket] = (c[it.bucket] || 0) + 1
-    return c
-  }, [items])
-  const shown = useMemo(() => (items || []).filter(it => pile === 'all' || it.bucket === pile), [items, pile])
+  const live = useMemo(() => (items || []).filter(it => OPEN.has(it.status)), [items])
+  const counts = useMemo(() => { const c: Record<string, number> = {}; for (const it of live) c[it.bucket] = (c[it.bucket] || 0) + 1; return c }, [live])
+  const shown = useMemo(() => live.filter(it => it.bucket === pile), [live, pile])
+  const others = useMemo(() => (items || []).filter(it => it.bucket === pile && !OPEN.has(it.status)), [items, pile])
   const open = useMemo(() => (items || []).find(x => x.id === openId) || null, [items, openId])
-  const replace = (it: Item) => setItems(list => (list || []).map(x => (x.id === it.id ? it : x)))
+  const replace = (it: Item) => setItems(list => { const l = list || []; return l.some(x => x.id === it.id) ? l.map(x => (x.id === it.id ? it : x)) : [it, ...l] })
 
   const sortNow = async () => {
-    setSorting(true); setSortMsg(null)
+    setSorting(true)
     try {
       const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'sort' }) })
       const j = await r.json().catch(() => ({}))
-      setSortMsg(j?.ok ? `Read ${j.looked} thread${j.looked === 1 ? '' : 's'}: ${j.made} new, ${j.updated} updated.${j.stopped ? ' Stopped early; tap again for the rest.' : ''}` : (j?.why || j?.error || 'The inbox could not be read.'))
+      say(j?.ok ? `Read ${j.looked} thread${j.looked === 1 ? '' : 's'}: ${j.made} new, ${j.updated} updated.${j.stopped ? ' Stopped early; read again for the rest.' : ''}` : (j?.why || j?.error || 'The inbox could not be read.'), 6000)
       await load()
     } finally { setSorting(false) }
   }
 
-  if (notReady) return <div className={CARD + ' p-4 text-[13px] text-muted'}>The desk is built but its tables are not set up yet. It starts once the release is approved.</div>
+  if (notReady) return <div className="gd"><Style /><p className="gd-none">The desk is built but its tables are not set up yet. It starts once the release is approved.</p></div>
+
+  const heading = pile === 'needs_you'
+    ? (shown.length ? `${shown.length} ${shown.length === 1 ? 'thing needs' : 'things need'} you` : 'Nothing needs you')
+    : `${BUCKET_LABEL[pile]}${shown.length ? ': ' + shown.length : ''}`
 
   return (
-    <div className="space-y-3">
-      {/* What this is, and the one control */}
-      <div className={CARD + ' px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2'}>
-        <div className="flex-1 min-w-[200px] text-[12.5px] text-muted">
-          <span className="font-semibold text-ink">Practice mode.</span> Nothing is sent, archived or labelled. Approve marks a reply ready to send.
-          {state?.lastRunAt ? <> Last read {when(state.lastRunAt)}.</> : null}
-          {state && !state.granted ? <span className="text-rose-700"> Gmail read permission is off.</span> : null}
-        </div>
-        <button type="button" className={btn()} onClick={sortNow} disabled={sorting}>{sorting ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Read my inbox now</button>
-        {sortMsg ? <div className="w-full text-[12px] text-muted">{sortMsg}</div> : null}
-      </div>
-      {err ? <div className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-[12.5px]">{err} <button type="button" className="font-semibold underline" onClick={load}>Try again</button></div> : null}
-
-      {/* The piles */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-0.5 px-0.5">
-        {BUCKETS.map(b => (
-          <button key={b} type="button" onClick={() => { setPile(b); setOpenId(null) }} title={BUCKET_HINT[b]}
-            className={`shrink-0 rounded-xl border px-3 py-2 text-left ${pile === b ? 'border-brand-600 ring-1 ring-brand-600 bg-white' : 'border-line bg-white hover:border-brand-600'}`}>
-            <div className="text-[11px] font-semibold text-muted whitespace-nowrap">{BUCKET_LABEL[b]}</div>
-            <div className="text-[18px] font-bold tabular-nums text-ink leading-tight">{items ? counts[b] || 0 : '…'}</div>
-          </button>
-        ))}
-        <button type="button" onClick={() => { setPile('all'); setOpenId(null) }} className={`shrink-0 rounded-xl border px-3 py-2 text-[12px] font-semibold ${pile === 'all' ? 'border-brand-600 ring-1 ring-brand-600' : 'border-line text-muted'}`}>All</button>
-      </div>
-
-      <div className="grid gap-3 lg:grid-cols-[minmax(280px,380px)_1fr]">
-        {/* The list (hidden on a phone while an item is open) */}
-        <section className={(open ? 'hidden lg:block ' : '') + CARD + ' divide-y divide-line overflow-hidden'}>
-          {!items ? <div className="p-4 text-[13px] text-muted">Loading…</div> : null}
-          {items && !shown.length ? <div className="p-4 text-[13px] text-muted">Nothing in {pile === 'all' ? 'the desk' : BUCKET_LABEL[pile as Bucket]} right now.</div> : null}
-          {shown.map(it => (
-            <button key={it.id} type="button" onClick={() => setOpenId(it.id)} className={`block w-full text-left px-3.5 py-2.5 hover:bg-slate-50 ${openId === it.id ? 'bg-slate-50' : ''}`}>
-              <div className="flex items-baseline gap-2">
-                {it.private ? <Lock size={12} className="shrink-0 text-muted" /> : null}
-                <span className="flex-1 min-w-0 truncate text-[13.5px] font-semibold text-ink">{it.title}</span>
-                <span className="shrink-0 text-[11.5px] text-muted">{when(it.last_msg_at)}</span>
-              </div>
-              <div className="flex items-center gap-1.5 mt-0.5 text-[12px] text-muted">
-                <span className="truncate">{senderName(it.sender)}</span>
-                {it.due ? <span className="shrink-0 rounded bg-amber-50 text-amber-800 px-1.5">due {it.due.slice(5)}</span> : null}
-                {it.status !== 'open' ? <span className="shrink-0 rounded bg-slate-100 px-1.5">{STATUS_LABEL[it.status]}</span> : null}
-                {it.audit && !it.audit.agreed ? <span className="shrink-0 rounded bg-rose-50 text-rose-700 px-1.5" title={differLine(it)}>checker differed</span> : null}
-                {it.draft?.body ? <span className="shrink-0 rounded bg-brand-50 text-brand-700 px-1.5">draft</span> : null}
-              </div>
-              {it.todo || it.what ? <div className="mt-0.5 text-[12.5px] text-ink/80 line-clamp-2">{it.todo || it.what}</div> : null}
-            </button>
-          ))}
+    <div className={'gd' + (open ? ' gd-open' : '')}>
+      <Style />
+      <p className="gd-sample">Practice mode. Nothing is sent, archived or labelled.{state?.lastRunAt ? ' Inbox last read ' + when(state.lastRunAt) + '.' : ''}{state && !state.granted ? ' Gmail read permission is off.' : ''}</p>
+      {err ? <p className="gd-alert gd-bad" role="alert">{err} <button type="button" className="gd-text" onClick={load}>Try again</button></p> : null}
+      <div className="gd-wrap">
+        <main className="gd-list">
+          <div className="gd-head">
+            <h2>{heading}</h2>
+            <span className="gd-headbtns">
+              <button type="button" onClick={() => setAsking(true)} aria-label="New ask"><span className="gd-plus" aria-hidden>+</span><span className="gd-wide">New ask</span></button>
+              <button type="button" onClick={sortNow} disabled={sorting}>{sorting ? 'Reading…' : 'Read inbox'}</button>
+            </span>
+          </div>
+          <div className="gd-chips" role="group" aria-label="Piles">
+            {BUCKETS.map(b => (
+              <button key={b} type="button" aria-pressed={pile === b} title={BUCKET_HINT[b]} onClick={() => { setPile(b); setOpenId(null) }}>
+                {BUCKET_LABEL[b]}{counts[b] ? <span className="gd-n">{counts[b]}</span> : null}
+              </button>
+            ))}
+          </div>
+          <div className="gd-rows">
+            {!items ? <p className="gd-none">Loading…</p> : null}
+            {items && !shown.length ? <p className="gd-none">Nothing here right now.</p> : null}
+            {shown.map(it => <Row key={it.id} it={it} on={openId === it.id} onOpen={() => setOpenId(it.id)} />)}
+          </div>
+          {others.length ? (
+            <details className="gd-done"><summary>Handled ({others.length})</summary>
+              <div className="gd-rows">{others.map(it => <Row key={it.id} it={it} on={openId === it.id} onOpen={() => setOpenId(it.id)} />)}</div>
+            </details>
+          ) : null}
+        </main>
+        <section className="gd-item" aria-label="Selected item">
+          {open ? <ItemPane key={open.id} item={open} onChange={replace} onClose={() => setOpenId(null)} say={say} />
+            : <div className="gd-scroll"><p className="gd-none">Pick something from the list.</p></div>}
         </section>
-
-        {/* The open item */}
-        {open ? <ItemPane key={open.id} item={open} onChange={replace} onClose={() => setOpenId(null)} /> : (
-          <section className={CARD + ' hidden lg:flex items-center justify-center p-8 text-[13px] text-muted'}>Pick an item to see the email, the plan and the draft.</section>
-        )}
       </div>
+      {toast ? <div className="gd-toast" role="status"><span>{toast}</span><button type="button" onClick={() => setToast(null)}>OK</button></div> : null}
+      {asking ? <NewAsk onClose={() => setAsking(false)} onMade={it => { replace(it); setPile('needs_you'); setOpenId(it.id); setAsking(false); say('Drafted. Nothing happens until your Yes.') }} /> : null}
     </div>
   )
 }
 
-function ItemPane({ item, onChange, onClose }: { item: Item; onChange: (it: Item) => void; onClose: () => void }) {
+function Row({ it, on, onOpen }: { it: Item; on: boolean; onOpen: () => void }) {
+  const lead = it.private ? 'Private email' : actLine(it)
+  const due = it.due ? dayWord(it.due) : when(it.last_msg_at)
+  const now = OPEN.has(it.status) && !!it.due && it.due <= todayET()
+  return (
+    <button type="button" onClick={onOpen} aria-current={on || undefined}>
+      <span className="gd-r1"><b>{lead}</b><em className={now ? 'gd-now' : ''}>{OPEN.has(it.status) ? due : STATUS_LABEL[it.status]}</em></span>
+      <span className="gd-r2">{it.title !== lead && !it.private ? it.title + ' · ' : ''}{KIND_LABEL[it.kind]} from {senderName(it.sender)}{it.audit && !it.audit.agreed ? ' · checker differed' : ''}</span>
+    </button>
+  )
+}
+
+function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it: Item) => void; onClose: () => void; say: (m: string, ms?: number) => void }) {
   const [versions, setVersions] = useState<Version[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const [editing, setEditing] = useState(false)
-  const [d, setD] = useState({ to: '', cc: '', subject: '', body: '' })
-  const [plan, setPlan] = useState(item.plan)
   const [ask, setAsk] = useState('')
+  const [before, setBefore] = useState<string | null>(null)   // the draft before Claude's last change, for the highlight
+  const [noOpen, setNoOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [steps, setSteps] = useState<string[]>(() => (item.plan ? item.plan.split('\n') : []))
+  useEffect(() => { setSteps(item.plan ? item.plan.split('\n') : []) }, [item.plan])
 
   const loadVersions = useCallback(async () => {
     const r = await fetch('/api/gm/desk?id=' + item.id, { cache: 'no-store' })
@@ -146,150 +161,268 @@ function ItemPane({ item, onChange, onClose }: { item: Item; onChange: (it: Item
     if (j?.ok) { setVersions(j.versions || []); onChange(j.item) }
   }, [item.id]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadVersions() }, [loadVersions])
-  useEffect(() => { setPlan(item.plan) }, [item.plan])
 
-  const post = async (label: string, body: any) => {
-    setBusy(label); setMsg(null)
+  const post = async (label: string, body: any, quiet = false): Promise<Item | null> => {
+    setBusy(label)
     try {
       const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json().catch(() => ({}))
-      if (j?.ok && j.item) { onChange(j.item); setMsg({ ok: true, text: 'Saved. You can undo it below.' }); await loadVersions(); return true }
       if (j?.item) onChange(j.item)
-      setMsg({ ok: false, text: j?.error || 'That did not save.' }); await loadVersions(); return false
+      await loadVersions()
+      if (j?.ok && j.item) { if (!quiet) say('Saved. You can undo it.'); return j.item }
+      say(j?.error || 'That did not save. Your words are kept.', 6000); return null
     } finally { setBusy(null) }
   }
-  const patch = (label: string, p: Record<string, unknown>) => post(label, { action: 'patch', id: item.id, patch: p, expect: item.updated_at })
-  const startEdit = () => { setD({ to: (item.draft?.to || []).join(', '), cc: (item.draft?.cc || []).join(', '), subject: item.draft?.subject || '', body: item.draft?.body || '' }); setEditing(true) }
-  const saveEdit = async () => {
-    const p: Record<string, unknown> = {}
-    const cur = item.draft || { to: [], cc: [], subject: '', body: '' }
-    if (d.to !== cur.to.join(', ')) p['draft.to'] = d.to
-    if (d.cc !== cur.cc.join(', ')) p['draft.cc'] = d.cc
-    if (d.subject !== cur.subject) p['draft.subject'] = d.subject
-    if (d.body !== cur.body) p['draft.body'] = d.body
-    if (!Object.keys(p).length) { setEditing(false); return }
-    if (await patch('draft', p)) setEditing(false)
+  const patch = (label: string, p: Record<string, unknown>, quiet = false) => post(label, { action: 'patch', id: item.id, patch: p, expect: item.updated_at }, quiet)
+  const askFor = async (text: string) => {
+    if (!text.trim()) return
+    const was = item.draft?.body || ''
+    const it = await post('ask', { action: 'ask', id: item.id, text }, true)
+    if (it) { setBefore(was); setAsk(''); say('Changed: ' + text.slice(0, 60) + '. The new words are highlighted.') }
   }
+  const saveBody = (v: string) => { setBefore(null); if (v !== (item.draft?.body || '')) patch('body', { 'draft.body': v }, true) }
+  const addTo = (k: 'draft.to' | 'draft.cc') => {
+    const v = window.prompt(k === 'draft.to' ? 'Add an address to To' : 'Add an address to Cc')
+    if (!v) return
+    const cur = k === 'draft.to' ? item.draft?.to || [] : item.draft?.cc || []
+    patch(k, { [k]: [...cur, v.trim()] })
+  }
+  const drop = (k: 'draft.to' | 'draft.cc', x: number) => { const cur = k === 'draft.to' ? item.draft?.to || [] : item.draft?.cc || []; patch(k, { [k]: cur.filter((_, i) => i !== x) }) }
+  const yes = async () => { const it = await post('yes', { action: 'patch', id: item.id, patch: { status: 'ready' }, expect: item.updated_at }, true); if (it) say('Approved. Not sent, because sending is off.', 6000) }
+  const later = async () => { const it = await patch('later', { status: 'snoozed', due: tomorrowET() }, true); if (it) say('Moved to tomorrow. Undo is under Changes.') }
+  const no = async () => { const p: Record<string, unknown> = { status: 'no' }; if (reason.trim()) p.reason = reason.trim(); const it = await patch('no', p, true); if (it) { setNoOpen(false); say('Dropped. You can bring it back.') } }
+  const lastUndo = versions?.find(v => !v.undone_at)
+  const open = OPEN.has(item.status)
+  const gap = /\[[^\]\n]{1,80}\]/.test((item.draft?.body || '') + ' ' + (item.draft?.subject || ''))
   const differ = differLine(item)
+  const isTask = item.kind === 'task'
+  const noTo = !isTask && !(item.draft?.to.length)
 
   return (
-    <section className={CARD + ' p-4 min-w-0 space-y-4'}>
-      {/* Head */}
-      <div>
-        <button type="button" onClick={onClose} className="lg:hidden inline-flex items-center gap-1 text-[12.5px] font-semibold text-brand-700 mb-2"><ChevronLeft size={14} /> Back</button>
-        <div className="flex flex-wrap items-center gap-1.5 mb-1">
-          <span className={'rounded-md px-2 py-0.5 text-[11px] font-semibold ' + PILE_TONE[item.bucket]}>{BUCKET_LABEL[item.bucket]}</span>
-          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">{KIND_LABEL[item.kind]}</span>
-          {item.status !== 'open' ? <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{STATUS_LABEL[item.status]}</span> : null}
-          {item.link ? <a href={item.link} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-[12px] font-semibold text-brand-700 hover:underline">Open in Gmail <ExternalLink size={12} /></a> : null}
-        </div>
-        <h2 className="text-[17px] font-bold text-ink leading-snug">{item.title}</h2>
-        <div className="text-[12.5px] text-muted">{senderName(item.sender)}{item.last_msg_at ? ' · ' + when(item.last_msg_at) : ''}</div>
-      </div>
-
-      {item.private ? (
-        <div className="rounded-xl border border-line bg-slate-50 px-3 py-2.5 text-[13px] text-ink/80 flex gap-2"><Lock size={15} className="shrink-0 mt-0.5 text-muted" />Private mail. It is not read, summarised or sent to any model. Open it in Gmail.</div>
-      ) : (
-        <div className="space-y-1.5 text-[13.5px]">
-          {item.what ? <p><span className={EYEBROW + ' mr-1.5'}>What</span>{item.what}</p> : null}
-          {item.todo ? <p><span className={EYEBROW + ' mr-1.5'}>To do</span>{item.todo}</p> : null}
-          {differ ? <p className="rounded-lg bg-rose-50 text-rose-800 px-2.5 py-1.5 text-[12.5px]">{differ}</p> : item.audit?.agreed ? <p className="text-[12px] text-muted">The checker agreed.</p> : null}
-        </div>
-      )}
-
-      {/* Jon's taps */}
-      <div className="flex flex-wrap gap-1.5">
-        {item.draft?.body ? <button type="button" className={btn(item.status === 'ready')} disabled={!!busy} onClick={() => patch('ready', { status: item.status === 'ready' ? 'open' : 'ready' })}><Check size={14} /> {item.status === 'ready' ? 'Approved' : 'Approve reply'}</button> : null}
-        <button type="button" className={btn(item.status === 'snoozed')} disabled={!!busy} onClick={() => patch('snooze', item.status === 'snoozed' ? { status: 'open' } : { status: 'snoozed', due: tomorrowET() })}><Clock size={14} /> Tomorrow</button>
-        <button type="button" className={btn(item.status === 'done')} disabled={!!busy} onClick={() => patch('done', { status: item.status === 'done' ? 'open' : 'done' })}><Check size={14} /> {item.status === 'done' ? 'Reopen' : 'Done'}</button>
-        <button type="button" className={btn(item.status === 'no')} disabled={!!busy} onClick={() => patch('no', { status: item.status === 'no' ? 'open' : 'no' })}><X size={14} /> {item.status === 'no' ? 'Bring back' : 'No'}</button>
-        <select aria-label="Move to pile" className="rounded-lg border border-line bg-white px-2 py-1.5 text-[12.5px]" value={item.bucket} disabled={!!busy} onChange={e => patch('pile', { bucket: e.target.value })}>
-          {BUCKETS.map(b => <option key={b} value={b}>Move to: {BUCKET_LABEL[b]}</option>)}
-        </select>
-      </div>
-      {msg ? <div className={'text-[12.5px] ' + (msg.ok ? 'text-emerald-700' : 'text-rose-700')}>{msg.text}</div> : null}
-
-      {/* The email as it would go */}
-      {!item.private && (item.draft || item.bucket === 'needs_you') ? (
-        <div>
-          <div className="flex items-center justify-between mb-1.5"><h3 className={EYEBROW}>Reply draft</h3>
-            {!editing ? <button type="button" className="text-[12.5px] font-semibold text-brand-700 hover:underline" onClick={startEdit}>{item.draft ? 'Edit' : 'Write a reply'}</button> : null}
+    <>
+      <div className="gd-scroll">
+        <div className="gd-in">
+          <div className="gd-bar">
+            <button type="button" className="gd-text gd-back" onClick={onClose}>Back to the list</button>
+            <span>{lastUndo ? <button type="button" className="gd-text" disabled={!!busy} onClick={() => post('undo', { action: 'undo', version: lastUndo.id })}>Undo</button> : null}
+              {item.link ? <a className="gd-text" href={item.link} target="_blank" rel="noopener noreferrer">Open in Gmail</a> : null}</span>
           </div>
-          <div className="rounded-xl border border-line overflow-hidden">
-            <div className="bg-slate-50 px-3 py-2 text-[12.5px] space-y-1 border-b border-line">
-              <Row label="From">Jon</Row>
-              <Row label="To">{editing ? <input className={input} value={d.to} onChange={e => setD({ ...d, to: e.target.value })} /> : (item.draft?.to || []).join(', ') || <span className="text-muted">nobody yet</span>}</Row>
-              {editing || item.draft?.cc?.length ? <Row label="Cc">{editing ? <input className={input} value={d.cc} onChange={e => setD({ ...d, cc: e.target.value })} /> : item.draft!.cc.join(', ')}</Row> : null}
-              <Row label="Subject">{editing ? <input className={input} value={d.subject} onChange={e => setD({ ...d, subject: e.target.value })} /> : <span className="font-semibold">{item.draft?.subject || ''}</span>}</Row>
-            </div>
-            {editing ? (
-              <div className="p-3 space-y-2">
-                <textarea className={input + ' min-h-[220px] leading-relaxed'} value={d.body} onChange={e => setD({ ...d, body: e.target.value })} />
-                <div className="flex gap-1.5"><button type="button" className={btn(true)} disabled={!!busy} onClick={saveEdit}>{busy === 'draft' ? <Loader2 size={14} className="animate-spin" /> : null} Save</button><button type="button" className={btn()} onClick={() => setEditing(false)}>Cancel</button></div>
+          <div>
+            <p className="gd-meta">{KIND_LABEL[item.kind]} from {senderName(item.sender)}{item.last_msg_at ? ' · ' + when(item.last_msg_at) : ''} · {BUCKET_LABEL[item.bucket]}</p>
+            <h2>{item.title}</h2>
+            {item.what ? <p style={{ marginTop: 6 }}>{item.what}</p> : null}
+            {item.todo ? <p style={{ marginTop: 4 }} className="gd-meta">To do: {item.todo}</p> : null}
+            {open && !item.private && item.draft ? <p className="gd-does">{yesLine(item)}</p> : null}
+            {!open ? <p className="gd-does">{STATUS_LABEL[item.status]}{item.status === 'ready' ? '. Not sent, because sending is off.' : ''}{item.reason ? ' · ' + item.reason : ''}</p> : null}
+          </div>
+          {differ ? <p className="gd-alert">{differ}</p> : item.audit?.agreed ? <p className="gd-meta">The checker agreed with this pile.</p> : null}
+
+          {item.private ? (
+            <p className="gd-alert">Private mail. It is not read, summarised or sent to any model. Open it in Gmail.</p>
+          ) : (
+            <div>
+              <h3>{isTask ? 'What ' + (item.owner || 'they') + ' will see' : 'What goes out'}</h3>
+              <div className="gd-paper">
+                {isTask ? null : <>
+                  <div className="gd-field"><span>From</span><b>Jon</b></div>
+                  <div className="gd-field"><span>To</span>{(item.draft?.to || []).map((n, x) => <span key={n} className="gd-who">{n}<button type="button" aria-label={'Remove ' + n} onClick={() => drop('draft.to', x)}>&times;</button></span>)}<button type="button" className="gd-text" onClick={() => addTo('draft.to')}>Add</button></div>
+                  <div className="gd-field"><span>Cc</span>{(item.draft?.cc || []).map((n, x) => <span key={n} className="gd-who">{n}<button type="button" aria-label={'Remove ' + n} onClick={() => drop('draft.cc', x)}>&times;</button></span>)}<button type="button" className="gd-text" onClick={() => addTo('draft.cc')}>Add</button></div>
+                </>}
+                <div className="gd-field"><label htmlFor="gd-subj">{isTask ? 'Task' : 'Subject'}</label>
+                  <input id="gd-subj" key={'s' + item.updated_at} defaultValue={item.draft?.subject || ''} onBlur={e => { if (e.target.value !== (item.draft?.subject || '')) patch('subject', { 'draft.subject': e.target.value }, true) }} /></div>
+                <Editable key={'b' + item.updated_at} value={item.draft?.body || ''} before={before} onSave={saveBody} placeholder={isTask ? 'The steps, one a line' : 'No reply drafted. Tap here to write one, or ask for a change below.'} />
+                {isTask ? <div className="gd-tf"><span className="gd-ava">{(item.owner || '?').slice(0, 1).toUpperCase()}</span><span>{item.owner || 'Nobody yet'}</span><span>{item.due ? 'Due ' + dayWord(item.due) : 'No due date'}</span></div> : null}
               </div>
-            ) : (
-              <div className="px-3.5 py-3 text-[14px] leading-relaxed text-ink whitespace-pre-wrap bg-white min-h-[80px]">{item.draft?.body || <span className="text-muted">No reply drafted. Write one, or ask Claude below.</span>}</div>
-            )}
+              {open ? <>
+                <p className="gd-meta" style={{ margin: '10px 0 4px' }}>Tap any words to edit them, or pick a change:</p>
+                <div className="gd-quick">{(QUICK[item.kind] || QUICK.email).map(q => <button key={q} type="button" disabled={!!busy} onClick={() => askFor(q)}>{q}</button>)}</div>
+              </> : null}
+            </div>
+          )}
+
+          {!item.private ? (
+            <div>
+              <h3>After your yes</h3>
+              <ul className="gd-steps">
+                {steps.map((s, x) => (
+                  <li key={x}><input aria-label={'Step ' + (x + 1)} value={s} onChange={e => setSteps(st => st.map((y, i) => (i === x ? e.target.value : y)))}
+                    onBlur={() => { const p = steps.filter(Boolean).join('\n'); if (p !== item.plan) patch('plan', { plan: p }, true) }} />
+                    <button type="button" aria-label={'Remove step ' + (x + 1)} onClick={() => { const n = steps.filter((_, i) => i !== x); setSteps(n); patch('plan', { plan: n.filter(Boolean).join('\n') }, true) }}>&times;</button></li>
+                ))}
+              </ul>
+              <button type="button" className="gd-text" onClick={() => setSteps(s => [...s, ''])}>Add a step</button>
+            </div>
+          ) : null}
+
+          <div className="gd-set">
+            <label>Who has it<input key={'o' + item.updated_at} defaultValue={item.owner || ''} placeholder="You, an agent or a person" onBlur={e => { if (e.target.value !== (item.owner || '')) patch('owner', { owner: e.target.value }) }} /></label>
+            <label>Due<input type="date" value={item.due || ''} onChange={e => patch('due', { due: e.target.value })} /></label>
+            <label>Pile<select value={item.bucket} onChange={e => patch('pile', { bucket: e.target.value })}>{BUCKETS.map(b => <option key={b} value={b}>{BUCKET_LABEL[b]}</option>)}</select></label>
           </div>
-        </div>
-      ) : null}
 
-      {/* Tell Claude what to change */}
-      {!item.private ? (
-        <div>
-          <h3 className={EYEBROW + ' mb-1.5'}>Tell Claude what to change</h3>
-          <div className="flex gap-1.5">
-            <input className={input} value={ask} placeholder="e.g. shorter, and say we can do Friday morning" onChange={e => setAsk(e.target.value)}
-              onKeyDown={async e => { if (e.key === 'Enter' && ask.trim() && !busy) { if (await post('ask', { action: 'ask', id: item.id, text: ask })) setAsk('') } }} />
-            <button type="button" className={btn(true)} disabled={!ask.trim() || !!busy} onClick={async () => { if (await post('ask', { action: 'ask', id: item.id, text: ask })) setAsk('') }}>
-              {busy === 'ask' ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} Change
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-1.5 mt-1.5">{['Shorter', 'Warmer', 'More direct', 'Ask for an answer by Friday'].map(q => (
-            <button key={q} type="button" className="rounded-full bg-[#E9E3D6] px-3 py-1.5 text-[12.5px] text-ink" disabled={!!busy} onClick={() => post('ask', { action: 'ask', id: item.id, text: q })}>{q}</button>))}</div>
-          <p className="text-[11.5px] text-muted mt-1">Claude can change the words, plan, owner and date. It cannot approve, add a new address or add a dollar amount.</p>
-        </div>
-      ) : null}
-
-      {/* Plan, owner, due */}
-      <div className="grid gap-3 sm:grid-cols-[1fr_180px]">
-        <div>
-          <h3 className={EYEBROW + ' mb-1.5'}>Plan</h3>
-          <textarea className={input + ' min-h-[84px]'} value={plan} placeholder="The steps, one a line" onChange={e => setPlan(e.target.value)} onBlur={() => { if (plan !== item.plan) patch('plan', { plan }) }} />
-        </div>
-        <div className="space-y-2">
-          <div><h3 className={EYEBROW + ' mb-1.5'}>Owner</h3>
-            <input className={input} defaultValue={item.owner || ''} placeholder="Jon, an agent or a person" onBlur={e => { if (e.target.value !== (item.owner || '')) patch('owner', { owner: e.target.value }) }} /></div>
-          <div><h3 className={EYEBROW + ' mb-1.5'}>Due</h3>
-            <input type="date" className={input} value={item.due || ''} onChange={e => patch('due', { due: e.target.value })} /></div>
-        </div>
-      </div>
-
-      {/* Every change, with undo */}
-      <div>
-        <h3 className={EYEBROW + ' mb-1.5'}>Changes</h3>
-        {!versions ? <div className="text-[12.5px] text-muted">Loading…</div> : !versions.length ? <div className="text-[12.5px] text-muted">No changes yet.</div> : (
-          <ul className="space-y-1">
-            {versions.map(v => (
-              <li key={v.id} className="flex items-center gap-2 text-[12.5px]">
-                <span className={'flex-1 min-w-0 truncate ' + (v.undone_at ? 'line-through text-muted' : 'text-ink/85')}>
-                  <span className="font-semibold">{v.by}</span> changed the {v.changes.map(c => fieldWord(c.field)).join(', ')} · {when(v.at)}
-                </span>
-                {!v.undone_at ? <button type="button" className="shrink-0 inline-flex items-center gap-1 font-semibold text-brand-700 hover:underline" disabled={!!busy} onClick={() => post('undo', { action: 'undo', version: v.id })}><Undo2 size={12} /> Undo</button> : <span className="shrink-0 text-muted">undone</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        {item.receipt.length ? (
-          <details className="mt-2 text-[12px] text-muted"><summary className="cursor-pointer">What happened ({item.receipt.length})</summary>
-            <ul className="mt-1 space-y-0.5">{[...item.receipt].reverse().map((r, i) => <li key={i}>{when(r.at)} · {r.by}: {r.what}</li>)}</ul>
+          <details className="gd-details"><summary>Changes ({versions?.length || 0})</summary>
+            <ul className="gd-log">
+              {(versions || []).map(v => (
+                <li key={v.id}><span className={v.undone_at ? 'gd-gone' : ''}><b>{v.by}</b> changed the {v.changes.map(c => fieldWord(c.field)).join(', ')} · {when(v.at)}</span>
+                  {!v.undone_at ? <button type="button" className="gd-text" disabled={!!busy} onClick={() => post('undo', { action: 'undo', version: v.id })}>Undo</button> : <span className="gd-meta">undone</span>}</li>
+              ))}
+            </ul>
+            {item.receipt.length ? <ul className="gd-log">{[...item.receipt].reverse().map((r, i) => <li key={i} className="gd-meta">{when(r.at)} · {r.by}: {r.what}</li>)}</ul> : null}
           </details>
-        ) : null}
+        </div>
       </div>
-    </section>
+
+      <div className="gd-dock">
+        {open ? <>
+          {!item.private ? (
+            <form className="gd-ask" onSubmit={e => { e.preventDefault(); askFor(ask) }}>
+              <input value={ask} onChange={e => setAsk(e.target.value)} autoComplete="off" aria-label="Ask for a change" placeholder={busy === 'ask' ? 'Changing it…' : 'Ask for a change'} disabled={busy === 'ask'} />
+              <button type="submit" aria-label="Send the change" disabled={!ask.trim() || !!busy}>&rarr;</button>
+            </form>
+          ) : null}
+          {noOpen ? (
+            <div className="gd-go"><input className="gd-reason" value={reason} onChange={e => setReason(e.target.value)} placeholder="Why not? (optional)" aria-label="Reason" />
+              <button type="button" className="gd-main" disabled={!!busy} onClick={no}>Drop it</button><button type="button" className="gd-text" onClick={() => setNoOpen(false)}>Cancel</button></div>
+          ) : (
+            <div className="gd-go">
+              {item.draft && !item.private ? <button type="button" className="gd-main" disabled={!!busy || gap || noTo} onClick={yes}>
+                {gap ? 'Fill in the [blank] first' : noTo ? 'Add who it goes to first' : isTask ? 'Yes, create it' : 'Yes, send it'}</button>
+                : <button type="button" className="gd-main" disabled={!!busy} onClick={() => patch('done', { status: 'done' })}>Done</button>}
+              <button type="button" className="gd-text" disabled={!!busy} onClick={later}>Later</button>
+              <button type="button" className="gd-text" disabled={!!busy} onClick={() => setNoOpen(true)}>No</button>
+            </div>
+          )}
+        </> : <div className="gd-go"><button type="button" style={{ flex: 1 }} disabled={!!busy} onClick={() => patch('reopen', { status: 'open' })}>Bring it back</button></div>}
+      </div>
+    </>
   )
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="flex items-baseline gap-2"><span className="w-[56px] shrink-0 text-muted">{label}</span><span className="flex-1 min-w-0 break-words">{children}</span></div>
+/** Words that can be tapped and edited in place, with Claude's last change highlighted until the next edit. */
+function Editable({ value, before, onSave, placeholder }: { value: string; before: string | null; onSave: (v: string) => void; placeholder: string }) {
+  const [editing, setEditing] = useState(false)
+  const [v, setV] = useState(value)
+  const runs = useMemo(() => (before != null ? diffRuns(before, value) : null), [before, value])
+  if (editing) return <textarea className="gd-edit gd-ta" autoFocus value={v} onChange={e => setV(e.target.value)} onBlur={() => { setEditing(false); onSave(v) }} aria-label="The words" />
+  return (
+    <div className="gd-edit" role="textbox" tabIndex={0} aria-label="The words. Tap to edit." onClick={() => setEditing(true)} onKeyDown={e => { if (e.key === 'Enter') setEditing(true) }}>
+      {!value ? <span className="gd-meta">{placeholder}</span> : runs ? runs.map((r, i) => (r.new ? <mark key={i}>{r.t}</mark> : <span key={i}>{r.t}</span>)) : value}
+    </div>
+  )
+}
+
+function NewAsk({ onClose, onMade }: { onClose: () => void; onMade: (it: Item) => void }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const go = async () => {
+    if (!text.trim()) return
+    setBusy(true); setErr(null)
+    try {
+      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'new', text }) })
+      const j = await r.json().catch(() => ({}))
+      if (j?.ok && j.item) onMade(j.item); else setErr(j?.error || 'That did not work. Your words are kept.')
+    } finally { setBusy(false) }
+  }
+  return (
+    <div className="gd-modal" role="dialog" aria-modal="true" aria-label="New ask" onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="gd-dialog">
+        <h2>What do you need done?</h2>
+        <p>Say it the way you&rsquo;d text it. You&rsquo;ll see the draft before anything happens.</p>
+        <textarea value={text} onChange={e => setText(e.target.value)} aria-label="Your ask" placeholder="Email the owner and ask if the renewal is paid. I need it by Friday." autoFocus />
+        {err ? <p role="alert" className="gd-err">{err}</p> : null}
+        <div className="gd-go"><button type="button" className="gd-main" disabled={busy || !text.trim()} onClick={go}>{busy ? 'Drafting…' : 'Draft it'}</button><button type="button" onClick={onClose}>Cancel</button></div>
+      </div>
+    </div>
+  )
+}
+
+/** The desk's own styles, scoped under .gd (from the desk sample). */
+function Style() {
+  return <style>{`
+.gd{--navy:#0A175F;--ink:#171D3A;--soft:#565C78;--sand:#F6F2EA;--sand2:#E9E1D3;--line:#DDD4C3;--red:#A3271F;background:var(--sand);color:var(--ink);font:16px/1.5 Montserrat,Helvetica,Arial,sans-serif;border-radius:16px;overflow:hidden;border:1px solid var(--line)}
+.gd *{box-sizing:border-box;min-width:0}
+.gd button{cursor:pointer;min-height:44px;border:1px solid #A9A08D;border-radius:22px;background:#fff;padding:0 16px;font-weight:600;color:var(--ink);font-size:15px}
+.gd button:disabled{color:#6D6A62;background:var(--sand2);border-color:var(--line);cursor:default}
+.gd h2,.gd h3,.gd p{margin:0}
+.gd .gd-text{border:0;background:none;color:var(--navy);text-decoration:underline;padding:0 6px;min-height:36px;font-weight:600;font-size:15px}
+.gd .gd-text:disabled{background:none}
+.gd .gd-main{background:var(--navy);color:#fff;border-color:var(--navy)}
+.gd-sample{background:var(--sand2);padding:6px 16px;font-size:13px;text-align:center}
+.gd-alert{background:var(--sand2);border-radius:10px;padding:12px 14px;font-size:15px}
+.gd-bad{border:2px solid var(--red);background:#fff;margin:12px 16px}
+.gd-wrap{display:flex;min-height:620px}
+.gd-list{flex:1;padding:16px 16px 40px}
+.gd-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}
+.gd-head h2{font-size:20px}
+.gd-headbtns{display:flex;gap:6px;flex:none}.gd-headbtns button{white-space:nowrap;padding:0 14px}
+.gd-plus{font:500 22px/1 Montserrat,sans-serif}
+.gd-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:3px;margin-bottom:14px}
+.gd-chips button{flex:none;font-weight:500}
+.gd-chips [aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
+.gd-n{margin-left:6px;font-weight:700}
+.gd-rows{background:#fff;border-radius:12px;overflow:hidden}
+.gd .gd-rows>button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--sand2);border-radius:0;padding:14px 16px;font-weight:400;min-height:0}
+.gd .gd-rows>button[aria-current]{background:var(--sand2)}
+.gd-r1{display:flex;justify-content:space-between;gap:12px;font-size:16px}
+.gd-r1 b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gd-r1 em{flex:none;font-style:normal;font-size:14px;color:var(--soft)}
+.gd-r1 .gd-now{color:var(--navy);font-weight:700}
+.gd-r2{display:block;font-size:14px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gd-none{padding:22px 16px;color:var(--soft)}
+.gd-done{margin-top:16px}.gd-done summary{cursor:pointer;font-weight:700;min-height:32px}
+.gd-item{flex:1;display:none;flex-direction:column;background:#fff}
+.gd-scroll{flex:1;padding:8px 16px 28px}
+.gd-in{max-width:820px;margin:auto;display:flex;flex-direction:column;gap:18px}
+.gd-bar{margin-bottom:-14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.gd-in h2{font-size:23px;line-height:1.25;text-wrap:balance}
+.gd-in h3{font-size:16px;margin-bottom:6px}
+.gd-meta{font-size:14px;color:var(--soft)}
+.gd-does{margin-top:8px;font-weight:600;color:var(--navy)}
+.gd-paper{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 2px 10px #171d3a14}
+.gd-field{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--sand2);padding:8px 14px;min-height:52px}
+.gd-field>label,.gd-field>span:first-child{flex:none;width:62px;color:var(--soft);font-size:14px}
+.gd-field input{flex:1;border:0;background:none;min-height:36px;font-weight:600;font-size:16px;padding:0 4px;border-radius:4px;color:var(--ink)}
+.gd-who{display:inline-flex;align-items:center;background:var(--sand);border-radius:18px;padding-left:12px;font-size:15px}
+.gd .gd-who button{border:0;background:none;padding:0 12px;min-height:36px;min-width:36px}
+.gd-edit{display:block;width:100%;padding:16px 14px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:90px;font-size:16px;line-height:1.55;cursor:text}
+.gd-ta{border:0;min-height:240px;font:inherit;font-size:16px;background:#FBF9F5;resize:vertical;outline:none}
+.gd mark{background:#F3E9D2;color:inherit;border-bottom:2px solid #B9A36F}
+.gd-tf{display:flex;align-items:center;gap:10px;background:#fff;border-top:1px solid var(--line);padding:10px 14px;font-size:14px}.gd-tf span:last-child{margin-left:auto;color:var(--soft)}
+.gd-ava{flex:none;width:32px;height:32px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:700}
+.gd-quick{display:flex;flex-wrap:wrap;gap:8px}
+.gd .gd-quick button{background:var(--sand2);border-color:var(--sand2);font-weight:500}
+.gd-steps{list-style:none;margin:0;padding:0}
+.gd-steps li{display:flex;align-items:center;gap:6px;border-bottom:1px solid var(--sand2)}
+.gd-steps input{flex:1;border:0;min-height:44px;background:none;border-radius:4px;font-size:16px;color:var(--ink)}
+.gd .gd-steps button{border:0;background:none;color:var(--soft);min-width:44px;padding:0}
+.gd-set{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.gd-set label{font-size:14px;color:var(--soft)}
+.gd-set select,.gd-set input{display:block;width:100%;min-height:46px;border:1px solid #A9A08D;border-radius:8px;background:#fff;padding:0 10px;color:var(--ink);font-size:16px;margin-top:4px}
+.gd-details{border-top:1px solid var(--line);padding-top:12px}.gd-details summary{cursor:pointer;font-weight:700;min-height:32px}
+.gd-log{list-style:none;margin:0;padding:0}.gd-log li{padding:8px 0;border-bottom:1px solid var(--sand2);font-size:14px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.gd-gone{text-decoration:line-through;color:var(--soft)}
+.gd-dock{border-top:1px solid var(--line);background:#fff;padding:10px 16px 12px;position:sticky;bottom:0}
+.gd-dock>*{max-width:820px;margin:0 auto 8px}.gd-dock>:last-child{margin-bottom:0}
+.gd-ask{position:relative}
+.gd .gd-ask button{position:absolute;right:3px;top:3px;min-height:40px;width:40px;padding:0;border:0;background:var(--navy);color:#fff;font-size:20px}
+.gd .gd-ask button:disabled{background:var(--sand2);color:#6D6A62}
+.gd-ask input,.gd-reason{width:100%;min-height:46px;padding:0 52px 0 16px;border:1px solid #A9A08D;border-radius:24px;font-size:16px;background:#fff;color:var(--ink)}
+.gd-reason{padding-right:16px;flex:1}
+.gd-go{display:flex;gap:8px;align-items:center}
+.gd .gd-go .gd-main{flex:1;min-height:48px;border-radius:26px;font-size:17px}
+.gd-toast{position:fixed;left:16px;right:16px;bottom:22px;max-width:520px;margin:auto;background:var(--ink);color:#fff;border-radius:14px;padding:10px 10px 10px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;z-index:50}
+.gd .gd-toast button{background:#fff;color:var(--navy);border:0}
+.gd-modal{position:fixed;inset:0;background:#171d3a99;display:grid;place-items:center;z-index:60;padding:16px}
+.gd-dialog{background:#fff;border-radius:16px;padding:20px;width:min(520px,100%)}
+.gd-dialog h2{font-size:21px;margin-bottom:8px}
+.gd-dialog textarea{width:100%;min-height:110px;border:1px solid #A9A08D;border-radius:10px;padding:12px;font:inherit;font-size:16px;margin:12px 0}
+.gd-err{color:var(--red);margin-bottom:8px}
+.gd-wide{display:none}
+.gd-open .gd-list{display:none}.gd-open .gd-item{display:flex}
+@media(min-width:900px){
+.gd-list{flex:0 0 400px;max-height:80vh;overflow-y:auto}.gd-item,.gd-open .gd-item{display:flex}.gd-open .gd-list{display:block}
+.gd-back{visibility:hidden}.gd-scroll{padding:16px 32px 32px;max-height:calc(80vh - 120px);overflow-y:auto}.gd-wide{display:inline;margin-left:6px}
+}
+`}</style>
 }

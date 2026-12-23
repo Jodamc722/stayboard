@@ -52,20 +52,20 @@ export type Receipt = { at: string; by: string; what: string }
 export type Item = {
   id: string; kind: Kind; source_key: string; bucket: Bucket; title: string; sender: string; what: string; todo: string
   plan: string; draft: Draft | null; contacts: string[]; owner: string | null; due: string | null; amount: number | null
-  status: Status; private: boolean; audit: Audit; receipt: Receipt[]; link: string | null; last_msg_at: string | null
+  status: Status; reason: string; private: boolean; audit: Audit; receipt: Receipt[]; link: string | null; last_msg_at: string | null
   created_at: string; updated_at: string
 }
 export type Version = { id: number; item_id: string; at: string; by: string; changes: Change[]; undone_at: string | null }
 export type Change = { field: Field; before: unknown; after: unknown }
 
 /** Every field a patch can name. 'draft.*' are the parts of the draft. */
-export const FIELDS = ['title', 'plan', 'owner', 'due', 'draft.subject', 'draft.body', 'draft.to', 'draft.cc', 'bucket', 'status', 'amount'] as const
+export const FIELDS = ['title', 'plan', 'owner', 'due', 'draft.subject', 'draft.body', 'draft.to', 'draft.cc', 'bucket', 'status', 'amount', 'reason'] as const
 export type Field = typeof FIELDS[number]
 /** What the model may touch. Everything else is Jon's tap only. */
 export const MODEL_FIELDS: readonly Field[] = ['title', 'plan', 'owner', 'due', 'draft.subject', 'draft.body', 'draft.to', 'draft.cc']
 export const JON_ONLY_WHY = 'Only Jon can approve, set an amount or move an item between piles.'
 
-const LIMIT: Partial<Record<Field, number>> = { title: 200, plan: 2000, owner: 80, 'draft.subject': 300, 'draft.body': 8000 }
+const LIMIT: Partial<Record<Field, number>> = { reason: 500, title: 200, plan: 2000, owner: 80, 'draft.subject': 300, 'draft.body': 8000 }
 const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[a-z]{2,}$/i
 export const cleanEmail = (v: unknown): string | null => { const s = low(v).replace(/^.*<([^>]+)>.*$/, '$1').trim(); return EMAIL_RE.test(s) ? s : null }
 export const validDay = (v: unknown): string | null => {
@@ -183,7 +183,7 @@ export function undoPatch(it: Item, v: Pick<Version, 'changes' | 'undone_at'>): 
   return applyPatch('jon', it, patch)
 }
 
-export const fieldWord = (f: Field): string => ({ title: 'title', plan: 'plan', owner: 'owner', due: 'due date', 'draft.subject': 'subject', 'draft.body': 'draft', 'draft.to': 'To line', 'draft.cc': 'Cc line', bucket: 'pile', status: 'status', amount: 'amount' } as Record<Field, string>)[f] || f
+export const fieldWord = (f: Field): string => ({ title: 'title', plan: 'plan', owner: 'owner', due: 'due date', 'draft.subject': 'subject', 'draft.body': 'draft', 'draft.to': 'To line', 'draft.cc': 'Cc line', bucket: 'pile', status: 'status', amount: 'amount', reason: 'reason' } as Record<Field, string>)[f] || f
 
 // ── What may be stored, and what may go to the model ─────────────────────────────────────────────────────────────
 
@@ -318,7 +318,7 @@ export function itemFromRow(r: any): Item {
     bucket: isBucket(r?.bucket) ? r.bucket : 'look_into', title: str(r?.title), sender: str(r?.sender), what: str(r?.what), todo: str(r?.todo),
     plan: str(r?.plan), draft: d ? { to: arr(d.to), cc: arr(d.cc), subject: str(d.subject), body: str(d.body) } : null,
     contacts: arr(r?.contacts), owner: r?.owner ? str(r.owner) : null, due: r?.due ? str(r.due).slice(0, 10) : null,
-    amount: r?.amount == null ? null : Number(r.amount), status: (STATUSES as readonly string[]).includes(str(r?.status)) ? r.status : 'open',
+    amount: r?.amount == null ? null : Number(r.amount), reason: str(r?.reason), status: (STATUSES as readonly string[]).includes(str(r?.status)) ? r.status : 'open',
     private: !!r?.private, audit: r?.audit && isBucket(r.audit.bucket) ? { bucket: r.audit.bucket, what: str(r.audit.what), agreed: !!r.audit.agreed } : null,
     receipt: Array.isArray(r?.receipt) ? r.receipt.map((x: any) => ({ at: str(x?.at), by: str(x?.by), what: str(x?.what) })) : [],
     link: r?.link ? str(r.link) : null, last_msg_at: r?.last_msg_at ? str(r.last_msg_at) : null, created_at: str(r?.created_at), updated_at: str(r?.updated_at),
@@ -339,4 +339,37 @@ export function rowPatch(next: Item, changes: Change[]): Record<string, unknown>
 export function receiptFor(by: string, changes: Change[]): Receipt {
   const parts = changes.map(c => c.field === 'status' ? 'marked ' + STATUS_LABEL[c.after as Status] : c.field === 'bucket' ? 'moved to ' + BUCKET_LABEL[c.after as Bucket] : 'changed the ' + fieldWord(c.field))
   return { at: new Date().toISOString(), by, what: parts.join(', ') }
+}
+
+// ── New ask: Jon says what he needs in words, and gets a draft item. Nothing happens until his Yes. ──────────────────
+export const NEW_PROMPT = `Jon, who runs Stay Hospitality, says what he needs done. Turn it into ONE draft item for his desk.
+Return ONLY a JSON object: {"kind": "email" or "task", "title": what Yes does, in under 60 characters (e.g. "Email Ryan about the renewal"), "what": one sentence on why, "subject": the email subject or the task name, "body": the email in Jon's voice (short, warm, direct, no emoji, signed "Jon") or the task steps one per line, "plan": up to 3 short steps that follow Jon's yes, one per line, "due": "YYYY-MM-DD" if he gave a day, else ""}
+You cannot add any email address: Jon picks the people himself. Never invent a figure, date or promise he did not give: write [Jon: what is missing] where it goes.`
+export type NewAsk = { kind: 'email' | 'task'; title: string; what: string; subject: string; body: string; plan: string; due: string | null }
+export function readNewAsk(text: unknown): NewAsk | null {
+  const j = parseJson(text)
+  if (!j || (j.kind !== 'email' && j.kind !== 'task')) return null
+  const one = (v: unknown, n: number) => maskSecrets(str(v).replace(/\s+/g, ' ').trim()).slice(0, n)
+  const title = one(j.title, 120)
+  const body = maskSecrets(str(j.body).replace(/\r\n/g, '\n').trim()).slice(0, 6000)
+  if (!title || !body) return null
+  return { kind: j.kind, title, what: one(j.what, 400), subject: one(j.subject, 300), body, plan: maskSecrets(Array.isArray(j.plan) ? j.plan.join('\n') : str(j.plan)).trim().slice(0, 1000), due: validDay(j.due) }
+}
+
+/** The one line that says what Yes does. Sending is off, so it says that too. */
+export function yesLine(it: Pick<Item, 'kind' | 'draft' | 'owner'>): string {
+  const to = (it.draft?.to || []).join(' and ')
+  if (it.kind === 'task') return 'Yes creates this task for ' + (it.owner || 'whoever you pick') + '.'
+  return 'Yes sends this to ' + (to || 'no one yet') + ' from your email. Sending is off for now, so Yes marks it approved.'
+}
+/** The list row's lead: what Yes does, in a few words. */
+export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title'>): string {
+  if (it.kind === 'email' && it.draft) {
+    const to = it.draft.to[0] || ''
+    // The sender's own name when the reply goes back to them ("Reply to Sam"), else the address.
+    const name = addressesIn(it.sender)[0] === to ? str(it.sender).replace(/<[^>]*>/, '').replace(/"/g, '').trim().split(/\s+/)[0] : ''
+    const who = name && !name.includes('@') ? name : to || 'someone'
+    return (/^re:/i.test(it.draft.subject) ? 'Reply to ' : 'Email ') + who
+  }
+  return it.title
 }

@@ -20,6 +20,7 @@ create table if not exists public.gm_desk_items (
   owner text,
   due date,
   amount numeric(12,2),
+  reason text not null default '',            -- Jon's optional reason for a No
   status text not null default 'open' check (status in ('open','ready','snoozed','given','done','no','failed')),
   private boolean not null default false,
   audit jsonb,

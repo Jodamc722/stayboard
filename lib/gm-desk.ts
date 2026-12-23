@@ -23,7 +23,7 @@ import { getGoogleReadGrant } from './google-read'
 import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
-  AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
+  AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
@@ -140,6 +140,28 @@ export async function askEdit(id: string, request: string, by: string) {
   const extra = Object.keys(j).filter(k => !(MODEL_FIELDS as readonly string[]).includes(k))
   if (extra.length) return { ok: false as const, why: 'The model tried to change ' + extra.join(', ') + '. ' + 'Only Jon can do that; nothing was changed.' }
   return patchItem(id, patch, 'model', 'Claude, asked by ' + by)
+}
+
+/** New ask: Jon's words become a draft item (email or task). Nothing goes anywhere until his Yes. */
+export async function newAsk(text: string, by: string) {
+  const ask = str(text).trim().slice(0, 1500)
+  if (!ask) return { ok: false as const, why: 'Say what you need done.' }
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return { ok: false as const, why: 'The AI key is not set.' }
+  const brake = await budgetBlock('gm-desk-edit')
+  if (brake) return { ok: false as const, why: brake }
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  const { model, fallback } = await modelPairFor('gm-desk-edit')
+  const r = await anthropicMessages(key, { model, max_tokens: 1500, system: NEW_PROMPT, messages: [{ role: 'user', content: 'Today: ' + today + '\nJon: ' + maskSecrets(ask) }] }, fallback, 'gm-desk-edit')
+  if (!r.ok) return { ok: false as const, why: 'Claude is busy. Your words are kept; try again.' }
+  const a = readNewAsk(textOf(r.data))
+  if (!a) return { ok: false as const, why: 'That could not be turned into a draft. Try saying it another way.' }
+  const ins = check(await supabaseAdmin().from('gm_desk_items').insert({
+    kind: a.kind, source_key: 'ask:' + crypto.randomUUID(), bucket: 'needs_you', title: a.title, sender: 'Your ask', what: a.what, todo: '', plan: a.plan,
+    draft: { to: [], cc: [], subject: a.subject, body: a.body }, contacts: [], owner: a.kind === 'task' ? null : 'Jon', due: a.due, status: 'open',
+    receipt: [{ at: nowIso(), by, what: 'asked: ' + maskSecrets(ask).slice(0, 200) }], last_msg_at: nowIso(),
+  }).select('*'))
+  return { ok: true as const, item: itemFromRow((ins.data as any[])[0]) }
 }
 
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────

@@ -5,13 +5,14 @@
 //   POST {action:'patch', id, patch, expect?}  Jon's own edit (any field, including approve, pile and amount); expect =
 //                                        the updated_at it was made on, refused if the item moved (two devices)
 //   POST {action:'ask', id, text}        "change it to ...": the model edits under the model's rules
+//   POST {action:'new', text}           New ask: Jon's words become a draft item (nothing happens until his Yes)
 //   POST {action:'undo', version}        put a change back
 //   POST {action:'sort'}                 read the inbox now (read-only Gmail) and sort what changed
 // Nothing here sends, archives or labels mail.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { logAdmin } from '@/lib/activity'
-import { askEdit, deskState, itemById, listDesk, patchItem, sortMail, undoVersion, versionsFor, DeskNotReady } from '@/lib/gm-desk'
+import { askEdit, newAsk, deskState, itemById, listDesk, patchItem, sortMail, undoVersion, versionsFor, DeskNotReady } from '@/lib/gm-desk'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -49,6 +50,10 @@ export async function POST(req: NextRequest) {
       const r = await sortMail({ by: who })
       await logAdmin({ email: who, area: 'gm-desk', action: 'sort', detail: r.ok ? { looked: r.looked, made: r.made, updated: r.updated } : { why: r.why } }).catch(() => {})
       return NextResponse.json(r, { status: r.ok ? 200 : 409 })
+    }
+    if (act === 'new') {
+      const r = await newAsk(String(b?.text || ''), 'Jon')
+      return r.ok ? NextResponse.json({ ok: true, item: r.item }) : NextResponse.json({ ok: false, error: r.why }, { status: 409 })
     }
     if (act === 'undo') {
       const v = Number(b?.version)
