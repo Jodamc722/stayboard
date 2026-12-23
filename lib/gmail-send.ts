@@ -342,7 +342,7 @@ export async function sendGmail(opts: {
   try {
     const { getSettingFresh } = await import('./app-settings')
     const { MAIL_BLOCK_KEY, cleanBlocklist, stripBlocked } = await import('./mail-block-rules')
-    const st = stripBlocked(cleanBlocklist(await getSettingFresh<unknown>(MAIL_BLOCK_KEY, null)), to, cc, opts.bcc || [])
+    const st = stripBlocked(cleanBlocklist(await getSettingFresh<unknown>(MAIL_BLOCK_KEY, null)), to, cc, opts.bcc || [], opts.subject)
     if (st.removed.length) {
       to = st.to; cc = st.cc; opts = { ...opts, bcc: st.bcc }
       if (!to.length && !cc.length) return { ok: true, error: 'every recipient is blocked; not sent' }
