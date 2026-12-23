@@ -3765,5 +3765,6 @@
 "Total / paid / balance only when the key’s owner has dollar access": "Total / pagado / saldo solo cuando el dueño de la clave puede ver dinero",
 "Garden Hotel by day: rooms available, sold, occupancy, ADR, RevPAR, room revenue, rooms out of service": "Garden Hotel por día: habitaciones disponibles, vendidas, ocupación, ADR, RevPAR, ingresos por habitación, habitaciones fuera de servicio",
 "Garden Hotel / Botanica reservations from Cloudbeds: dates, rooms, room type, virtual or physical, side, channel, booking ids; money when the key has dollars": "Reservas de Garden Hotel / Botanica desde Cloudbeds: fechas, habitaciones, tipo, virtual o física, lado, canal, números de reserva; dinero cuando la clave lo permite",
-"Create the projection page": "Crear la página de proyección"
+"Create the projection page": "Crear la página de proyección",
+"Direct bookings made: {0} ({1} cancelled since) vs {2} in the {3} days before ({4} cancelled since) · {5} vs {6} booked value": "Reservas directas hechas: {0} ({1} canceladas después) vs. {2} en los {3} días anteriores ({4} canceladas después) · {5} vs. {6} de valor reservado"
 }
