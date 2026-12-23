@@ -107,9 +107,12 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   for (const o of d.hkOther as any[]) marketLids.add(str(o.lid))
   const glitches: any[] = (sheet.glitches || []).filter((g: any) => !/done|resolved|closed/i.test(str(g.status)) && (!g.listingId || marketLids.has(str(g.listingId))))
   // First names only on staff lines: the day sheet writes the guest's full name into detail and action.
-  const guestNames = [...arrivals, ...departures, ...ownerStays].map((r: any) => str(r?.guest)).filter(Boolean)
+  // Every guest name the sheet holds, from every list (Vic 12-23: mid-stay and extension guests too), then firstNamesOnly as a net.
+  const guestNames: string[] = []
+  for (const rows of Object.values(sheet || {})) for (const r of (Array.isArray(rows) ? rows : [])) for (const k of ['guest', 'guestName', 'guest_name']) if (r && typeof r === 'object' && str((r as any)[k])) guestNames.push(str((r as any)[k]))
+  const firstOnly = (t: string) => firstNamesOnly(guestFirstOnly(t, guestNames))
   const exceptions: any[] = (sheet.exceptions || []).filter((e: any) => e.severity === 'high')
-    .map((e: any) => ({ ...e, detail: guestFirstOnly(str(e.detail), guestNames), action: guestFirstOnly(str(e.action), guestNames) }))
+    .map((e: any) => ({ ...e, detail: firstOnly(str(e.detail)), action: firstOnly(str(e.action)) }))
   const unassigned = cleans.filter(c => /UNASSIGNED/.test(c.assignee))
   // GUEST STILL IN HOUSE and EXTENSION? (Field Run review 2026-12-11). The live stays on today's clean units: one
   // that runs past today means the clean is not a turnover to push (Arya 1012/2, guest to Dec 20); a guest
