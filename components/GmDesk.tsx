@@ -7,7 +7,7 @@
 // failure.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BUCKETS, BUCKET_LABEL, BUCKET_HINT, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems,
+  BUCKETS, BUCKET_LABEL, BUCKET_HINT, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems, draftTimePassed,
   type Bucket, type Item, type Version,
 } from '@/lib/gm-desk-rules'
 
@@ -45,7 +45,7 @@ export function diffRuns(a: string, b: string): { t: string; new: boolean }[] {
 const grow = (e: { currentTarget: HTMLTextAreaElement }) => { const t = e.currentTarget; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px' }
 const growRef = (t: HTMLTextAreaElement | null) => { if (t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px' } }
 
-type State = { on: boolean; lastRunAt: string | null; mailbox: string | null; granted: boolean }
+type State = { on: boolean; lastRunAt: string | null; lastRun?: { at: string; failed: number; left: number; stopped: string | null } | null; mailbox: string | null; granted: boolean }
 
 export function GmDesk() {
   const [items, setItems] = useState<Item[] | null>(null)
@@ -70,6 +70,11 @@ export function GmDesk() {
     } catch { setErr('The desk could not be read just now.') }
   }, [])
   useEffect(() => { load() }, [load])
+  // Keep the page fresh: reload the list every minute while it is open and visible.
+  useEffect(() => {
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load() }, 60_000)
+    return () => clearInterval(t)
+  }, [load])
 
   const live = useMemo(() => (items || []).filter(it => OPEN.has(it.status)), [items])
   const counts = useMemo(() => { const c: Record<string, number> = {}; for (const it of live) c[it.bucket] = (c[it.bucket] || 0) + 1; return c }, [live])
@@ -83,7 +88,7 @@ export function GmDesk() {
     try {
       const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'sort' }) })
       const j = await r.json().catch(() => ({}))
-      say(j?.ok ? `Read ${j.looked} thread${j.looked === 1 ? '' : 's'}: ${j.made} new, ${j.updated} updated.${j.stopped ? ' Stopped early; read again for the rest.' : ''}` : (j?.why || j?.error || 'The inbox could not be read.'), 6000)
+      say(j?.ok ? `Read ${j.looked} thread${j.looked === 1 ? '' : 's'}: ${j.made} new, ${j.updated} updated${j.rechecked ? `, ${j.rechecked} checked again against today` : ''}.${j.failed ? ` ${j.failed} could not be read; they are tried again next time.` : ''}${j.stopped ? ' Stopped early; refresh again for the rest.' : ''}` : (j?.why || j?.error || 'The inbox could not be read.'), 8000)
       await load()
     } finally { setSorting(false) }
   }
@@ -97,7 +102,7 @@ export function GmDesk() {
   return (
     <div className={'gd' + (open ? ' gd-open' : '')}>
       <Style />
-      <p className="gd-sample">Practice mode. Nothing is sent, archived or labelled.{state?.lastRunAt ? ' Inbox last read ' + when(state.lastRunAt) + '.' : ''}{state && !state.granted ? ' Gmail read permission is off.' : ''}</p>
+      <p className="gd-sample">Practice mode. Nothing is sent, archived or labelled.{state?.lastRun?.at || state?.lastRunAt ? ' Updated ' + when(state?.lastRun?.at || state?.lastRunAt || '') + '.' : ''}{state?.on ? ' Refreshes every 15 minutes.' : ''}{state?.lastRun?.failed ? ' ' + state.lastRun.failed + ' email' + (state.lastRun.failed === 1 ? '' : 's') + ' could not be read last time.' : ''}{state && !state.granted ? ' Gmail read permission is off.' : ''}</p>
       {err ? <p className="gd-alert gd-bad" role="alert">{err} <button type="button" className="gd-text" onClick={load}>Try again</button></p> : null}
       <div className="gd-wrap">
         <main className="gd-list">
@@ -105,7 +110,7 @@ export function GmDesk() {
             <h2>{heading}</h2>
             <span className="gd-headbtns">
               <button type="button" onClick={() => setAsking(true)} aria-label="New ask"><span className="gd-plus" aria-hidden>+</span><span className="gd-wide">New ask</span></button>
-              <button type="button" onClick={sortNow} disabled={sorting}>{sorting ? 'Reading…' : 'Read inbox'}</button>
+              <button type="button" onClick={sortNow} disabled={sorting}>{sorting ? 'Refreshing…' : 'Refresh'}</button>
             </span>
           </div>
           <div className="gd-chips" role="group" aria-label="Piles">
@@ -201,6 +206,7 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
   const differ = differLine(item)
   const isTask = item.kind === 'task'
   const noTo = item.kind === 'email' && !!item.draft && !item.draft.to.length
+  const late = item.draft ? draftTimePassed(item.draft.body, item.draft.at) : ''
 
   return (
     <>
@@ -291,8 +297,8 @@ function ItemPane({ item, onChange, onClose, say }: { item: Item; onChange: (it:
               <button type="button" className="gd-main" disabled={!!busy} onClick={no}>Drop it</button><button type="button" className="gd-text" onClick={() => setNoOpen(false)}>Cancel</button></div>
           ) : (
             <div className="gd-go">
-              {(item.draft || item.kind === 'bill') && !item.private ? <button type="button" className="gd-main" disabled={!!busy || gap || noTo} onClick={yes}>
-                {gap ? 'Fill in the [blank] first' : noTo ? 'Add who it goes to first' : 'Yes, approve it'}</button>
+              {(item.draft || item.kind === 'bill') && !item.private ? <button type="button" className="gd-main" disabled={!!busy || gap || noTo || !!late} onClick={yes}>
+                {gap ? 'Fill in the [blank] first' : noTo ? 'Add who it goes to first' : late ? '"' + late.trim() + '" has passed. Ask for a new draft' : 'Yes, approve it'}</button>
                 : <button type="button" className="gd-main" disabled={!!busy} onClick={() => patch('done', { status: 'done' })}>Done</button>}
               <button type="button" className="gd-text" disabled={!!busy} onClick={later}>Later</button>
               <button type="button" className="gd-text" disabled={!!busy} onClick={() => setNoOpen(true)}>No</button>
