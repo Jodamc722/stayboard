@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { sendWeekly } from '@/lib/onboarding-weekly'
+import { sendWeeklyNewOwners } from '@/lib/owner-onboard-mail'
 import { siteOrigin } from '@/lib/site-origin'
 import { withRouteReceipt } from '@/lib/automation-runs'
 
@@ -22,7 +23,10 @@ async function run(req: NextRequest) {
   try {
     const r: any = await sendWeekly(siteOrigin(req.nextUrl.origin), { force, preview })
     if (preview) return new NextResponse(r.html, { headers: { 'content-type': 'text/html; charset=utf-8' } })
-    return NextResponse.json(r, { status: r.ok ? 200 : 500 })
+    // Bethany's weekly new-owners email rides the same Monday run (Jon, 2026-12-23). Its own try: it never fails the update.
+    let bethany: any = null
+    try { bethany = await sendWeeklyNewOwners(siteOrigin(req.nextUrl.origin)) } catch (e: any) { bethany = { ok: false, error: String(e?.message || e).slice(0, 120) } }
+    return NextResponse.json({ ...r, bethany }, { status: r.ok ? 200 : 500 })
   } catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }, { status: 500 }) }
 }
 // Run receipt (automation audit, 2026-12-18): this weekly email wrote none. A preview is not a run.

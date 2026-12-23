@@ -11,6 +11,8 @@
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 //   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
+//   photo_import_push → SwiftPix/Aryeo delivery page → unit-photos bucket → Guesty pictures, delivery order, no captions; only an
+//        empty listing with no channel, before its live date or unlisted (dry: the count)
 //   guesty_rooms_set → Guesty Spaces API: beds per bedroom (edit/add/remove BEDROOM spaces) + accommodates/bedrooms count, then the mirror row (dry: the plan)
 //   bz_task_comment → one plain-text comment on one Breezeway task (links only to Google Docs / Drive)
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
@@ -587,6 +589,48 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'breezeway', action: row.dry ? 'agent-op-delete-dry' : 'agent-op-delete', target: String(a.tasks.length), detail: { via: by, deleted, skipped: skipped.map(x => [x.taskId, x.why]), failed } }).catch(() => {})
     const res = { ...(row.dry ? { dry: true, wouldDelete: deleted.length } : { deleted: deleted.length }), skipped: skipped.length, failed: failed.length, deletedList: deleted, skippedList: skipped, failedList: failed, ...(notReached.length ? { notReached, note: 'out of time; queue these again' } : {}) }
     return { status: failed.length && !deleted.length ? 'failed' : 'done', result: res }
+  }
+  if (a.op === 'photo_import_push') {
+    // New-unit photos (Jon 12-23, Gale 2008). The Photo import page's push, server side: same guard (no channel, and before
+    // the live date or unlisted), and it never replaces photos a listing already has. Dry: what the delivery page holds.
+    const P = await import('@/lib/photo-import-server')
+    const { MAX_IMPORT } = await import('@/lib/photo-import-rules')
+    const u = await P.unitOf(a.listingId)
+    if (!u) return { status: 'failed', result: { error: 'listing not in the Lighthouse mirror' } }
+    const block = await P.blockFor(a.listingId, u)
+    if (block) return { status: 'refused', result: { error: block, nickname: P.txt(u.row.nickname, 60) } }
+    const have = Array.isArray(u.raw.pictures) ? u.raw.pictures.length : 0
+    if (a.replace) {
+      // REPLACE (Ray 12-23, Gale 2008: the first import loaded 525px copies + a logo). Only a set an earlier import put
+      // there: every mirrored picture is ours for this listing AND the live count matches it, so no one else's photo goes.
+      const { onlyOurPhotos, pictureSetKey, REPLACE_LONG_EDGE } = await import('@/lib/agent-ops-rules')
+      const { guestyGet } = await import('@/lib/guesty')
+      const live: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+      if (!live?._id) return { status: 'failed', result: { error: 'could not read the live Guesty listing' } }
+      const liveN = Array.isArray(live.pictures) ? live.pictures.length : 0
+      if (!onlyOurPhotos(u.raw.pictures, a.listingId) || liveN !== have) return { status: 'refused', result: { error: `replace only swaps photos a Lighthouse import loaded (mirror ${have}, live ${liveN}, ours: ${onlyOurPhotos(u.raw.pictures, a.listingId)}); fix by hand`, nickname: P.txt(u.row.nickname, 60) } }
+      const liveSet = await pictureSetKey(live.pictures)
+      if (!row.dry && a.expectSet !== liveSet) return { status: 'refused', result: { error: a.expectSet ? 'the live photo set changed since the dry run; dry-run again and check it' : 'a live replace needs expectSet = the liveSet from its dry run', liveSet } }
+      const removed = (live.pictures as any[]).map((p: any) => String(p?.original || p?.thumbnail || '').replace(/^https:\/\/[^/]+/, '').slice(-70))
+      if (row.dry) return { status: 'done', result: { dry: true, nickname: P.txt(u.row.nickname, 60), wouldRemove: liveN, liveSet, wouldPush: a.photos.length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80) })) } }
+      const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: a.photos.map(p => p.url), captions: a.photos.map(p => noCodes(cleanText(p.caption) || '')), amenity: [], who: 'agent-ops:' + by, longEdge: REPLACE_LONG_EDGE, strict: true })
+      await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-replace', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, removed } }).catch(() => {})
+      if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [], removed: 0 } }
+      const after: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+      const pics: any[] = Array.isArray(after?.pictures) ? after.pictures : []
+      return { status: 'done', result: { pushed: out.count, removed: removed.length, removedFiles: removed, guestyPhotos: after ? pics.length : null, first5: pics.slice(0, 5).map((p: any) => P.txt(p?.caption, 80)) } }
+    }
+    if (have) return { status: 'refused', result: { error: `the listing already has ${have} photos; this op only fills an empty listing`, nickname: P.txt(u.row.nickname, 60) } }
+    const d = await P.deliveryImages(a.deliveryUrl)
+    if (!d.ok) return { status: 'failed', result: { error: d.error } }
+    const take = d.images.slice(0, Math.min(a.max, MAX_IMPORT))
+    if (!take.length) return { status: 'failed', result: { error: 'no photos found on the delivery page (it may need a browser to load)' } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: P.txt(u.row.nickname, 60), found: d.images.length, wouldPush: take.length, first: take.slice(0, 3).map(x => x.replace(/^https:\/\/[^/]+/, '').slice(-60)) } }
+    const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: take, amenity: [], who: 'agent-ops:' + by })
+    await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-import', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0 } }).catch(() => {})
+    if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [] } }
+    const after: any = await (await import('@/lib/guesty')).guestyGet('/listings/' + a.listingId).catch(() => null)
+    return { status: 'done', result: { pushed: out.count, failed: out.failed, guestyPhotos: Array.isArray(after?.pictures) ? after.pictures.length : null } }
   }
   if (a.op === 'guesty_rooms_set') {
     // Beds per bedroom (Jon 2026-12-18, Amrit 1101). Read live, plan, write, read back, then refresh the Lighthouse row.

@@ -78,18 +78,21 @@ export function majorChannels(integrations: unknown): string[] {
 }
 
 /** Why the push is refused, or '' when it may go. Unknown live date = refused (we only import before go-live). */
-export function pushBlock(x: { channels: string[]; liveDate: string | null | undefined; today: string }): string {
+export function pushBlock(x: { channels: string[]; liveDate: string | null | undefined; today: string; listed?: boolean | null }): string {
   if (x.channels.length) return `connected to ${x.channels.join(', ')}: change photos through Properties instead`
+  // Unlisted in Guesty with no channel = nothing can sell it, so the push is safe even if the live date slipped
+  // (Gale 2008, 12-23: live date 12-20 passed while the unit still waited for photos). Only an explicit false counts.
+  if (x.listed === false) return ''
   if (!x.liveDate || !/^\d{4}-\d{2}-\d{2}$/.test(x.liveDate)) return 'no live date on the onboarding record'
   if (x.liveDate <= x.today) return `the live date (${x.liveDate}) has come: change photos through Properties instead`
   return ''
 }
 
 /** The pictures array to write: the unit's own photos first, then the building amenity photos. */
-export function picturesFor(own: string[], amenity: { url: string; caption: string }[]): { original: string; caption: string }[] {
+export function picturesFor(own: string[], amenity: { url: string; caption: string }[], captions: string[] = []): { original: string; caption: string }[] {
   const out: { original: string; caption: string }[] = []
   const seen = new Set<string>()
-  for (const u of own) if (u && !seen.has(u)) { seen.add(u); out.push({ original: u, caption: '' }) }
+  own.forEach((u, i) => { if (u && !seen.has(u)) { seen.add(u); out.push({ original: u, caption: cleanCaption(captions[i] || '') }) } })
   for (const a of amenity) if (a.url && !seen.has(a.url) && isAmenityCaption(a.caption)) { seen.add(a.url); out.push({ original: a.url, caption: cleanCaption(a.caption) }) }
   return out
 }

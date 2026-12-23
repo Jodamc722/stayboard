@@ -68,6 +68,8 @@ export type Staged = Record<string, { state: 'busy' | 'staged' | 'check' | 'erro
  *  matches is an error, never a guess (Vic 12-19). */
 export function useStage(roster: { id: number; name: string }[], tasks: V3Task[], onStaged: () => void) {
   const [staged, setStaged] = useState<Staged>({})
+  // The last change that staged, with the move's own undo (piece 1: an Undo toast on every change, like Week).
+  const [last, setLast] = useState<{ taskId: string; person: string; undo: { taskId: string; date: string; assigneeIds: number[]; time?: string } | null; at: number } | null>(null)
   const idOf = (name: string): number | 'many' | null => {
     for (const t of tasks) { const i = t.assignees.indexOf(name); if (i >= 0 && t.assigneeIds?.[i]) return t.assigneeIds[i] }
     const k = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()
@@ -89,12 +91,12 @@ export function useStage(roster: { id: number; name: string }[], tasks: V3Task[]
     setStaged(s => ({ ...s, [taskId]: { state: 'busy', person } }))
     const res = await fetch('/api/one-page/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId, assigneeIds: ids, confirm }) }).catch(() => null)
     const j = res ? await res.json().catch(() => null) : null
-    if (res?.ok && j?.ok) { setStaged(s => ({ ...s, [taskId]: { state: 'staged', person } })); onStaged(); return true }
+    if (res?.ok && j?.ok) { setStaged(s => ({ ...s, [taskId]: { state: 'staged', person } })); setLast({ taskId, person, undo: j.undo || null, at: Date.now() }); onStaged(); return true }
     if (res?.status === 409 && j?.needsConfirm) { setStaged(s => ({ ...s, [taskId]: { state: 'check', person, msg: String(j.reason || 'Check this day first.') } })); return false }
     setStaged(s => ({ ...s, [taskId]: { state: 'error', person, msg: res?.status === 409 ? String(j?.reason || 'The task guard blocked it.') : 'Could not stage it. Try again.' } }))
     return false
   }
-  return { staged, give, idOf }
+  return { staged, give, idOf, last, setStaged }
 }
 
 /** The one line under a staged change: staged, staging, the guard's check with "Give anyway", or why it failed. */

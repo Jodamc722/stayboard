@@ -14,7 +14,8 @@ export type SheetTask = { id: string; unit: string; name: string; kind: string; 
   listingId?: string | null; assigneeIds: number[]; assignees: string[]; reportUrl?: string | null; note?: string }
 export type SheetUndo = { taskId: string; date: string; assigneeIds: number[]; time?: string }
 
-export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift: string[]; today: string; onClose: () => void; onSaved: (text: string, undo: SheetUndo | null) => void }) {
+/** `remove` (the /ops preview only): an extra row of remove actions under Save (Unassign, Cancel task). Others pass nothing. */
+export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift: string[]; today: string; onClose: () => void; onSaved: (text: string, undo: SheetUndo | null) => void; remove?: React.ReactNode }) {
   const t = p.task
   const [ids, setIds] = useState<number[]>(t.assigneeIds)
   const [date, setDate] = useState(t.date)
@@ -126,6 +127,7 @@ export function TaskSheet(p: { task: SheetTask; roster: RosterPerson[]; onShift:
             <button disabled={!changed || busy || t.done} onClick={() => save(false)} className="h-10 flex-1 rounded-lg text-[13.5px] font-semibold text-white disabled:opacity-40" style={{ background: NAVY }}>{busy ? 'Saving…' : 'Save'}</button>
             <a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-1 rounded-lg border px-3 text-[13px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Open in Breezeway <ExternalLink size={13} /></a>
           </div>
+          {p.remove ? <div className="border-t border-line pt-3">{p.remove}</div> : null}
           {/* Breezeway report pages are public and HK/inspection ones can carry door-code answers (Vic 12-17): maintenance only. */}
           {t.reportUrl && t.kind === 'maintenance' && <a href={t.reportUrl} target="_blank" rel="noreferrer" className="block text-[12px] text-[#6D7480] underline">Report</a>}
         </div>

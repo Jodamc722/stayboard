@@ -18,13 +18,23 @@ export function DeskPushBar({ market, pending: given, lastPush: givenLast, onPus
   }, [market, given, refresh, busy])
   const pending = given ?? own?.pending ?? 0, lastPush = givenLast ?? own?.lastPush
   const [failed, setFailed] = useState<Failed[]>([])
+  // Tasks this push CANCELLED (only the owner's /ops push stages cancels): Undo reopens each one in Breezeway.
+  const [gone, setGone] = useState<{ taskId: string; name: string; state?: 'busy' | 'back' | 'error' }[]>([])
+  const reopen = async (id: string) => {
+    setGone(g => g.map(x => (x.taskId === id ? { ...x, state: 'busy' } : x)))
+    const r = await fetch('/api/one-page/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: id, reopen: true }) }).catch(() => null)
+    const ok = !!r?.ok && !!(await r.json().catch(() => null))?.ok
+    setGone(g => g.map(x => (x.taskId === id ? { ...x, state: ok ? 'back' : 'error' } : x)))
+    if (ok) onPushed('Reopened in Breezeway')
+  }
   const push = async () => {
-    setBusy(true); setFailed([])
+    setBusy(true); setFailed([]); setGone([])
     try {
       const r = await fetch('/api/one-page/push', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ market }) })
       const j = await r.json().catch(() => null)
       if (!r.ok || !j) { onPushed('Push failed. Nothing was lost: the changes are still staged.'); return }
       setFailed(Array.isArray(j.failed) ? j.failed : [])
+      setGone(Array.isArray(j.cancelled) ? j.cancelled : [])
       onPushed(j.error ? String(j.error) : `${j.pushed} of ${j.tried} sent to Breezeway` + (j.failed?.length ? ` · ${j.failed.length} need a look` : ''))
     } catch { onPushed('Push failed. Nothing was lost: the changes are still staged.') } finally { setBusy(false) }
   }
@@ -34,6 +44,8 @@ export function DeskPushBar({ market, pending: given, lastPush: givenLast, onPus
       {lastPush ? <span className="text-[12px] text-slate-600">{lastPush}</span> : null}
       {pending ? <button onClick={push} disabled={busy} className="ml-auto inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-semibold text-white disabled:opacity-50" style={{ background: NAVY }}>
         {busy ? <RefreshCw size={14} className="animate-spin" /> : <UploadCloud size={14} />} Push {pending} to Breezeway</button> : null}
+      {gone.length ? <ul className="basis-full text-[12px]" style={{ color: NAVY }}>{gone.slice(0, 5).map(g => <li key={g.taskId} className="flex items-center gap-2">Cancelled: {g.name}
+        {g.state === 'back' ? <span>· reopened</span> : g.state === 'error' ? <span style={{ color: RED }}>· could not reopen, do it in Breezeway</span> : <button onClick={() => reopen(g.taskId)} disabled={g.state === 'busy'} className="font-semibold underline">Undo</button>}</li>)}</ul> : null}
       {failed.length ? <ul className="basis-full text-[12px]" style={{ color: RED }}>{failed.slice(0, 5).map(f => <li key={f.taskId}>{f.name}: {f.reason}</li>)}</ul> : null}
     </section>)
 }
