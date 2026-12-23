@@ -23,7 +23,7 @@ import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type Re
 import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames, hideInRows, guestFirstOnly } from './field-run-rules'
 import { getSetting } from '@/lib/app-settings'
 import { marketOf } from '@/lib/segments'
-import { guestsToKnow, guestTags, isGuestToKnow, type GuestFlag } from './guests'
+import { guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
 export type FieldMarket = 'Miami' | 'Broward'
@@ -33,7 +33,8 @@ export type Built = { subject: string; html: string; words: number; counts: Reco
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const first = (n: string) => str(n).trim().split(/\s+/)[0] || ''
-const isDone = (s: any) => /complet|finish|close|approv|done/i.test(str(s))
+// A task deleted or cancelled in Breezeway is not pending either (12-23: a deleted review walk still showed, under a past name).
+const isDone = (s: any) => /complet|finish|close|approv|done|delet|cancel/i.test(str(s))
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').trim().split(/\s+/).length
 const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
 
@@ -167,21 +168,52 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const reviewInsp = recentReviewWalks((reviewRes as any[]).filter(i => i.market === market && !isDone(i.status))
     .filter(i => !autoInsp.some(a => str(a.unit_name) === i.unit_name && /review|★/i.test(str(a.reason)))), today, 14, 5)
   const boardInsp = other.filter(o => o.dept !== 'maintenance' && /^(inspec|unit check|quality|walk-?through)|inspecci[oó]n de llegada|arrival inspection|post clean inspection/i.test(o.task.trim()) && o.state !== 'done')
-  const inspLines: Line[] = []
+  // INSPECTIONS ONLY, TODAY vs UPCOMING (Jon 2026-12-23: "really all we want is to know what units need to be checked or
+  // inspected ... today and then let's keep upcoming ones as well but make it clear that those are in the future").
+  // Each line carries its date; today's go in "Check or inspect — today", the rest (dated, calm) in "Upcoming".
+  // No guest status words (VIP / big / owner): an arrival inspection is just ARRIVAL.
+  const inspDated: (Line & { when: string })[] = []
   const seenInsp = new Set<string>()
+  const assigned = (a: any[] | undefined) => a?.length ? `${t('With')} ${a.map(first).map(esc).join(', ')}` : `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>`
+  // One unit, one day, one line: a review walk and an arrival inspection on the same unit share it (both pills).
+  const autoKey = (i: any) => str(i.listing_id) + '|' + (str(i.check_in).slice(0, 10) <= today ? today : str(i.check_in).slice(0, 10))
+  const autoReviewPill = new Map<string, string>()
+  for (const i of autoInsp) if (/review|★/i.test(str(i.reason)) && autoInsp.some(a => a !== i && autoKey(a) === autoKey(i) && !/review|★/i.test(str(a.reason)))) autoReviewPill.set(autoKey(i), str(i.reason))
   for (const i of autoInsp) {
-    const lid = str(i.listing_id); seenInsp.add(lid + '|arrival')
+    if (autoReviewPill.has(autoKey(i)) && /review|★/i.test(str(i.reason))) { seenInsp.add(str(i.listing_id) + '|review'); continue }
+    const lid = str(i.listing_id)
     const reason = str(i.reason)
-    const kind = /owner/i.test(reason) ? pill('OWNER', 'blue') : /big|vip|long/i.test(reason) ? pill(pick('VIP ARRIVAL', 'LLEGADA VIP'), 'amber') : /review|★/i.test(reason) ? pill(pick('BAD REVIEW', 'MALA RESEÑA'), 'red') : pill(pick('ARRIVAL', 'LLEGADA'), 'blue')
-    inspLines.push({ tone: str(i.check_in) <= today ? 'red' : 'amber', html: `${kind} <b>${esc(unitShort(str(i.unit_name)))}</b> · ${tx(esc(reason))} · ${esc(first(i.guest_name))} ${t('lands')} ${str(i.check_in) <= today ? landsAt(lid) : esc(day(str(i.check_in)))}`, sub: (i.assignees?.length ? `${t('With')} ${i.assignees.map(first).map(esc).join(', ')}` : `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>`) + (/progress|start/i.test(str(i.status)) ? ` · ${t('in progress')}` : ` · ${pick('open', 'pendiente')}`) })
+    const isReview = /review|★/i.test(reason)
+    seenInsp.add(lid + (isReview ? '|review' : '|arrival'))
+    const when = str(i.check_in).slice(0, 10) <= today ? today : str(i.check_in).slice(0, 10)
+    // Upcoming lines are calm: grey pills, no red.
+    const alsoReview = autoReviewPill.get(autoKey(i))
+    const kind = isReview ? pill(pick('BAD REVIEW', 'MALA RESEÑA'), when === today ? 'red' : 'grey') : pill(pick('ARRIVAL', 'LLEGADA'), when === today ? 'blue' : 'grey')
+      + (alsoReview ? ' ' + pill(pick('BAD REVIEW', 'MALA RESEÑA'), when === today ? 'red' : 'grey') : '')
+    inspDated.push({ when, tone: when === today ? 'red' : 'none', html: `${kind} <b>${esc(unitShort(str(i.unit_name)))}</b>${isReview ? ' · ' + tx(esc(reason)) : alsoReview ? ' · ' + tx(esc(alsoReview)) : ''} · ${when === today ? `${pick('guest lands', 'el huésped llega')} ${landsAt(lid)}` : pick('walk it before the guest lands', 'revísala antes de que llegue el huésped')}`, sub: assigned(i.assignees) + (/progress|start/i.test(str(i.status)) ? ` · ${t('in progress')}` : ` · ${pick('open', 'pendiente')}`) })
   }
   for (const i of reviewInsp) {
-    inspLines.push({ tone: i.check_in <= today ? 'red' : 'amber', html: `${pill(pick('BAD REVIEW', 'MALA RESEÑA'), 'red')} <b>${esc(unitShort(i.unit_name))}</b> · ${tx(esc(i.reason))} · ${i.check_in <= today ? pick('unit is empty — walk it today', 'la unidad está vacía — revísala hoy') : pick('on the checkout', 'en la salida') + ' ' + esc(day(i.check_in))}`, sub: (i.assignees?.length ? `${t('With')} ${i.assignees.map(first).map(esc).join(', ')}` : `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>`) + ` · ${pick('open', 'pendiente')}` })
+    seenInsp.add(i.unit_name + '|reviewUnit')
+    const when = i.check_in <= today ? today : i.check_in
+    inspDated.push({ when, tone: when === today ? 'red' : 'none', html: `${pill(pick('BAD REVIEW', 'MALA RESEÑA'), when === today ? 'red' : 'grey')} <b>${esc(unitShort(i.unit_name))}</b> · ${tx(esc(i.reason))} · ${when === today ? (arrivals.some(a => str(a.unit) === i.unit_name) ? pick('guest lands today — walk it after the clean', 'el huésped llega hoy — revísala después de la limpieza') : pick('unit is empty — walk it today', 'la unidad está vacía — revísala hoy')) : pick('walk it on the checkout', 'revísala en la salida')}`, sub: assigned(i.assignees) + ` · ${pick('open', 'pendiente')}` })
   }
   for (const o of boardInsp) {
     if (seenInsp.has(o.lid + '|arrival') && /llegada|arrival/i.test(o.task)) continue
-    inspLines.push({ tone: 'none', html: `${pill(pick('INSPECTION', 'INSPECCIÓN'), 'grey')} <b>${esc(unitShort(o.unit))}</b> · ${esc(cleanTitle(o.task, lang))}`, sub: `${/UNASSIGNED/.test(o.assignee) ? `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>` : t('With') + ' ' + esc(personName(first(shown([o.lead || o.assignee.split(',')[0].trim()])[0] || '')))}${o.state === 'running' ? ' · ' + t('in progress') : ''}` })
+    if ((seenInsp.has(o.lid + '|review') || seenInsp.has(o.unit + '|reviewUnit')) && /^quality|rese[nñ]a|review/i.test(o.task.trim())) continue
+    inspDated.push({ when: today, tone: 'none', html: `${pill(pick('INSPECTION', 'INSPECCIÓN'), 'grey')} <b>${esc(unitShort(o.unit))}</b> · ${esc(cleanTitle(o.task, lang))}`, sub: `${/UNASSIGNED/.test(o.assignee) ? `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>` : t('With') + ' ' + esc(personName(first(shown([o.lead || o.assignee.split(',')[0].trim()])[0] || '')))}${o.state === 'running' ? ' · ' + t('in progress') : ''}` })
   }
+  // CHECK (kept from the old guests section): a priority arrival at risk today with no inspection on the board.
+  for (const a of arrivals) {
+    const lid = str(a.listingId), f = flags[lid]
+    if (!f?.atRisk || autoInsp.some(i => str(i.listing_id) === lid) || seenInsp.has(lid + '|check')) continue
+    if (noSvc && skipsInspectionsIn(noSvc, str(a.unit))) continue
+    if (boardInsp.some(o => o.lid === lid)) continue
+    seenInsp.add(lid + '|check')
+    inspDated.push({ when: today, tone: 'red', html: `${pill(pick('CHECK', 'REVISAR'), 'red')} <b>${esc(unitShort(str(a.unit)))}</b> · ${tx(esc(str(f.risk || '')))} · ${pick('guest lands', 'el huésped llega')} ${landsAt(lid)} · ${pick('walk it before 3pm', 'revísala antes de las 3pm')}`, sub: `<span style="${T.red}">${t('Not assigned — pick it up.')}</span>` })
+  }
+  const inspLines: Line[] = inspDated.filter(l => l.when === today).map(({ when: _w, ...l }) => l)
+  const inspAhead: Line[] = inspDated.filter(l => l.when > today).sort((x, y) => x.when.localeCompare(y.when))
+    .map(({ when, ...l }) => ({ ...l, html: `<b>${esc(day(when))}</b> · ${l.html}` }))
 
   // What is due TODAY (Team Briefs audit 2026-12-10: "17 inspections pending", mostly old bad-review walks; nobody acts on 17).
   // ONE NUMBER (review 2026-12-11: the headline said 4, the section said 10). The headline counts the section.
@@ -251,13 +283,6 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const due = briefDeliveries(((lf || []) as any[]).filter(x => str(x.market) === market || (market === 'Broward' && str(x.market) === 'North')), today)
     if (due.length) P(pick('LOST & FOUND', 'OBJETOS PERDIDOS'), 'blue', `<b>${due.length}</b> ${due.length === 1 ? pick('paid package to ship by Tuesday', 'paquete pagado para enviar el martes') : pick('paid packages to ship by Tuesday', 'paquetes pagados para enviar el martes')} — ${due.slice(0, 4).map(x => esc(unitShort(str(x.unit))) + ' · ' + esc(safeItem(str(x.item)))).join(', ')}`, pick('The delivery task is in Breezeway; add the tracking number in Lighthouse.', 'La tarea de entrega está en Breezeway; agrega el número de rastreo en Lighthouse.'))
   } catch { /* the brief never fails over this line */ }
-  // VIPs, owners and inspections have their own sections below; the priorities are what is broken.
-  const inspSub = (lid: string, unit: string) => {
-    const insp = autoInsp.find(i => str(i.listing_id) === lid)
-    if (insp) return `${pick('Pre-arrival inspection', 'Inspección previa')}: ${insp.assignees?.length ? esc(insp.assignees.map(first).join(', ')) : `<span style="${T.red}">${pick('not assigned', 'sin asignar')}</span>`} · ${/progress|start/i.test(str(insp.status)) ? t('in progress') : pick('open', 'pendiente')}`
-    return (noSvc && skipsInspectionsIn(noSvc, unit)) ? '' : pick('Walk it before 3pm — no inspection is on the board.', 'Revísala antes de las 3pm — no hay inspección en el tablero.')
-  }
-  const guests = guestsToKnow({ arrivals, flags, ownerStays, forward: ((d as any).forward || []) as any[], today, pick, niceDay: day, subFor: inspSub })
   const prioNumbered: Line[] = prio.map((l, i) => ({ ...l, html: `<span style="display:inline-block;min-width:18px;font-weight:700;color:${A.ink}">${i + 1}</span> ${l.html}` }))
 
   // ---- DEPARTURE CLEANS — BY CLEANER (Jon, 2026-10-05: "organize by cleaner so that it's just
@@ -275,7 +300,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     return `<tr>
       <td style="padding:5px 4px 5px 0;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;width:22px;text-align:center">${n != null ? `<span style="display:inline-block;min-width:18px;padding:1px 4px;border-radius:9px;color:${c.sameDayArrival ? '#B42318' : '#6D7480'};font-weight:700;font-size:11px">${n}</span>` : ''}</td>
       <td style="padding:5px 6px;font-size:13px;border-top:1px solid #E6E1D6;vertical-align:top"><b>${esc(unitShort(c.unit))}</b>${extensionLids.has(str(c.lid)) ? ' ' + pill(pick('EXTENSION?', '¿EXTENSIÓN?'), 'amber') : ''}${stayUntil[str(c.lid)] ? ` <span style="${T.amber};font-size:11.5px">· ${inHouseNote(str(c.lid))}</span>` : ''}${extra.length ? ` <span style="${T.muted};font-size:11.5px">· ${pick('with', 'con')} ${esc(extra.join(', '))}</span>` : ''}</td>
-      <td style="padding:5px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;white-space:nowrap">${c.sameDayArrival ? pill(isDefaultCheckIn(timeOf(c.lid)) ? pick('lands today', 'llega hoy') : `${pick('lands', 'llega')} ${timeOf(c.lid)}`, 'red') + (isVip(c.lid) ? ' ' + vipWhy(c.lid) : '') : `<span style="${T.faint}">—</span>`}</td>
+      <td style="padding:5px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;white-space:nowrap">${c.sameDayArrival ? pill(isDefaultCheckIn(timeOf(c.lid)) ? pick('lands today', 'llega hoy') : `${pick('lands', 'llega')} ${timeOf(c.lid)}`, 'red')  : `<span style="${T.faint}">—</span>`}</td>
       <td style="padding:5px 0 5px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;text-align:right;white-space:nowrap">${stateOf(c)}</td>
     </tr>${note ? `<tr><td></td><td colspan="3" style="padding:0 0 6px 6px;font-size:11.5px;line-height:1.4;color:#0A175F">📝 ${esc(note)}</td></tr>` : ''}`
   }
@@ -350,7 +375,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     ].join('') },
     { at: firstOut.replace(/\s*([AP])M/i, (_m, p) => p.toLowerCase() + 'm'), do: `${departures.length} ${pick('checkouts', 'salidas')} — ${pick('strips and linen into the same-day units first; call any guest still inside at', 'sábanas y ropa primero a las unidades del mismo día; llamar a cualquier huésped que siga dentro a las')} ${esc(firstOut)}.` },
     ...(sameDay.length ? [{ at: pick('by 1:30', 'antes 1:30'), do: `${pick('Same-day turns finished', 'Cambios del mismo día terminados')} (${sameDay.length}) ${pick('so there is time to inspect before the guest lands', 'para poder inspeccionar antes de que llegue el huésped')}.` }] : []),
-    { at: '2:00', do: `${supervisor ? esc(first(supervisor)) + ' ' : ''}${pick('inspects every same-day turn', 'inspecciona cada cambio del mismo día')}${inspToday ? ` · ${pick('clears today’s inspections', 'cierra las inspecciones de hoy')} (${inspToday})` : ''}${vipArr.length ? ` · ${pick('VIP units walked personally', 'las unidades VIP revisadas en persona')}: ${vipArr.map(a => esc(unitShort(str(a.unit)))).join(', ')}` : ''}.` },
+    { at: '2:00', do: `${supervisor ? esc(first(supervisor)) + ' ' : ''}${pick('inspects every same-day turn', 'inspecciona cada cambio del mismo día')}${inspToday ? ` · ${pick('clears today’s inspections', 'cierra las inspecciones de hoy')} (${inspToday})` : ''}.` },
     { at: '3:30', do: `${pick('Arrival check', 'Revisión de llegadas')}: ${arrivals.length} ${pick('arriving', 'llegan')}${walkIns.length ? ` · ${walkIns.length} ${pick('walk-in', 'de último minuto')}` : ''} — ${pick('doors, codes, AC on, welcome note', 'puertas, códigos, AC encendido, nota de bienvenida')}.` },
     { at: '4:00', do: pick('Doors open. Anything not ready → Karla before the guest calls us. Close every clean in Breezeway before you leave.', 'Abren las puertas. Lo que no esté listo → Karla antes de que el huésped nos llame. Cerrar cada limpieza en Breezeway antes de irse.') },
   ]
@@ -368,7 +393,6 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     toAssign.length ? `<b style="${T.red}">${toAssign.length} ${pick('unassigned', 'sin asignar')}</b>` : `<span style="${T.green}">${pick('all assigned', 'todas asignadas')}</span>`,
     toConfirm.length ? `<b style="${T.amber}">${toConfirm.length} ${pick('to confirm', 'por confirmar')}</b>` : '',
     extensionLids.size ? `<b style="${T.amber}">${extensionLids.size} ${pick('EXTENSION?', '¿EXTENSIÓN?')}</b>` : '',
-    vipArr.length ? `<b style="${T.amber}">${vipArr.length} VIP</b>` : '',
     glitches.length ? `<span style="${T.amber}">${glitches.length} ${pick('open issue', 'problema abierto')}${glitches.length === 1 ? '' : 's'}</span>` : '',
   ].filter(Boolean).join(' · ')
   const head = counts + (flagLine ? `<br><span style="font-size:15px">${flagLine}</span>` : '')
@@ -389,10 +413,9 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     { html: headline(A, head, links) },
     { html: recapHtml, optional: true },
     { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) },
-    { html: guests.todayLines.length ? section(pick('VIPs, big bookings and owners — today', 'VIP, reservas grandes y propietarios — hoy'), guests.todayLines, { cap: 8, accent: A }) : '', optional: true },
-    { html: guests.aheadLines.length ? section(pick(`Coming up — next ${(d as any).lookaheadDays || 7} days`, `Próximos ${(d as any).lookaheadDays || 7} días`), guests.aheadLines, { cap: 6, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: block(pick('Departure cleans — by cleaner, same-day turns first', 'Limpiezas de salida — por persona, primero los del mismo día'), cleansTable, A, cleans.length) },
-    { html: inspLines.length ? section(pick('Inspections — pending', 'Inspecciones — pendientes'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
+    { html: inspLines.length ? section(pick('Check or inspect — today', 'Revisar o inspeccionar — hoy'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
+    { html: inspAhead.length ? section(pick('Upcoming inspections — not today', 'Próximas inspecciones — no son hoy'), inspAhead, { cap: 6, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: otherBlocks.length ? block(pick('Supervisor tasks', 'Tareas de supervisión'), otherBlocks.join(''), A) : '', optional: true },
     // SCORECARDS (Jon, 2026-11-20): a link in the footer only. The Field Runs were just cut down at his request, so nothing else is added.
     { html: footer(pick('All arrivals and the maintenance board are on the live board. Confirm access before entering any unit.', 'Todas las llegadas y el mantenimiento están en el tablero en vivo. Confirme acceso antes de entrar a una unidad.') + `<br><a href="${APP_URL}/scoreboard?team=housekeeping" style="color:#6D7480">${pick('Scorecards', 'Marcadores')}</a><br>` + pick('Field Run · every morning at 7', 'Ruta del día · cada mañana a las 7')) },
