@@ -7,7 +7,7 @@
 // failure.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BUCKETS, BUCKET_LABEL, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems, draftTimePassed, deskView, WORTH_MAX, type DeskView,
+  BUCKETS, BUCKET_LABEL, KIND_LABEL, STATUS_LABEL, actLine, differLine, fieldWord, yesLine, sortItems, draftTimePassed, deskView, groupKey, WORTH_MAX, type DeskView,
   type Item, type Version,
 } from '@/lib/gm-desk-rules'
 
@@ -87,7 +87,16 @@ export function GmDesk() {
     v.worth = [...v.worth].sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || ''))
     v.filed = [...v.filed, ...v.worth.slice(WORTH_MAX)]
     v.worth = v.worth.slice(0, WORTH_MAX)
-    return { v, why }
+    // Rows about the same thing (time card reviews) show as one; Done on it closes them all.
+    const group: Record<string, Item[]> = {}
+    const firstOf: Record<string, string> = {}
+    v.needs_you = sortItems(v.needs_you).filter(it => {
+      const k = groupKey(it.title)
+      if (!k) return true
+      if (!firstOf[k]) { firstOf[k] = it.id; group[it.id] = [it]; return true }
+      group[firstOf[k]].push(it); return false
+    })
+    return { v, why, group }
   }, [live])
   const shown = useMemo(() => (pile === 'worth' ? views.v.worth : sortItems(views.v[pile])), [views, pile])
   const others = useMemo(() => (pile === 'needs_you' ? (items || []).filter(it => !OPEN.has(it.status) && deskView(it).view === 'needs_you').slice(0, 50) : []), [items, pile])
@@ -168,7 +177,7 @@ export function GmDesk() {
           {shown.length && pile !== 'private' && pile !== 'filed' ? (
             <p className="gd-bulk">
               {picked ? <>
-                <button type="button" className="gd-main" disabled={closing || !picked.size} onClick={() => doneMany(shown.filter(x => picked.has(x.id)))}>{closing ? 'Closing…' : `Done, no reply (${picked.size})`}</button>
+                <button type="button" className="gd-main" disabled={closing || !picked.size} onClick={() => doneMany(shown.filter(x => picked.has(x.id)).flatMap(x => views.group[x.id] || [x]))}>{closing ? 'Closing…' : `Done, no reply (${picked.size})`}</button>
                 <button type="button" className="gd-text" onClick={() => setPicked(null)}>Cancel</button>
               </> : <>
                 <button type="button" className="gd-text" onClick={() => setPicked(new Set())}>Select</button>
@@ -182,7 +191,8 @@ export function GmDesk() {
             {pile === 'private' ? shown.map(it => (
               <div key={it.id} className="gd-prow"><span>{senderName(it.sender)} · {when(it.last_msg_at)}</span>{it.link ? <a className="gd-text" href={it.link} target="_blank" rel="noopener noreferrer">Open in Gmail</a> : null}</div>
             )) : shown.map(it => <Row key={it.id} it={it} why={views.why[it.id] || ''} on={openId === it.id} onOpen={() => setOpenId(it.id)}
-              picked={picked ? picked.has(it.id) : undefined} onPick={() => tick(it.id)} onDone={pile === 'filed' ? undefined : () => doneMany([it])} />)}
+              more={(views.group[it.id]?.length || 1) - 1}
+              picked={picked ? picked.has(it.id) : undefined} onPick={() => tick(it.id)} onDone={pile === 'filed' ? undefined : () => doneMany(views.group[it.id] || [it])} />)}
           </div>
           {others.length ? (
             <details className="gd-done"><summary>Handled ({others.length})</summary>
@@ -201,11 +211,11 @@ export function GmDesk() {
   )
 }
 
-function Row({ it, why, on, onOpen, picked, onPick, onDone }: { it: Item; why: string; on: boolean; onOpen: () => void; picked?: boolean; onPick?: () => void; onDone?: () => void }) {
+function Row({ it, why, on, onOpen, picked, onPick, onDone, more = 0 }: { it: Item; why: string; on: boolean; onOpen: () => void; picked?: boolean; onPick?: () => void; onDone?: () => void; more?: number }) {
   const lead = it.private ? 'Private email' : actLine(it)
   const due = it.due ? dayWord(it.due) : when(it.last_msg_at)
   const now = OPEN.has(it.status) && !!it.due && it.due <= todayET()
-  const sub = why || ((it.title !== lead && !it.private ? it.title + ' · ' : '') + fromLine(it))
+  const sub = (more ? `+${more} more like this · ` : '') + (why || ((it.title !== lead && !it.private ? it.title + ' · ' : '') + fromLine(it)))
   return (
     <div className="gd-row">
       {picked !== undefined ? <input type="checkbox" className="gd-tick" checked={picked} onChange={onPick} aria-label={'Select ' + it.title} /> : null}
@@ -478,7 +488,7 @@ function Style() {
 .gd .gd-row>button[aria-current]{background:var(--sand2)}
 .gd .gd-rdone{border:0;border-left:1px solid var(--sand2);border-radius:0;background:transparent;color:var(--navy);font-weight:600}
 .gd-r1{display:flex;justify-content:space-between;gap:12px;font-size:16px}
-.gd-r1 b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gd-r1 b{font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .gd-r1 em{flex:none;font-style:normal;font-size:14px;color:var(--soft)}
 .gd-r1 .gd-now{color:var(--navy);font-weight:700}
 .gd-r2{display:block;font-size:14px;color:var(--soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

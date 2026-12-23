@@ -267,7 +267,7 @@ export function mustSee(text: unknown): string {
   const t = str(text)
   if (isCodeMail(t)) return ''
   if (isAccessAlert(t)) return 'Access or security'
-  if (/\b(time[- ]off|pto request|leave request|approve (?:the )?time ?cards?|time ?cards? (?:to approve|need)|missing punch|purchase (?:request|approval)|approval (?:needed|required|request|waiting)|awaiting (?:your )?approval|needs your approval)/i.test(t)) return 'Approval waiting'
+  if (/\b(time[- ]off|pto request|leave request|approve (?:\w+ ){0,2}time ?cards?|time ?cards? (?:to approve|need)|missing punch|purchase (?:request|approval)|approval (?:needed|required|request|waiting)|awaiting (?:your )?approval|needs your approval)/i.test(t)) return 'Approval waiting'
   if (/\b(payment (?:failed|declined|unsuccessful)|card (?:was )?declined|declined (?:payment|charge)|past due|service (?:will be )?(?:suspended|interrupted|cut off|disconnected)|final notice|disconnection)/i.test(t)) return 'Payment problem'
   if (/\b(licen[cs]e|insurance|policy|permit|legal|court|lawsuit|subpoena|registration).{0,40}\b(expir|renew|deadline|due|lapse|cancel)|\boverdue (?:required )?training\b|\brequired training\b.{0,20}\boverdue/i.test(t)) return 'Deadline'
   return ''
@@ -279,24 +279,33 @@ export function isOwnSystemMail(title: unknown, sender: unknown): boolean {
   if (/\b(field run|daily digest|digest|daily route|housekeeping brief|bills watch|booking audit|game plan|morning brief|ops brief|nightly|recap|daily report|work[- ]activity report|time card approval|reservation audit)\b/i.test(t) && /stay-hospitality\.com|lighthouse|eve@|noreply|no-reply/i.test(str(sender))) return true
   return false
 }
+/** Our automations write from our own addresses (Jon's, Customer Care): reports, runs, digests, forms, notices.
+ *  Only used outside Needs you, so a real ask from our own address still shows. */
+export function isOwnAutomation(title: unknown, sender: unknown): boolean {
+  return /@stay-hospitality\.com\b/i.test(str(sender)) && /\b(report|eod|end of day|digest|run|morning email|distribution list|registration form|booking notice|arrivals|brief|recap|audit|summary)\b/i.test(str(title))
+}
 /** Kinds Jon said must not show (sec. 4): ads and the routine ops copies other desks own. */
 export function isNeverShow(title: unknown, what: unknown = ''): boolean {
   const t = str(title) + ' ' + str(what)
-  return /\b(webinar|newsletter|unsubscribe|% off|sale ends|limited time|promo|job alert|jobs? (?:for|matching) you|now hiring|building event|community event|market (?:report|dashboard|update)|delivered|out for delivery|shipped|your order|neighbou?rhood|nextdoor|cleaning (?:finished|completed|done)|late (?:to|for) (?:shift|work)|clocked in late|overtime (?:alert|notice)|guest message|new message from (?:a )?guest)\b/i.test(t)
+  return /\b(webinar|newsletter|unsubscribe|% off|sale ends|limited time|promo|job alert|jobs? (?:for|matching) you|now hiring|building event|community event|market (?:report|dashboard|update)|delivered|out for delivery|shipped|your order|neighbou?rhood|nextdoor|cleaning (?:finished|completed|done)|late (?:to|for) (?:shift|work)|clocked in late|overtime (?:alert|notice)|guest message|new message from (?:a )?guest|guest registration|registration form|booking notice|daily arrivals|front desk acknowledged)\b/i.test(t)
 }
 
 /** Where an item shows on the desk (display only; the stored pile is kept for the sorter and its checks). */
 export type DeskView = 'needs_you' | 'worth' | 'waiting' | 'filed' | 'private'
 export const WORTH_MAX = 7
 export const WORTH_DAYS = 3
-export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' | 'private' | 'last_msg_at' | 'kind'>, now: Date = new Date()): { view: DeskView; why: string } {
+export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' | 'private' | 'last_msg_at' | 'kind'> & Partial<Pick<Item, 'todo' | 'draft'>>, now: Date = new Date()): { view: DeskView; why: string } {
   if (it.private) return { view: 'private', why: '' }
   if (it.title === CODE_TITLE || isCodeMail(it.title)) return { view: 'filed', why: '' }
   if (isOwnSystemMail(it.title, it.sender)) return { view: 'filed', why: 'Our own system mail' }
+  if (it.bucket !== 'needs_you' && isOwnAutomation(it.title, it.sender)) return { view: 'filed', why: '' }
+  // Ready to close stays closed-looking, even for an alert (a failed payment Jon already paid).
+  if (it.bucket === 'close') return { view: 'filed', why: '' }
   const must = mustSee(it.title + ' ' + it.what)
   if (must) return { view: 'needs_you', why: must }
   if (isNeverShow(it.title, it.what) && it.bucket !== 'needs_you') return { view: 'filed', why: '' }
-  if (it.bucket === 'needs_you') return { view: 'needs_you', why: '' }
+  // Needs you with nothing to do and nothing drafted is worth a look, not an action.
+  if (it.bucket === 'needs_you') return !str(it.todo).trim() && !it.draft && it.kind === 'email' ? { view: 'worth', why: it.what } : { view: 'needs_you', why: '' }
   if (it.bucket === 'waiting') return { view: 'waiting', why: '' }
   if (it.bucket === 'look_into') {
     const age = now.getTime() - Date.parse(it.last_msg_at || '') 
@@ -305,6 +314,13 @@ export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' |
   }
   return { view: 'filed', why: '' }
 }
+/** Rows about the same thing show as one (Jon's time card reviews come as several mails). '' = no group. */
+export function groupKey(title: unknown): string {
+  const t = str(title)
+  if (/\btime ?cards?\b|\btimecards\b|missing punch/i.test(t)) return 'Time cards'
+  return ''
+}
+
 /** Reopen a closed item only when the newest message is from a person, not a machine and not Jon himself. */
 export function reopensOn(lastFrom: unknown, mailbox: string): boolean {
   return !isMachineMail(lastFrom) && !addressesIn(lastFrom).includes(low(mailbox)) && addressesIn(lastFrom).length > 0
