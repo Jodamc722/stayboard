@@ -1,0 +1,29 @@
+# TEMPORARY, never merged: opens every team screen of the Spanish branch at phone size, in both languages, on this
+# machine only, against an empty stand-in database. No secrets, no real data, nothing deployed.
+name: Phone language test
+on: { push: { branches: [spanish-phone-test] } }
+permissions: { contents: read }
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: test-only
+      SUPABASE_SERVICE_ROLE_KEY: test-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - run: npx next build
+      - name: Test
+        run: |
+          node .lang-test/fake.mjs serve & 
+          npx next start -p 3000 > next.log 2>&1 &
+          sleep 6
+          node .lang-test/run.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: phone, path: "out/\nnext.log" }
