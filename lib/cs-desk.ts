@@ -146,12 +146,14 @@ async function names(): Promise<Record<string, string>> {
 }
 /** Customer care's Slack ids, from the @ccs group. Only their word confirms PTE. When Slack will not list the group, nobody
  *  counts and nothing is ever "confirmed"; the next read tries again. */
-let _ccs: Set<string> | null = null
+let _ccs: { ids: Set<string>; at: number } | null = null
 async function careTeam(): Promise<Set<string>> {
-  if (_ccs) return _ccs
+  // Read again every 30 minutes, so somebody taken out of the group stops counting.
+  if (_ccs && Date.now() - _ccs.at < 30 * 60_000) return _ccs.ids
   const r = await slackGet('usergroups.users.list', { usergroup: CCS_SLACK_GROUP_ID })
   if (!r?.ok || !Array.isArray(r.users) || !r.users.length) return new Set()
-  return (_ccs = new Set<string>(r.users.map(str)))
+  _ccs = { ids: new Set<string>(r.users.map(str)), at: Date.now() }
+  return _ccs.ids
 }
 /** The whole thread, oldest first. Null when Slack would not give it: with half the story the agent does not decide. */
 async function readThread(channel: string, ts: string, unit?: string | null): Promise<Line[] | null> {
