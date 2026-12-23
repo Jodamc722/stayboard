@@ -189,6 +189,7 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
 }
 
 function Audit({ d }: any) {
+  const canEdit = !!d?.canEdit
   const rows: any[] = d.rows || []
   const [only, setOnly] = useState(true)
   const counts: Record<string, number> = {}
@@ -213,7 +214,7 @@ function Audit({ d }: any) {
                 <td className="px-3 py-2 text-muted">{r.unit}</td>
                 <td className="px-3 py-2 text-muted whitespace-nowrap">{day(r.checkIn)}</td>
                 <td className="px-3 py-2 text-muted">{r.splitBy || '—'}</td>
-                <td className="px-3 py-2">{r.ok ? <Tag tone="emerald">OK</Tag> : <div className="space-y-0.5">{r.issues.map((i: any, n: number) => <div key={n} className="text-[12.5px]"><Tag tone={i.kind === 'unpaid' || i.kind === 'no_fee' ? 'slate' : 'rose'}>{AUDIT_LABEL[i.kind] || i.kind}</Tag> <span className="text-ink">{i.text}</span></div>)}{r.issues.some((i: any) => i.kind === 'revfee' || i.kind === 'cleaning') ? <RepairDry id={r.id} /> : null}</div>}</td>
+                <td className="px-3 py-2">{r.ok ? <Tag tone="emerald">OK</Tag> : <div className="space-y-0.5">{r.issues.map((i: any, n: number) => <div key={n} className="text-[12.5px]"><Tag tone={i.kind === 'unpaid' || i.kind === 'no_fee' ? 'slate' : 'rose'}>{AUDIT_LABEL[i.kind] || i.kind}</Tag> <span className="text-ink">{i.text}</span></div>)}{r.issues.some((i: any) => i.kind === 'revfee' || i.kind === 'cleaning') ? <RepairDry id={r.id} canEdit={canEdit} /> : null}</div>}</td>
               </tr>))}</tbody>
           </table>
         </div>
@@ -223,8 +224,17 @@ function Audit({ d }: any) {
 }
 
 /** Dry run only: what would bring this split folio to the net rule, read live from Guesty. Changes nothing. */
-function RepairDry({ id }: { id: string }) {
+function RepairDry({ id, canEdit }: { id: string; canEdit?: boolean }) {
   const [st, setSt] = useState<{ busy: boolean; r: any | null }>({ busy: false, r: null })
+  const [arm, setArm] = useState(false)
+  const [done, setDone] = useState<any | null>(null)
+  const apply = async () => {
+    if (!arm) { setArm(true); return }
+    setArm(false); setSt(x => ({ ...x, busy: true }))
+    try { const r = await fetch('/api/expedia-split', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ op: 'repair', id, fingerprint: st.r?.plan?.fingerprint }) }).then(x => x.json()); setDone(r) }
+    catch { setDone({ ok: false, reason: 'could not reach Lighthouse' }) }
+    setSt(x => ({ ...x, busy: false }))
+  }
   const run = async () => {
     setSt({ busy: true, r: null })
     try { const r = await fetch('/api/expedia-split?view=repair&id=' + encodeURIComponent(id)).then(x => x.json()); setSt({ busy: false, r }) }
@@ -240,6 +250,8 @@ function RepairDry({ id }: { id: string }) {
           <div className="text-muted">Net {money(p.net)} · Revenue Fee {money(p.revenueFee)} · Cleaning fee {money(p.cleaning)} · total after {money(p.totalAfter)} = paid {money(p.totalPaid)}</div>
           <ul className="mt-0.5">{p.changes.map((c: any, i: number) => <li key={i}>{c.line} <span className="text-muted">({c.origin.toLowerCase()})</span> {money(c.now)} → {money(c.target)}</li>)}</ul>
           <div className="text-muted">Dry run: nothing was changed in Guesty.</div>
+          {canEdit && r.liveAllowed && !done ? <button onClick={apply} disabled={st.busy} className="mt-1 rounded-lg bg-brand-700 text-white px-2.5 py-1 text-[12px] font-semibold disabled:opacity-50">{arm ? 'Click again to write these changes in Guesty' : 'Apply repair in Guesty'}</button> : null}
+          {done ? <div className={'mt-1 ' + (done.ok ? 'text-emerald-800' : 'text-rose-800')}>{done.ok ? 'Repaired and read back: on the net rule, balance ' + money(done.folio?.balanceDue) + '.' : 'Not finished (' + (done.status || 'error') + '): ' + (done.reason || done.error)}</div> : null}
         </>}
       </div> : null}
     </div>

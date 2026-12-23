@@ -482,7 +482,7 @@ export function auditSplit(r: AuditInput, s: SplitSettings): AuditRow {
 
 // ─── REPAIR: AN ALREADY-SPLIT FOLIO TO THE NET RULE (DRY RUN) ──────────────────────────────────────
 
-export type RepairChange = { line: string; lineId: string; origin: string; now: number; target: number; delta: number; body: any }
+export type RepairChange = { line: string; lineId: string; origin: string; tax: boolean; now: number; target: number; delta: number; body: any }
 export type RepairPlan = {
   ok: true; id: string; code: string; checkIn: string
   service: number; net: number; revenueFee: number; cleaning: number
@@ -490,7 +490,15 @@ export type RepairPlan = {
   changes: RepairChange[]
   /** True when the folio already matches the net rule: nothing to change. */
   clean: boolean
+  /** Changes when the folio or the settings change: the live repair refuses on a mismatch. */
+  fingerprint: string
 }
+
+/**
+ * The ONLY bookings the live repair may write (Jon, 2026-12-23, on EXP-2602041069-84ZI0: "Go ahead and adjust this
+ * folio"). Widening this list is a code change with its own review and Jon's yes.
+ */
+export const REPAIR_ALLOW: readonly string[] = ['6af72410c0a0418b5d726e5c']
 
 /**
  * What it takes to bring a folio that is ALREADY split (by anyone, e.g. on the old gross rule) to the net rule:
@@ -528,7 +536,7 @@ export function planRepair(r: SplitInput, s: SplitSettings): RepairPlan | Refusa
   const changes: RepairChange[] = []
   const want = (l: Line, target: number, why: string) => {
     const delta = cents(target - l.amount)
-    if (!same(delta, 0)) changes.push({ line: l.title, lineId: l.id, origin: l.origin, now: l.amount, target, delta, body: { path: ADJ_PATH, ...adj(l, delta, why) } })
+    if (!same(delta, 0)) changes.push({ line: l.title, lineId: l.id, origin: l.origin, tax: l.isTax, now: l.amount, target, delta, body: { path: ADJ_PATH, ...adj(l, delta, why) } })
   }
   want(rfs[0], ns.revenueFee, 'Revenue Fee to ' + s.revenuePct + '% of the net')
   want(cfs[0], ns.cleaning, 'Cleaning fee = Service - Revenue Fee')
@@ -540,7 +548,8 @@ export function planRepair(r: SplitInput, s: SplitSettings): RepairPlan | Refusa
   want(tt[0], ttTarget, 'Tourism Tax set so the folio equals what was paid')
   const totalAfter = cents(totalNow + changes.reduce((t, c) => t + c.delta, 0))
   if (!same(totalAfter, totalPaid)) return no('mismatch', 'the folio after would be $' + totalAfter.toFixed(2) + ', not the $' + totalPaid.toFixed(2) + ' paid')
-  return { ok: true, id: r.id, code: r.code, checkIn: r.checkIn, service, net, revenueFee: ns.revenueFee, cleaning: ns.cleaning, totalPaid, totalNow, totalAfter, changes, clean: changes.length === 0 }
+  return { ok: true, id: r.id, code: r.code, checkIn: r.checkIn, service, net, revenueFee: ns.revenueFee, cleaning: ns.cleaning, totalPaid, totalNow, totalAfter, changes, clean: changes.length === 0,
+    fingerprint: fp([r.id, lines.map(l => [l.id, l.title.toLowerCase(), l.normalType, l.origin, l.amount]), totalPaid, s.revenuePct]) }
 }
 
 /** Who made the split, read off the folio: the person Guesty logged on the Revenue Fee line. */
