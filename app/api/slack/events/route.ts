@@ -304,7 +304,7 @@ async function handle(body: any, ev: any, isRetry: boolean): Promise<NextRespons
   // here and tagging still works exactly as before.
   // DOOR-CODE NUDGE, DM half (Jon 2026-12-23): a code posted in an ops room earns its poster a private reminder.
   // Runs on every person message in those rooms (message.* events, or a tag), before any of Eve's own gating.
-  if (ev.type === 'message' || ev.type === 'app_mention') { const { maybeNudgeCodeReply } = await import('@/lib/eve/code-nudge'); await maybeNudgeCodeReply(ev) }
+  if ((ev.type === 'message' || ev.type === 'app_mention') && !isRetry) { const { maybeNudgeCodeReply } = await import('@/lib/eve/code-nudge'); await maybeNudgeCodeReply(ev) }
 
   let viaReply = false
   if (ev.type === 'message') {

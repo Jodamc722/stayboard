@@ -35,11 +35,13 @@ export function isCodeRequest(text: string): boolean {
 
 /** Looks like someone posted a code (Vic's spec 12-23). Never returns or keeps the digits. */
 export function looksLikeCodeReply(text: string, parentIsRequest: boolean): boolean {
+  // The person ASKING for a code is never the poster of one ("code for 2806 please"): Vic 12-23.
+  if (isCodeRequest(text)) return false
   let t = String(text || '').replace(/<[@#!][^>]*>/g, ' ')
   // Non-codes out first: times, money, dates, phone shapes (10+ digits), unit or room refs with no code word.
   t = t.replace(/\b\d{1,2}:\d{2}\b/g, ' ').replace(/\$\s?[\d,]+(?:\.\d+)?/g, ' ').replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ')
   t = t.replace(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, ' ').replace(/\d{10,}/g, ' ')
-  t = t.replace(/\b(?:room|unit|apt|habitaci[oó]n|unidad)\s*#?\s*\d+/gi, ' ')
+  t = t.replace(/\b(?:room|unit|apt|apartment|habitaci[oó]n|unidad|for|para|del?)\s*#?\s*\d+/gi, ' ')
   const runRe = /(?<!\d)(?:\d[\s-]?){3,7}\d(?!\d)\s*#?/g
   let m: RegExpExecArray | null
   while ((m = runRe.exec(t))) {
