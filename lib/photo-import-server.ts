@@ -97,7 +97,9 @@ export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awai
   /** scale any photo whose long edge is bigger down to this many px, as JPEG (full-size originals) */ longEdge?: number
   /** every photo must load, or nothing is written (a replace never leaves a short set) */ strict?: boolean }): Promise<PushOut> {
   const { listingId, u } = x
-  const pairs = x.own.map((v, i) => ({ url: imageUrl(v), caption: String(x.captions?.[i] || '') })).filter(p => p.url).slice(0, MAX_IMPORT) as { url: string; caption: string }[]
+  // A sibling's building photo (agent op, checked by the runner) is Guesty's own asset URL, which has no file extension.
+  const { guestyAsset } = await import('@/lib/agent-ops-rules')
+  const pairs = x.own.map((v, i) => ({ url: imageUrl(v) || guestyAsset(v), caption: String(x.captions?.[i] || '') })).filter(p => p.url).slice(0, MAX_IMPORT) as { url: string; caption: string }[]
   const own = pairs.map(p => p.url)
   if (!own.length) return { ok: false, status: 400, error: 'Pick at least one of the unit’s photos.' }
   const b = { amenity: x.amenity }
