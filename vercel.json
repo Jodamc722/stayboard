@@ -21,6 +21,10 @@
       "schedule": "20 10,11 * * *"
     },
     {
+      "path": "/api/cron/cs-desk",
+      "schedule": "3-48/15 * * * *"
+    },
+    {
       "path": "/api/cron/guest-agent",
       "schedule": "6-56/10 * * * *"
     },

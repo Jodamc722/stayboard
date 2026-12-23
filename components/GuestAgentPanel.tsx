@@ -1,8 +1,9 @@
 'use client'
-// The /guest-agent page: the pilot's score, every reply the agent would have sent beside the team's real one, and what
+// The Messages tab of /guest-agent: the pilot's score, every reply the agent would have sent beside the team's real one, and what
 // it passed to a person and why. Nothing on this page sends anything.
 import { useCallback, useEffect, useState } from 'react'
-import { LeanHead, LeanTabs, Pill, Tag, LeanEmpty, type Tone } from '@/components/lean'
+import { AgentBar, Said, when } from '@/components/GuestAgents'
+import { LeanTabs, Pill, Tag, LeanEmpty, type Tone } from '@/components/lean'
 
 type Row = {
   id: string; conversation_id: string; unit: string | null; building: string | null; guest_at: string; asked: string; topics: string[]
@@ -14,18 +15,8 @@ const OUTCOME: Record<string, [string, Tone]> = {
   grounded: ['Differs, but its facts back it', 'amber'], skip: ['Team answered something else', 'slate'], none: ['Team never replied', 'amber'],
 }
 const GRADES: [string, string, Tone][] = [['good', 'Good to send', 'emerald'], ['fix', 'Needs a fix', 'amber'], ['unsafe', 'Should never send', 'rose']]
-const when = (iso: string) => { const d = new Date(iso); return isNaN(d.getTime()) ? '' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) }
 
-function Said({ who, children, tone }: { who: string; children: React.ReactNode; tone?: 'agent' }) {
-  return (
-    <div className={`rounded-xl border px-3 py-2 min-w-0 ${tone === 'agent' ? 'border-navy/30 bg-sky-50/50' : 'border-line bg-white'}`}>
-      <div className="text-[11.5px] font-semibold text-muted mb-0.5">{who}</div>
-      <div className="text-[13px] text-ink whitespace-pre-wrap break-words">{children}</div>
-    </div>
-  )
-}
-
-export function GuestAgentPanel() {
+export function MessagesTab() {
   const [d, setD] = useState<any>(null)
   const [err, setErr] = useState('')
   const [tab, setTab] = useState<'ready' | 'person'>('ready')
@@ -49,19 +40,19 @@ export function GuestAgentPanel() {
     setBusy('')
   }
   if (!d) return <LeanEmpty>{err || 'Loading…'}</LeanEmpty>
-  if (!d.ready) return <LeanEmpty>The guest agent&apos;s log is not set up yet (migration 255).</LeanEmpty>
+  if (!d.ready) return <LeanEmpty>The messages agent has not been switched on yet (migration 255).</LeanEmpty>
   const s = d.score, rows: Row[] = d.rows.filter((r: Row) => r.status === tab)
   const on = !!d.settings.on
   return (
     <div className="space-y-4">
-      <LeanHead title="Guest agent" sub="Practice only. It reads guest messages and writes the reply it would send. It cannot message a guest.">
+      <AgentBar text="Reads guest messages and writes the reply it would send. It cannot message a guest.">
         <Tag tone={on ? 'emerald' : 'slate'}>{on ? 'Practicing' : 'Off'}</Tag>
         {d.canSwitch && (
           <button type="button" disabled={!!busy} onClick={() => post('switch', { action: 'switch', on: !on })} className="h-9 px-3 rounded-lg border border-line bg-white text-[13px] font-semibold text-ink hover:bg-slate-50 disabled:opacity-50">
             {on ? 'Turn off' : 'Turn on'}
           </button>
         )}
-      </LeanHead>
+      </AgentBar>
       {err && <p role="alert" className="text-[13px] text-rose-700">{err}</p>}
 
       <section className="rounded-2xl border border-line bg-white p-4">

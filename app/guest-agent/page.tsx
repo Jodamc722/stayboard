@@ -1,8 +1,8 @@
-// GUEST AGENT (Jon, 2026-12-23): what the guest message agent would have answered, beside what the team sent. Admins
-// until a role is given it. lib/guest-agent-rules says what it may and may not touch.
+// CUSTOMER SERVICE AGENTS (Jon, 2026-12-23): messages, coordination and the manager, in practice. What each would have
+// done beside what the team did. Admins until a role is given it. Rules: lib/guest-agent-rules, lib/cs-desk-rules.
 import { redirect } from 'next/navigation'
 import { Shell } from '@/components/Shell'
-import { GuestAgentPanel } from '@/components/GuestAgentPanel'
+import { GuestAgents } from '@/components/GuestAgents'
 import { getAccess } from '@/lib/access'
 import { atLeast } from '@/lib/features'
 
@@ -14,7 +14,7 @@ export default async function GuestAgentPage() {
   if (!atLeast(access.levels['guest-agent'], 'view')) redirect('/no-access')
   return (
     <Shell>
-      <GuestAgentPanel />
+      <GuestAgents />
     </Shell>
   )
 }

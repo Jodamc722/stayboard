@@ -114,7 +114,7 @@ export const FEATURES: Feature[] = [
   // suggestion, and its Flags and Denies nobody has overridden. Follows Claims until a role sets it (LEVEL_FALLBACK).
   { key: 'cs-review',     label: 'CS review',         path: '/cs-review', group: 'Guests' },
   // Guest agent (Jon, 2026-12-23): the guest message agent's practice log. No fallback on purpose: admins only until a role is given it.
-  { key: 'guest-agent',   label: 'Guest agent',       path: '/guest-agent', group: 'Guests' },
+  { key: 'guest-agent',   label: 'Customer service agents', path: '/guest-agent', group: 'Guests' },
   // Lost & Found (Jon, 2026-11-04): what housekeeping found in a unit, pulled from the Slack channel
   // or logged by hand; attach the stay, contact the guest, return / ship / donate.
   { key: 'lost-found',    label: 'Lost & Found',      path: '/lost-found', group: 'Guests' },

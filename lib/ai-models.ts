@@ -335,6 +335,9 @@ export const AI_TASKS: AiTask[] = [
   { key: 'guest-agent-judge', title: 'Guest agent — compared with the team', group: 'Background', def: 'haiku', background: true, inherit: 'practice-judge',
     what: 'Compares the reply it would have sent with the one the team did send: same, close or different.',
     matters: 'Produces the pilot score. Nothing reaches a person or a guest.' },
+  { key: 'cs-desk', title: 'Customer service coordinator', group: 'Guests', def: 'sonnet', background: true,
+    what: 'Reads one guest issue with its whole Slack thread and decides whether to stay quiet, answer, ask, assign, follow up or close, and writes the words.',
+    matters: 'Practice only: nothing is posted. Judgement and tone both matter, so keep it on a full-size model.' },
   // SHE PRACTISES ON REAL CASES (2026-12-03, lib/eve/practice.ts). Each night she privately answers
   // guest questions the team already answered, and a separate small call compares the two. Then the
   // lines waiting to be confirmed are checked against what the team actually sends
