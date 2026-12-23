@@ -249,6 +249,10 @@ export async function runRepair(id: string, fingerprint: string, by: string, res
   if (stops.length) {
     // RESUME (2026-12-23, 84ZI0): a person who has looked at the folio may resume a REPAIR that stopped. Only
     // repair stops qualify (never a split's); the fingerprint below still pins the folio they looked at.
+    // Never resume over a run that may still be live (Vic, PR 614): an in-flight marker younger than 3 minutes
+    // (maxDuration 120 s plus a margin) blocks.
+    const live = stops.find(e => /in flight/.test(e.reason || '') && Date.now() - Date.parse(e.at) < 180_000)
+    if (live) return finish('refused', 'a repair of this booking started at ' + live.at.slice(0, 16) + ' may still be running; wait 3 minutes and look again')
     if (!resume || stops.some(e => !/^repair/.test(e.reason || ''))) return finish('refused', 'an earlier change to this booking stopped (' + stops[0].at.slice(0, 16) + '); a person must check it in Guesty first')
     const ats = new Set(stops.map(e => e.at))
     const cur = await readLog()
