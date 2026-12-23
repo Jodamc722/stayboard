@@ -46,7 +46,7 @@ export const moreUrgent = (a: Bucket, b: Bucket): Bucket => (BUCKETS.indexOf(a) 
 
 export const STATUSES = ['open', 'ready', 'snoozed', 'given', 'done', 'no', 'failed'] as const
 export type Status = typeof STATUSES[number]
-export const STATUS_LABEL: Record<Status, string> = { open: 'Open', ready: 'Approved, ready to send', snoozed: 'Tomorrow', given: 'Others have it', done: 'Done', no: 'Dropped', failed: 'Failed' }
+export const STATUS_LABEL: Record<Status, string> = { open: 'Open', ready: 'Approved, not sent', snoozed: 'Tomorrow', given: 'Others have it', done: 'Done', no: 'Dropped', failed: 'Failed' }
 
 export type Draft = { to: string[]; cc: string[]; subject: string; body: string; at?: string }
 export type Audit = { bucket: Bucket; what: string; agreed: boolean } | null
@@ -252,13 +252,21 @@ export function chaseGroups(qs: Question[], today: string = etDay()): { who: str
   }
   return Array.from(by.entries()).map(([who, questions]) => ({ who, questions }))
 }
+/** "Pat Sample" is a person; "Building office", "Sample owner" or "HOA" is not, so they get "Hi," with no name. */
+const NOT_A_NAME = /\b(office|team|desk|management|manager|building|owner|owners|front|hoa|association|condo|company|inc|llc|staff|security|leasing|board|admin|support|vendor|someone|concierge|valet|maintenance|accounting|payables|the)\b/i
+export function greetName(who: string): string {
+  const w = str(who).trim()
+  if (!w || NOT_A_NAME.test(w) || w.includes('@')) return ''
+  const parts = w.split(/\s+/)
+  return parts.length <= 3 && parts.every(p => /^[A-ZÁÉÍÓÚÑ][a-záéíóúñ'’-]+$/.test(p)) ? parts[0] : ''
+}
 /** One follow-up per person, only their open questions, in Jon's voice. No facts are added, so nothing is invented. */
 export function chaseDraft(title: string, who: string, qs: Question[]): { subject: string; body: string } {
-  const first = who.split(/\s+/)[0]
+  const first = greetName(who)
   const lines = qs.map(q => '- ' + q.q).join('\n')
   return {
     subject: 'Following up: ' + title.slice(0, 120),
-    body: 'Hi ' + first + ',\n\nFollowing up on ' + title.slice(0, 120) + '. ' + (qs.length === 1 ? 'I still need an answer to this:' : 'I still need answers to these:') + '\n\n' + lines + '\n\nThank you,\nJon',
+    body: (first ? 'Hi ' + first + ',' : 'Hi,') + '\n\nFollowing up on ' + title.slice(0, 120) + '. ' + (qs.length === 1 ? 'I still need an answer to this:' : 'I still need answers to these:') + '\n\n' + lines + '\n\nThank you,\nJon',
   }
 }
 /** "1 of 4 answered. Next follow-up: Dec 24" */
@@ -269,8 +277,42 @@ export function trackerLine(it: Pick<Item, 'questions' | 'due'>): string {
 }
 
 // ── Completed ────────────────────────────────────────────────────────────────────────────────────────────────────
-/** Statuses that finish an item and go in the Completed log. */
-export const FINISHED = new Set(['done', 'no', 'ready'])
+/** Statuses that finish an item and go in the Completed log. Approved is not finished: nothing has gone out yet, so it
+ *  stays on the desk as "Approved, not sent" until a send leaves a receipt (step 3). */
+export const FINISHED = new Set(['done', 'no'])
+/** The key of the follow-up draft for one person on one tracker (the day is added when it is made). */
+export const chaseKey = (trackerId: string, who: string) => 'chase:' + trackerId + ':' + (str(who).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'someone') + ':'
+/** The scheduled run follows up on a tracker when its day has come and a question is still open. */
+export const chaseDueNow = (it: Pick<Item, 'kind' | 'status' | 'due' | 'questions'>, today: string) =>
+  it.kind === 'tracker' && it.status === 'open' && !!it.due && it.due <= today && it.questions.some(q => !q.answer.trim())
+/** A follow-up draft Jon has not touched can be rewritten with the questions still open; one he edited is left alone. */
+export const chaseUntouched = (versionsByJon: number) => versionsByJon === 0
+
+// ── Agent jobs in Completed: say what ran and on which unit, from a few safe fields only (never message text) ──
+const OP_WORDS: Record<string, string> = {
+  guesty_listing_update: 'Listing text or amenities updated', guesty_listing_set: 'Listing settings changed', guesty_listing_create: 'Listing created',
+  guesty_listing_photos_reorder: 'Photos reordered', photo_import_push: 'Photos loaded', guesty_rooms_set: 'Beds and baths set', guesty_block_nights: 'Nights blocked',
+  guesty_price_adjust: 'Prices adjusted', guesty_reservation_create: 'Reservation added', bz_task: 'Breezeway task created', bz_task_close: 'Breezeway tasks closed',
+  bz_task_delete: 'Breezeway tasks deleted', bz_task_comment: 'Breezeway task comment', slack_post: 'Slack post', slack_update: 'Slack post edited', slack_delete: 'Slack post deleted',
+  slack_join: 'Joined a Slack channel', review_reply: 'Review answered', onboard_link_listing: 'Onboarding linked to a listing', onboard_record_create: 'Onboarding record created',
+  agreement_import: 'Agreement imported', guidebook_retag: 'Guidebook retagged', training_sync: 'Training synced', training_seed: 'Training set up', garden_member: 'Garden team member added',
+}
+const FIELD_WORDS: Record<string, string> = { title: 'title', summary: 'summary', space: 'the space', access: 'access', neighborhood: 'neighborhood', transit: 'getting around', notes: 'notes', houseRules: 'house rules', interactionWithGuests: 'guest contact', name: 'name', accommodates: 'sleeps', basePrice: 'base price', cleaningFee: 'cleaning fee', bedrooms: 'bedrooms', bathrooms: 'bathrooms', isListed: 'listed', active: 'active', calendarBlocked: 'calendar block' }
+export function opLine(op: string, args: any, unit: string): { title: string; outcome: string } {
+  const a = args && typeof args === 'object' ? args : {}
+  const words = OP_WORDS[op] || str(op).replace(/_/g, ' ')
+  const changed: string[] = []
+  if (a.set && typeof a.set === 'object') for (const k of Object.keys(a.set)) changed.push(FIELD_WORDS[k] || k)
+  if (a.patch && typeof a.patch === 'object') for (const k of Object.keys(a.patch)) changed.push(FIELD_WORDS[k] || k)
+  for (const k of ['accommodates', 'basePrice', 'cleaningFee', 'bedrooms', 'bathrooms', 'isListed', 'active', 'calendarBlocked']) if (k in a && !changed.includes(FIELD_WORDS[k])) changed.push(FIELD_WORDS[k])
+  if (Array.isArray(a.amenitiesAdd) && a.amenitiesAdd.length) changed.push(a.amenitiesAdd.length + ' amenit' + (a.amenitiesAdd.length === 1 ? 'y' : 'ies') + ' added')
+  if (Array.isArray(a.amenitiesRemove) && a.amenitiesRemove.length) changed.push(a.amenitiesRemove.length + ' removed')
+  if (Array.isArray(a.photos) && a.photos.length) changed.push(a.photos.length + ' photos')
+  if (Array.isArray(a.tasks) && a.tasks.length) changed.push(a.tasks.length + ' task' + (a.tasks.length === 1 ? '' : 's'))
+  if (op === 'guesty_block_nights' && validDay(a.from)) changed.push(str(a.from) + ' to ' + str(a.to).slice(0, 10))
+  const u = str(unit).trim().slice(0, 60)
+  return { title: words + (u ? ': ' + u : ''), outcome: (changed.length ? 'Changed ' + changed.slice(0, 6).join(', ') + '. ' : '') }
+}
 /** How it ended, in words, for the log. */
 export function finishLine(it: Pick<Item, 'kind' | 'questions' | 'draft'>, status: string): string {
   if (status === 'ready') return it.kind === 'bill' ? 'Approved for payables, not sent.' : it.kind === 'task' ? 'Approved, task not created yet.' : 'Approved, not sent (sending is off).'

@@ -5,7 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { withRouteReceipt } from '@/lib/automation-runs'
-import { deskState, sortMail } from '@/lib/gm-desk'
+import { chaseDue, deskState, sortMail } from '@/lib/gm-desk'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -16,7 +16,9 @@ async function run(req: NextRequest) {
   const st = await deskState()
   if (!st.on) return NextResponse.json({ ok: true, skipped: 'off' })
   const r = await sortMail({ by: 'cron' })
-  return NextResponse.json(r)
+  // Trackers whose follow-up day has come get their drafts (drafts only; sending stays off). Runs even if the mail run stopped.
+  const chased = await chaseDue().catch(() => ({ trackers: 0, drafts: 0, failed: true }))
+  return NextResponse.json({ ...r, chased })
 }
 const receipted = withRouteReceipt('gm-desk', run)
 export async function GET(req: NextRequest) { return receipted(req) }

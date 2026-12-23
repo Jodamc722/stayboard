@@ -60,7 +60,6 @@ export function GmDesk() {
   const [openId, setOpenId] = useState<string | null>(null)
   const [sorting, setSorting] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
-  const [asking, setAsking] = useState(false)
   const tt = useRef<any>(null)
   const say = (m: string, ms = 4000) => { clearTimeout(tt.current); setToast(m); tt.current = setTimeout(() => setToast(null), ms) }
 
@@ -160,11 +159,10 @@ export function GmDesk() {
       <p className="gd-sample">Practice mode. Nothing is sent, archived or labelled.{state?.lastRunAt ? ' Updated ' + when(state.lastRunAt) + '.' : ''}{state?.on ? ' Refreshes every 15 minutes.' : ''}{unread ? ' ' + unread + ' email' + (unread === 1 ? ' is' : 's are') + ' not read yet; they are read over the next refreshes.' : ''}{state && !state.granted ? ' Gmail read permission is off.' : ''}</p>
       {err ? <p className="gd-alert gd-bad" role="alert">{err} <button type="button" className="gd-text" onClick={load}>Try again</button></p> : null}
       <div className="gd-wrap">
-        <main className="gd-list">
+        <main className="gd-list"><div className="gd-lscroll">
           <div className="gd-head">
             <h2>{heading}</h2>
             <span className="gd-headbtns">
-              <button type="button" onClick={() => setAsking(true)} aria-label="New ask"><span className="gd-plus" aria-hidden>+</span><span className="gd-wide">New ask</span></button>
               <button type="button" onClick={sortNow} disabled={sorting}>{sorting ? 'Refreshing…' : 'Refresh'}</button>
             </span>
           </div>
@@ -205,6 +203,7 @@ export function GmDesk() {
               <div className="gd-rows">{others.map(it => <Row key={it.id} it={it} why="" on={openId === it.id} onOpen={() => setOpenId(it.id)} />)}</div>
             </details>
           ) : null}
+          </div>
           <ChatBox onMade={(it, line) => { replace(it); setToastOpen(it.id); setUndoIds(null); say(line, 12000) }} />
         </main>
         <section className="gd-item" aria-label="Selected item">
@@ -214,7 +213,6 @@ export function GmDesk() {
         </section>
       </div>
       {toast ? <div className="gd-toast" role="status"><span>{toast}</span>{undoIds?.length ? <button type="button" onClick={undoDone}>Undo</button> : null}{toastOpen && !undoIds?.length ? <button type="button" onClick={() => { const id = toastOpen; setToastOpen(null); setToast(null); const it = (items || []).find(x => x.id === id); if (it) go(deskView(it).view); setOpenId(id) }}>Open</button> : null}<button type="button" onClick={() => { setToast(null); setUndoIds(null) }}>OK</button></div> : null}
-      {asking ? <NewAsk onClose={() => setAsking(false)} onMade={it => { replace(it); go('needs_you'); setOpenId(it.id); setAsking(false); say('Drafted. Nothing happens until your Yes.') }} /> : null}
     </div>
   )
 }
@@ -321,7 +319,7 @@ function ItemPane({ item, onChange, onClose, say, onDone }: { item: Item; onChan
             {item.what ? <p style={{ marginTop: 6 }}>{item.what}</p> : null}
             {item.todo ? <p style={{ marginTop: 4 }} className="gd-meta">To do: {item.todo}</p> : null}
             {open && !item.private && (item.draft || item.kind === 'bill') ? <p className="gd-does">{yesLine(item)}</p> : null}
-            {!open ? <p className="gd-does">{STATUS_LABEL[item.status]}{item.status === 'ready' ? '. Not sent, because sending is off.' : ''}{item.reason ? ' · ' + item.reason : ''}</p> : null}
+            {!open ? <p className="gd-does">{STATUS_LABEL[item.status]}{item.status === 'ready' ? ', because sending is off.' : ''}{item.reason ? ' · ' + item.reason : ''}</p> : null}
           </div>
           {differ ? <p className="gd-alert">{differ}</p> : null}
 
@@ -608,32 +606,6 @@ function OwnPane({ item, onChange, onClose, say, onDone }: { item: Item; onChang
   )
 }
 
-function NewAsk({ onClose, onMade }: { onClose: () => void; onMade: (it: Item) => void }) {
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
-  const go = async () => {
-    if (!text.trim()) return
-    setBusy(true); setErr(null)
-    try {
-      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'new', text }) })
-      const j = await r.json().catch(() => ({}))
-      if (j?.ok && j.item) onMade(j.item); else setErr(j?.error || 'That did not work. Your words are kept.')
-    } finally { setBusy(false) }
-  }
-  return (
-    <div className="gd-modal" role="dialog" aria-modal="true" aria-label="New ask" onClick={e => { if (e.target === e.currentTarget) onClose() }}>
-      <div className="gd-dialog">
-        <h2>What do you need done?</h2>
-        <p>Say it the way you&rsquo;d text it. You&rsquo;ll see the draft before anything happens.</p>
-        <textarea value={text} onChange={e => setText(e.target.value)} aria-label="Your ask" placeholder="Email the owner and ask if the renewal is paid. I need it by Friday." autoFocus />
-        {err ? <p role="alert" className="gd-err">{err}</p> : null}
-        <div className="gd-go"><button type="button" className="gd-main" disabled={busy || !text.trim()} onClick={go}>{busy ? 'Drafting…' : 'Draft it'}</button><button type="button" onClick={onClose}>Cancel</button></div>
-      </div>
-    </div>
-  )
-}
-
 /** The desk's own styles, scoped under .gd (from the desk sample). */
 function Style() {
   return <style>{`
@@ -760,7 +732,7 @@ function Style() {
 .gd-wide{display:none}
 .gd-open .gd-list{display:none}.gd-open .gd-item{display:flex}
 @media(min-width:900px){
-.gd-wrap{height:calc(100vh - 230px);min-height:560px}.gd-list{flex:0 0 400px;overflow-y:auto}.gd-item{overflow:hidden}.gd-item,.gd-open .gd-item{display:flex}.gd-open .gd-list{display:block}
+.gd-wrap{height:calc(100vh - 230px);min-height:560px}.gd-list{flex:0 0 400px;overflow-y:auto}.gd-item{overflow:hidden}.gd-item,.gd-open .gd-item{display:flex}.gd-open .gd-list{display:flex}.gd-list{display:flex;flex-direction:column;overflow:hidden;padding-bottom:0}.gd-lscroll{flex:1;min-height:0;overflow-y:auto;padding-bottom:12px}.gd .gd-chat{position:static;margin-top:0;padding:10px 0 14px;border-top:1px solid var(--line)}
 .gd-back{visibility:hidden}.gd-scroll{padding:16px 32px 32px;overflow-y:auto;min-height:0}.gd-wide{display:inline;margin-left:6px}
 }
 `}</style>

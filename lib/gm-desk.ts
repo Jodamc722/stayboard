@@ -26,7 +26,7 @@ import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
   ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
-  CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
+  CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseUntouched, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 
@@ -99,11 +99,23 @@ async function logFinish(before: Item, after: Item, by: string) {
   if (before.status === after.status) return
   const sb = supabaseAdmin()
   if (FINISHED.has(before.status)) check(await sb.from('gm_desk_log').update({ undone_at: nowIso() }).eq('item_id', after.id).is('undone_at', null))
+  if (after.kind === 'tracker' && FINISHED.has(after.status)) await dropChaseDrafts(after.id, after.status === 'done' && after.questions.every(q => !!q.answer.trim()) ? 'Every question was answered.' : 'The tracker was closed.')
   if (FINISHED.has(after.status)) {
     check(await sb.from('gm_desk_log').insert({
       item_id: after.id, kind: after.kind, title: after.private ? 'Private email' : after.title.slice(0, 200), outcome: finishLine(after, after.status),
       by: by.replace(/ \(undo\)$/, ''), receipt: after.private ? [] : after.receipt.slice(-5),
     }))
+  }
+}
+
+/** A tracker that closes drops its follow-up drafts still waiting (each keeps a version, so it can be brought back). */
+async function dropChaseDrafts(trackerId: string, why: string) {
+  const sb = supabaseAdmin()
+  const { data } = check(await sb.from('gm_desk_items').select('id,status,reason,receipt').like('source_key', 'chase:' + trackerId + ':%').in('status', ['open', 'snoozed', 'failed']))
+  for (const r of (data || []) as any[]) {
+    const receipt = [...(Array.isArray(r.receipt) ? r.receipt : []), { at: nowIso(), by: 'Claude', what: 'dropped: ' + why }].slice(-50)
+    const u = check(await sb.from('gm_desk_items').update({ status: 'no', reason: why, receipt, updated_at: nowIso() }).eq('id', r.id).eq('status', r.status).select('id'))
+    if ((u.data || []).length) check(await sb.from('gm_desk_versions').insert({ item_id: r.id, by: 'Claude', changes: [{ field: 'status', before: r.status, after: 'no' }, { field: 'reason', before: str(r.reason), after: why }] }))
   }
 }
 
@@ -246,7 +258,7 @@ export async function chatAsk(text: string, by: string): Promise<{ ok: true; ite
  * today. Drafts are ordinary desk items Jon edits and says yes to; sending stays off, so they go no further. The
  * tracker's next follow-up moves on by its every-N-days (working days only when set).
  */
-export async function chaseTracker(id: string, by: string): Promise<{ ok: true; item: Item; drafts: Item[] } | { ok: false; why: string; item?: Item }> {
+export async function chaseTracker(id: string, by: string): Promise<{ ok: true; item: Item; drafts: Item[]; kept?: Item[] } | { ok: false; why: string; item?: Item }> {
   const it = await itemById(id)
   if (!it || it.kind !== 'tracker') return { ok: false, why: 'That tracker is gone.' }
   if (it.status !== 'open') return { ok: false, why: 'This tracker is closed.' }
@@ -255,10 +267,25 @@ export async function chaseTracker(id: string, by: string): Promise<{ ok: true; 
   if (!groups.length) return { ok: false, why: it.questions.some(q => !q.answer.trim()) ? 'Everyone with an open question already has a draft from today.' : 'Every question is answered.' }
   const sb = supabaseAdmin()
   const drafts: Item[] = []
+  const kept: Item[] = []
   for (const g of groups) {
     const d = chaseDraft(it.title, g.who, g.questions)
+    // One waiting draft per person: if one is still open, refresh it (unless Jon edited it) instead of making a twin.
+    const { data: waiting } = check(await sb.from('gm_desk_items').select('*').like('source_key', chaseKey(it.id, g.who) + '%').in('status', ['open', 'snoozed']).limit(1))
+    const old = (waiting || [])[0] ? itemFromRow((waiting as any[])[0]) : null
+    if (old) {
+      const { count } = check(await sb.from('gm_desk_versions').select('id', { count: 'exact', head: true }).eq('item_id', old.id).eq('by', 'Jon'))
+      if (!chaseUntouched(count || 0)) { kept.push(old); continue }
+      const draft = { ...(old.draft || { to: [], cc: [] }), subject: d.subject, body: d.body, at: nowIso() }
+      const u = check(await sb.from('gm_desk_items').update({ draft, status: 'open', due: today, what: 'From your tracker "' + it.title.slice(0, 120) + '": ' + g.questions.length + ' open.', updated_at: nowIso() }).eq('id', old.id).eq('updated_at', old.updated_at).select('*'))
+      if ((u.data || []).length) {
+        check(await sb.from('gm_desk_versions').insert({ item_id: old.id, by: 'Claude', changes: [{ field: 'draft.body', before: old.draft?.body || '', after: d.body }] }))
+        drafts.push(itemFromRow((u.data as any[])[0]))
+      }
+      continue
+    }
     const r = await sb.from('gm_desk_items').insert({
-      kind: 'email', source_key: 'chase:' + it.id + ':' + g.who.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40) + ':' + today, bucket: 'needs_you',
+      kind: 'email', source_key: chaseKey(it.id, g.who) + today, bucket: 'needs_you',
       title: 'Follow up with ' + g.who + ': ' + it.title.slice(0, 120), sender: 'Your ask', what: 'From your tracker "' + it.title.slice(0, 120) + '": ' + g.questions.length + ' open.',
       todo: 'Pick who it goes to, check it, then Yes.', plan: '', draft: { to: [], cc: [], subject: d.subject, body: d.body }, contacts: [], owner: 'Jon', due: today, status: 'open',
       receipt: [{ at: nowIso(), by, what: 'drafted from the tracker' }], last_msg_at: nowIso(),
@@ -272,7 +299,22 @@ export async function chaseTracker(id: string, by: string): Promise<{ ok: true; 
   const p = applyPatch('jon', it, { questions: it.questions.map(q => (ids.has(q.id) ? { ...q, drafted_at: at } : q)), due: addDays(today, it.follow_every, it.workdays) })
   if (!p.ok) return { ok: false, why: p.why, item: it }
   const s = await save(it, p.next, p.changes, by)
-  return s.ok ? { ok: true, item: s.item, drafts } : { ok: false, why: s.why, item: it }
+  return s.ok ? { ok: true, item: s.item, drafts, kept } : { ok: false, why: s.why, item: it }
+}
+
+/**
+ * The scheduled run's part: every open tracker whose follow-up day has come gets its drafts made (or refreshed) and
+ * lands in Needs you. Drafts only: sending stays off. At most 20 trackers a run.
+ */
+export async function chaseDue(by = 'Scheduled run'): Promise<{ trackers: number; drafts: number }> {
+  const today = etDay()
+  const { data } = check(await supabaseAdmin().from('gm_desk_items').select('*').eq('kind', 'tracker').eq('status', 'open').lte('due', today).limit(20))
+  let n = 0, d = 0
+  for (const it of ((data || []) as any[]).map(itemFromRow).filter(x => chaseDueNow(x, today))) {
+    const x = await chaseTracker(it.id, by).catch(() => null)
+    if (x && x.ok) { n++; d += x.drafts.length }
+  }
+  return { trackers: n, drafts: d }
 }
 
 export type DoneLine = { key: string; at: string; title: string; outcome: string; by: string; itemId: string | null; source: 'desk' | 'agent' | 'board' }
@@ -281,15 +323,25 @@ export async function completedList(search = ''): Promise<DoneLine[]> {
   const sb = supabaseAdmin()
   const q = str(search).replace(/[%_,()]/g, ' ').trim().slice(0, 80)
   let a = sb.from('gm_desk_log').select('id,at,item_id,title,outcome,by').is('undone_at', null).order('at', { ascending: false }).limit(200)
-  let b = sb.from('agent_ops').select('id,op,requested_by,approved_by,ran_at,created_at').eq('status', 'done').eq('dry', false).order('id', { ascending: false }).limit(100)
+  // args are read on the server only to name the unit and the fields changed (opLine); no message text leaves here.
+  const b = sb.from('agent_ops').select('id,op,args,requested_by,ran_at,created_at').eq('status', 'done').eq('dry', false).order('id', { ascending: false }).limit(300)
   let c = sb.from('agent_desk_tasks').select('id,title,agent,done_at,updated_at').eq('state', 'done').order('done_at', { ascending: false, nullsFirst: false }).limit(100)
-  if (q) { a = a.ilike('title', '%' + q + '%'); b = b.ilike('op', '%' + q.replace(/\s+/g, '_') + '%'); c = c.ilike('title', '%' + q + '%') }
-  const [ra, rb, rc] = await Promise.all([a, b, c])
+  if (q) { a = a.ilike('title', '%' + q + '%'); c = c.ilike('title', '%' + q + '%') }
+  const [ra, rb, rc, rl] = await Promise.all([a, b, c, sb.from('guesty_listings').select('id,nickname').limit(2000)])
+  const nick = new Map(((rl.error ? [] : rl.data) || []).map((x: any) => [str(x.id), str(x.nickname)]))
   check(ra)
   const out: DoneLine[] = []
   for (const r of (ra.data || []) as any[]) out.push({ key: 'd' + r.id, at: str(r.at), title: str(r.title), outcome: str(r.outcome), by: str(r.by), itemId: r.item_id ? str(r.item_id) : null, source: 'desk' })
   // The other two are read only if they answer; the desk's own log never waits on them.
-  for (const r of (rb.error ? [] : rb.data || []) as any[]) out.push({ key: 'o' + r.id, at: str(r.ran_at || r.created_at), title: 'Agent job: ' + str(r.op).replace(/_/g, ' '), outcome: 'Ran live. Job ' + r.id + '.', by: str(r.requested_by || 'agent').slice(0, 60), itemId: null, source: 'agent' })
+  const ql = q.toLowerCase()
+  for (const r of (rb.error ? [] : rb.data || []) as any[]) {
+    const a0 = r.args || {}
+    const unit = nick.get(str(a0.listingId)) || str(a0.unit || a0.nickname || '')
+    const l = opLine(str(r.op), a0, unit)
+    const line: DoneLine = { key: 'o' + r.id, at: str(r.ran_at || r.created_at), title: l.title, outcome: l.outcome + 'Ran live, job ' + r.id + '.', by: str(r.requested_by || 'agent').slice(0, 60), itemId: null, source: 'agent' }
+    if (ql && !(line.title + ' ' + line.outcome + ' ' + line.by).toLowerCase().includes(ql)) continue
+    out.push(line)
+  }
   for (const r of (rc.error ? [] : rc.data || []) as any[]) out.push({ key: 't' + r.id, at: str(r.done_at || r.updated_at), title: maskSecrets(str(r.title)).slice(0, 200), outcome: 'Marked done on the agent board.', by: str(r.agent || 'agent').slice(0, 60), itemId: null, source: 'board' })
   return out.filter(x => x.at).sort((x, y) => y.at.localeCompare(x.at)).slice(0, 300)
 }
