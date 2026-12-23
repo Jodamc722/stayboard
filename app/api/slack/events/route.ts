@@ -508,11 +508,11 @@ async function conversationSoFar(channel: string, ev: any, me: string): Promise<
     // say() drops the same line twice in one thread.
     try {
       const { inNudgeRoom, isCodeRequest, THREAD_LINE } = await import('@/lib/eve/code-nudge-rules')
-      if (posted.ok && inNudgeRoom(channel) && isCodeRequest(String(ev.text || ''))) {
-        const { nudgeOn } = await import('@/lib/eve/code-nudge')
-        if (await nudgeOn()) {
+      if (posted.ok && isCodeRequest(String(ev.text || ''))) {
+        const { nudgeOn, nudgeRooms } = await import('@/lib/eve/code-nudge')
+        if (await nudgeOn() && inNudgeRoom(channel, await nudgeRooms())) {
           const n = await say(channel, threadTs, THREAD_LINE, { raw: true })
-          await recordRun({ name: 'code-nudge', ok: n.ok, itemCount: n.ok && n.ts ? 1 : 0, detail: { kind: 'thread', channel, ts: String(ev.ts || '') }, error: n.ok ? null : 'Slack post failed: ' + n.error })
+          await recordRun({ name: 'code-nudge', ok: n.ok, itemCount: n.ok && n.ts ? 1 : 0, detail: { rule: 'thread', channel, ts: String(ev.ts || ''), user }, error: n.ok ? null : 'Slack post failed: ' + n.error })
         }
       }
     } catch (e: any) { console.error('[slack-events] code nudge', String(e?.message || e).slice(0, 200)) }
