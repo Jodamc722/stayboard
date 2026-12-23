@@ -14,6 +14,8 @@ import { ScheduleTaskTab } from '@/components/ScheduleTaskTab'
 import { TaskLangPanel } from '@/components/TaskLangPanel'
 import { PLAN_TABS, type PlanTab } from '@/lib/task-tabs-rules'
 import GeLog from '@/components/GeLog'
+import { GeLogWindow } from '@/components/GeLogWindow'
+import { PanelTopOpen } from 'lucide-react'
 import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
 
 type View = 'board' | 'gelog' | 'split' | 'planner' | 'calendar' | PlanTab
@@ -37,6 +39,7 @@ const TABS: { key: View; label: string; title: string }[] = [
 
 export function ScheduleTabs() {
   const [view, setView] = useState<View>('board')
+  const [win, setWin] = useState(false)
   useEffect(() => {
     try {
       const sp = new URLSearchParams(window.location.search)
@@ -74,9 +77,10 @@ export function ScheduleTabs() {
     <span className="inline-flex items-center gap-1 ml-1 text-[11.5px]">
       <a href={hrefOf(view)} target="_blank" rel="noopener" title="Open this view in a new tab" className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-line bg-white text-muted hover:text-ink"><ExternalLink size={12} /> New tab</a>
       {view !== 'gelog' && <a href="/schedule?tab=gelog" target="_blank" rel="noopener" title="Open the GE Log in a new tab" className="px-2 py-1.5 rounded-lg border border-line bg-white text-muted hover:text-ink">GE Log ↗</a>}
+      {view !== 'gelog' && <button onClick={() => setWin(w => !w)} aria-pressed={win} title="A GE Log window you can move and resize over the Scheduler" className={'inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border ' + (win ? 'border-neutral-900 bg-neutral-900 text-white' : 'border-line bg-white text-muted hover:text-ink')}><PanelTopOpen size={12} /> GE Log window</button>}
     </span>
   )
-  const bar = <span className="inline-flex items-center flex-wrap gap-1">{strip}{newTab}</span>
+  const bar = <span className="inline-flex items-center flex-wrap gap-1">{strip}{newTab}{win && view !== 'gelog' ? <GeLogWindow onClose={() => setWin(false)} /> : null}</span>
   // SPLIT, EASIER TO READ (Jon, 2026-12-23: "audit the split view, should be easier to view / maybe split is condensed").
   // Two full pages side by side squeezed both into half-width columns that each scrolled with the page, so neither
   // could be read whole. Now: a layout pick (Side by side · Stacked · Board wider · GE Log wider), each pane scrolls
