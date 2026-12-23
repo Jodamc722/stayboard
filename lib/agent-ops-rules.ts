@@ -54,7 +54,7 @@ export function aryeoOriginal(u: unknown): string | null {
 }
 /** A building shared-area photo already live on a sibling listing (Jon 12-23, Salato 306: "take some of the amenity
  *  photos from the other listings"): Guesty's own asset URL, exactly https://assets.guesty.com/f/<id>/v1. The runner
- *  only takes one that is a picture of another listing in the same building. */
+ *  only takes one that is a picture of another listing at the same street address. */
 export function guestyAsset(u: unknown): string | null {
   const x = httpsUrl(u)
   if (!x || x.hostname.toLowerCase() !== 'assets.guesty.com' || x.search || x.hash) return null

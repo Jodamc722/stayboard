@@ -600,15 +600,16 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const block = await P.blockFor(a.listingId, u)
     if (block) return { status: 'refused', result: { error: block, nickname: P.txt(u.row.nickname, 60) } }
     const have = Array.isArray(u.raw.pictures) ? u.raw.pictures.length : 0
-    // Building photos borrowed by URL must be live pictures of ANOTHER listing in the same building (Jon 12-23).
+    // Building photos borrowed by URL must be live pictures of ANOTHER listing at the same street address (Jon 12-23).
     const borrowed = a.photos.map(p => p.url).filter(x => x.startsWith('https://assets.guesty.com/'))
     if (borrowed.length) {
-      const bld = String(u.row.building || '')
-      const { data: sibs } = bld ? await supabaseAdmin().from('guesty_listings').select('id,pics:raw->pictures').eq('building', bld).neq('id', a.listingId).limit(200) : { data: [] as any[] }
+      // Same street address (the mirror's building column is per unit for some buildings, e.g. Salato).
+      const st = String(u.raw?.address?.street || '').trim(), zip = String(u.raw?.address?.zipcode || '').trim()
+      const { data: sibs } = st && zip ? await supabaseAdmin().from('guesty_listings').select('id,pics:raw->pictures').filter('raw->address->>street', 'eq', st).filter('raw->address->>zipcode', 'eq', zip).neq('id', a.listingId).limit(200) : { data: [] as any[] }
       const known = new Set<string>()
       for (const l of (sibs || []) as any[]) for (const p of (Array.isArray(l.pics) ? l.pics : [])) known.add(String(p?.original || ''))
       const stray = borrowed.filter(x => !known.has(x))
-      if (stray.length) return { status: 'refused', result: { error: `${stray.length} building photo(s) are not pictures of another listing in this building`, stray: stray.slice(0, 5).map(x => x.slice(-36)), nickname: P.txt(u.row.nickname, 60) } }
+      if (stray.length) return { status: 'refused', result: { error: `${stray.length} building photo(s) are not pictures of another listing at this address`, stray: stray.slice(0, 5).map(x => x.slice(-36)), nickname: P.txt(u.row.nickname, 60) } }
     }
     if (a.replace) {
       // REPLACE (Ray 12-23, Gale 2008: the first import loaded 525px copies + a logo). Only a set an earlier import put
