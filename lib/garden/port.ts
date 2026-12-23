@@ -86,7 +86,7 @@ export async function portPlans(days = 30, onlyId?: string): Promise<PortPlan[]>
     return q.order('check_in').order('id').range(from, from + 999)
   }
   const read = async () => { const all: any[] = []; for (let f = 0; ; f += 1000) { const { data: d, error } = await page(f); if (error) throw new Error(error.message); all.push(...(d || [])); if (!d || d.length < 1000) break } return { data: all } }
-  const [{ data }, map, st] = await Promise.all([read(), roomMap(), state()])
+  const [{ data }, map, st] = await Promise.all([read(), roomMap({ history: true }), state()])
   const codes = Array.from(new Set(((data || []) as any[]).map(r => s(r.confirmation_code)).filter(Boolean)))
   const inCb: Record<string, string> = {}
   for (let i = 0; i < codes.length; i += 200) {
