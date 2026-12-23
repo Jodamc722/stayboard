@@ -224,7 +224,7 @@ export async function GET(req: NextRequest) {
     const days = new Set<string>()
     for (const k of Object.keys(bzState)) days.add(k)
     for (const id of Object.keys(gDates)) for (const d of gDates[id]) days.add(id + '__' + d)
-    for (const k of days) {
+    for (const k of Array.from(days)) {
       const [id, d] = k.split('__')
       if (!d || d < today || movedOff.has(k) || stagedKeys.has(k)) continue
       const m = meta[id]; if (!m || m.vendor) continue
