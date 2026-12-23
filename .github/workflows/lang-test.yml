@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci --no-audit --no-fund
-      - run: npx next build
+      - run: VERCEL=1 npx next build
       - name: Test
         run: |
           node .lang-test/fake.mjs serve & 
