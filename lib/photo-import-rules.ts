@@ -8,7 +8,7 @@
 
 const DELIVERY_HOST = /(^|\.)(aryeo\.com|swift-pix\.com|swiftpix\.com|swiftpix\.media|swiftpixphotography\.com)$/i
 const IMAGE_HOST = /(^|\.)(aryeo\.com|swiftpix\.com|swiftpix\.media|swiftpixphotography\.com|cloudfront\.net|amazonaws\.com|imgix\.net|aryeocdn\.com)$/i
-export const MAX_IMPORT = 60
+export const MAX_IMPORT = 100
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024
 export const MAJOR_CHANNELS = ['airbnb2', 'bookingCom', 'homeaway2', 'expedia']
 
