@@ -177,7 +177,7 @@ export function GmDesk() {
           {shown.length && pile !== 'private' && pile !== 'filed' ? (
             <p className="gd-bulk">
               {picked ? <>
-                <button type="button" className="gd-main" disabled={closing || !picked.size} onClick={() => doneMany(shown.filter(x => picked.has(x.id)).flatMap(x => views.group[x.id] || [x]))}>{closing ? 'Closing…' : `Done, no reply (${picked.size})`}</button>
+                <button type="button" className="gd-main" disabled={closing || !picked.size} onClick={() => doneMany(shown.filter(x => picked.has(x.id)).flatMap(x => views.group[x.id] || [x]))}>{closing ? 'Closing…' : `Done, no reply (${shown.filter(x => picked.has(x.id)).reduce((n, x) => n + (views.group[x.id]?.length || 1), 0)})`}</button>
                 <button type="button" className="gd-text" onClick={() => setPicked(null)}>Cancel</button>
               </> : <>
                 <button type="button" className="gd-text" onClick={() => setPicked(new Set())}>Select</button>
@@ -192,7 +192,8 @@ export function GmDesk() {
               <div key={it.id} className="gd-prow"><span>{senderName(it.sender)} · {when(it.last_msg_at)}</span>{it.link ? <a className="gd-text" href={it.link} target="_blank" rel="noopener noreferrer">Open in Gmail</a> : null}</div>
             )) : shown.map(it => <Row key={it.id} it={it} why={views.why[it.id] || ''} on={openId === it.id} onOpen={() => setOpenId(it.id)}
               more={(views.group[it.id]?.length || 1) - 1}
-              picked={picked ? picked.has(it.id) : undefined} onPick={() => tick(it.id)} onDone={pile === 'filed' ? undefined : () => doneMany(views.group[it.id] || [it])} />)}
+              members={views.group[it.id]}
+              picked={picked ? picked.has(it.id) : undefined} onPick={() => tick(it.id)} onDone={pile === 'filed' ? undefined : (list?: Item[]) => doneMany(list || [it])} />)}
           </div>
           {others.length ? (
             <details className="gd-done"><summary>Handled ({others.length})</summary>
@@ -211,7 +212,12 @@ export function GmDesk() {
   )
 }
 
-function Row({ it, why, on, onOpen, picked, onPick, onDone, more = 0 }: { it: Item; why: string; on: boolean; onOpen: () => void; picked?: boolean; onPick?: () => void; onDone?: () => void; more?: number }) {
+function Row({ it, why, on, onOpen, picked, onPick, onDone, more = 0, members }: { it: Item; why: string; on: boolean; onOpen: () => void; picked?: boolean; onPick?: () => void; onDone?: (list?: Item[]) => void; more?: number; members?: Item[] }) {
+  // A grouped row never closes blind: Done first lists every email it would close, each can be unticked.
+  const [listing, setListing] = useState(false)
+  const [keep, setKeep] = useState<Set<string>>(new Set())
+  const many = (members?.length || 0) > 1
+  const chosen = many ? members!.filter(m => !keep.has(m.id)) : []
   const lead = it.private ? 'Private email' : actLine(it)
   const due = it.due ? dayWord(it.due) : when(it.last_msg_at)
   const now = OPEN.has(it.status) && !!it.due && it.due <= todayET()
@@ -223,7 +229,18 @@ function Row({ it, why, on, onOpen, picked, onPick, onDone, more = 0 }: { it: It
         <span className="gd-r1"><b>{lead}</b><em className={now ? 'gd-now' : ''}>{OPEN.has(it.status) ? due : STATUS_LABEL[it.status]}</em></span>
         <span className="gd-r2">{sub}{it.audit && !it.audit.agreed ? ' · checker differed' : ''}</span>
       </button>
-      {onDone && picked === undefined && OPEN.has(it.status) ? <button type="button" className="gd-rdone" onClick={onDone} aria-label={'Done, no reply: ' + it.title}>Done</button> : null}
+      {onDone && picked === undefined && OPEN.has(it.status) ? <button type="button" className="gd-rdone" onClick={() => (many ? setListing(x => !x) : onDone())} aria-expanded={many ? listing : undefined} aria-label={'Done, no reply: ' + it.title}>Done</button> : null}
+      {many && listing && onDone ? (
+        <div className="gd-glist" role="group" aria-label="Emails this would close">
+          <p>This closes these on the desk (Gmail is not touched):</p>
+          {members!.map(m => (
+            <label key={m.id}><input type="checkbox" checked={!keep.has(m.id)} onChange={() => setKeep(k => { const n = new Set(k); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n })} />
+              <span>{m.private ? 'Private email' : m.title}<small> · {fromLine(m)}</small></span></label>
+          ))}
+          <div><button type="button" className="gd-main" disabled={!chosen.length} onClick={() => { setListing(false); onDone(chosen) }}>Close {chosen.length}</button>
+            <button type="button" className="gd-text" onClick={() => setListing(false)}>Cancel</button></div>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -475,9 +492,14 @@ function Style() {
 .gd-links .gd-text,.gd-bulk .gd-text{min-height:36px}
 .gd-links [aria-pressed=true]{text-decoration:underline;font-weight:700}
 .gd-bulk{display:flex;gap:10px;align-items:center;margin:0 0 10px}
-.gd-row{display:flex;align-items:stretch;gap:6px}
+.gd-row{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px}
 .gd-row>button:first-of-type{flex:1;min-width:0}
 .gd-rdone{flex:none;min-width:56px;padding:0 10px}
+.gd-glist{flex-basis:100%;padding:8px 12px 10px;border-top:1px solid var(--sand2);font-size:13px}
+.gd-glist p{margin:0 0 6px}
+.gd-glist label{display:flex;gap:8px;align-items:flex-start;padding:4px 0}
+.gd-glist small{color:var(--soft)}
+.gd-glist div{display:flex;gap:10px;margin-top:6px}
 .gd-tick{width:22px;height:22px;margin:auto 4px;accent-color:var(--navy)}
 .gd-prow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--sand2)}
 .gd-chips [aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}
