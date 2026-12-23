@@ -176,7 +176,11 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
   if (!t.token) return { ok: false, why: 'Google is not connected.' }
   const r = await gmailGet(t.token, '/threads/' + encodeURIComponent(it.source_key.slice(6)) + '?format=full')
   if (!r.ok) return { ok: false, why: 'Gmail answered ' + r.status + '.' }
-  const msgs = ((r.data?.messages || []) as any[]).slice(-MSGS_TO_MODEL)
+  const all = (r.data?.messages || []) as any[]
+  // The private list may have grown since this item was sorted: check it again on what Gmail says now.
+  const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}))
+  if (isPrivateMail(it.sender, it.title, priv) || all.some(m => isPrivateMail(hdr(m, 'From'), hdr(all[0], 'Subject'), priv))) return { ok: false, why: 'Private mail is not read here. Open it in Gmail.' }
+  const msgs = all.slice(-MSGS_TO_MODEL)
   return { ok: true, mails: msgs.map(m => ({ from: maskSecrets(hdr(m, 'From')).slice(0, 200), at: new Date(Number(m.internalDate) || 0).toISOString(), body: maskSecrets(bodyOf(m.payload)) })) }
 }
 
