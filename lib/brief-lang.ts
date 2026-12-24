@@ -212,6 +212,7 @@ const ES: Record<string, string> = {
   'pre-arrival inspection': 'inspección antes de la llegada',
   'lands': 'llega',
   'With': 'Con',
+  'clean has no one assigned': 'limpieza sin nadie asignado',
   'Not assigned — pick it up.': 'Sin asignar — tómela.',
   'more on the boards': 'más en el tablero',
   // ── closings

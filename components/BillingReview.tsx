@@ -30,7 +30,7 @@
 // Stages: OPEN → OPS APPROVED (Ronnie / ops) → GM APPROVED (Jon). Ops-approved is the GM's queue.
 // GM approval is what reaches an owner's statement, and only an admin can give it.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, CheckSquare, ChevronLeft, ChevronRight, RefreshCw, AlertTriangle, Undo2, ExternalLink, Loader2, ChevronDown, Search, Download } from 'lucide-react'
+import { Check, CheckSquare, ChevronLeft, ChevronRight, RefreshCw, AlertTriangle, Undo2, ExternalLink, Loader2, ChevronDown, Search, Download, FileText } from 'lucide-react'
 import { isTaskDone } from '@/lib/task-done'
 import { LeanHead, Pill, Tag, LeanTabs, LeanEmpty, IconBtn, Tip, type Tone } from '@/components/lean'
 import { AddTaskDialog, TaskExtrasPanel, type Extra } from '@/components/BillingTaskTools'
@@ -547,6 +547,7 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
           {allOpen ? 'Collapse all' : 'Open all'}
         </button>
         <IconBtn title="Download every final-approved statement (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
+        <IconBtn title="Download every final-approved statement as PDFs (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
         {isGm && month && !filtered ? <SendToAccounting month={month} /> : null}
       </div>
 
@@ -570,7 +571,8 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
               {o.pendingN ? <Tag tone="amber" title={money(o.pending$) + ' on ' + o.pendingN + ' job' + (o.pendingN === 1 ? '' : 's') + ' not approved yet — not in this total'}>{o.pendingN} to approve</Tag> : null}
               {o.zero ? <Tag title={o.zero + ' approved job' + (o.zero === 1 ? '' : 's') + ' bill the owner nothing'}>{o.zero} at $0</Tag> : null}
               <span className="text-[15px] font-bold text-ink tabular-nums ml-auto">{money(o.total)}</span>
-              {o.owner.ownerId ? <IconBtn title={'Download ' + o.owner.ownerName + '’s sheet (Excel)'} href={'/api/billing/export?' + winQS + '&format=xls&done=1&owner=' + encodeURIComponent(o.owner.ownerId)}><Download size={13} /></IconBtn> : null}
+              {o.owner.ownerId ? <IconBtn title={'Download ' + o.owner.ownerName + '’s sheet (Excel)'} href={'/api/billing/export?' + winQS + '&format=xls&done=1&owner=' + encodeURIComponent(o.owner.ownerId)}><Download size={13} /></IconBtn>  : null}
+              {o.owner.ownerId ? <IconBtn title={'Download ' + o.owner.ownerName + '’s statement (PDF)'} href={'/api/billing/export?' + winQS + '&format=pdf&done=1&owner=' + encodeURIComponent(o.owner.ownerId)}><FileText size={13} /></IconBtn> : null}
             </header>
             {isOpen ? (
               <div className="border-t border-line divide-y divide-line">
@@ -1148,6 +1150,7 @@ export function BillingReview() {
         {addOpen ? <AddTaskDialog month={month} onClose={() => setAddOpen(false)} onCreated={() => load(month, range)} /> : null}
         <IconBtn title="Reload" onClick={() => load(month, range)} disabled={loading}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /></IconBtn>
         <IconBtn title="Download final-approved statements (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
+        <IconBtn title="Download final-approved statements as PDFs (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
         <button onClick={() => { setStudyOpen(v => !v); if (!study) fetch('/api/billing/pricebook', { cache: 'no-store' }).then(r => r.json()).then(setStudy).catch(() => setStudy({ ok: false })) }} title="What each type of job bills, per hour and per job, and the rate we recommend" className={'h-8 px-2.5 rounded-lg border text-[12px] font-semibold ' + (studyOpen ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink hover:bg-app')}>Rate study</button>
         <a href="/billing/engineer" title="Billing engineer: missing costs, capture score, upkeep, questions" className="text-[12px] font-semibold text-muted hover:text-ink px-1">Engineer</a>
         <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-white pl-2 pr-1 h-8 text-[12px]">
@@ -1401,7 +1404,8 @@ export function BillingReview() {
               {canApproveAll && actionable.length ? (
                 <button onClick={() => setState(actionable.map(t => t.id), approveAllTo)} className="h-8 px-2.5 rounded-lg border border-line bg-white text-[12px] font-semibold text-ink hover:bg-app inline-flex items-center gap-1"><Check size={12} /> {st === 'gm' ? 'Final approve' : 'Approve'} {actionable.length}</button>
               ) : null}
-              {o.ownerId ? <IconBtn title={'Download ' + o.ownerName + '’s sheet (Excel)'} href={'/api/billing/export?' + winQS + '&format=xls&done=1&owner=' + encodeURIComponent(o.ownerId)}><Download size={13} /></IconBtn> : null}
+              {o.ownerId ? <IconBtn title={'Download ' + o.ownerName + '’s sheet (Excel)'} href={'/api/billing/export?' + winQS + '&format=xls&done=1&owner=' + encodeURIComponent(o.ownerId)}><Download size={13} /></IconBtn>  : null}
+              {o.ownerId ? <IconBtn title={'Download ' + o.ownerName + '’s statement (PDF)'} href={'/api/billing/export?' + winQS + '&format=pdf&done=1&owner=' + encodeURIComponent(o.ownerId)}><FileText size={13} /></IconBtn> : null}
             </header>
             {isOpen ? (() => {
               // BY TYPE, NOT BY DATE (Jon, 2026-11-02): Repair, PM, Pest… each with its own count and total.

@@ -1,0 +1,431 @@
+// GM DESK — the server side. The rules and the reasons are in lib/gm-desk-rules.ts.
+//
+// JON ONLY. Every caller (app/api/gm/desk, app/api/cron/gm-desk) checks the owner's login or the cron secret first;
+// this file trusts that check and reads with the service role. The tables have no policies at all.
+//
+// THE MAIL RUN (sortMail): Jon's inbox, read-only, with his own Google connection (the gmail.readonly grant of 11-23)
+// and the same Gmail reader as /boards (lib/boards gmailGet/bodyOf). Only threads that changed since the last run:
+//   1. private mail (HR) is matched on sender and subject first: stored as a private item with no summary, and its
+//      body is never read or sent to a model;
+//   2. Gmail's promotions and social tabs are noise without a model call;
+//   3. everything else: the last few messages, masked, go to the sorter and, separately and blind, to the checker.
+//      The more urgent pile wins and the card says where they differed.
+// Nothing is starred, labelled, archived, drafted in Gmail or sent. The scheduled run is off unless app_settings
+// gm_desk.on is true (Jon's call); "Sort now" on the page runs it for him.
+import 'server-only'
+import { supabaseAdmin } from './supabase-admin'
+import { accessTokenFor } from './gmail-send'
+import { anthropicMessages, textOf } from './anthropic-call'
+import { modelPairFor } from './ai-models'
+import { budgetBlock } from './ai-budget'
+import { getSetting, getSettingFresh, setSetting } from './app-settings'
+import { getGoogleReadGrant } from './google-read'
+import { gmailGet, hdr, bodyOf } from './boards'
+import { threadLink, cleanSubject } from './boards-rules'
+import {
+  AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
+  ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, type Lesson,
+  parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
+  type Item, type Version, type Change,
+} from './gm-desk-rules'
+
+const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
+const nowIso = () => new Date().toISOString()
+export const DESK_KEY = 'gm_desk'                 // { on: boolean, lastRunAt: string | null }
+export const PRIVATE_KEY = 'gm_desk_private'      // { senders: string[], words: string[] } — kept out of the repo
+const MAX_THREADS = 25                            // per run
+const MSGS_TO_MODEL = 4                           // newest messages of a thread the model reads
+
+export class DeskNotReady extends Error { needsMigration = true }
+const check = <T extends { error: any }>(r: T): T => {
+  if (r.error) {
+    const m = str(r.error?.message)
+    if (/gm_desk_(items|versions)/.test(m) && /does not exist|schema cache|relation/i.test(m)) throw new DeskNotReady('The GM desk tables are not set up yet (migration 257).')
+    throw new Error(m || 'The desk could not be read.')
+  }
+  return r
+}
+
+// ── Read ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export async function listDesk(opts: { done?: boolean } = {}): Promise<Item[]> {
+  const sb = supabaseAdmin()
+  let q = sb.from('gm_desk_items').select('*').order('last_msg_at', { ascending: false, nullsFirst: false }).limit(400)
+  if (!opts.done) q = q.neq('status', 'done')
+  const { data } = check(await q)
+  return sortItems(((data || []) as any[]).map(itemFromRow))
+}
+export async function itemById(id: string): Promise<Item | null> {
+  const { data } = check(await supabaseAdmin().from('gm_desk_items').select('*').eq('id', id).maybeSingle())
+  return data ? itemFromRow(data) : null
+}
+export async function versionsFor(id: string): Promise<Version[]> {
+  const { data } = check(await supabaseAdmin().from('gm_desk_versions').select('id,item_id,at,by,changes,undone_at').eq('item_id', id).order('id', { ascending: false }).limit(50))
+  return ((data || []) as any[]).map(r => ({ id: Number(r.id), item_id: str(r.item_id), at: str(r.at), by: str(r.by), changes: Array.isArray(r.changes) ? r.changes : [], undone_at: r.undone_at ? str(r.undone_at) : null }))
+}
+export type LastRun = { at: string; failed: number; left: number; stopped: string | null }
+export async function deskState(): Promise<{ on: boolean; lastRunAt: string | null; lastRun: LastRun | null; mailbox: string | null; granted: boolean }> {
+  const s = await getSetting<any>(DESK_KEY, {})
+  const g = await getGoogleReadGrant()
+  const lr = s?.lastRun && typeof s.lastRun === 'object' ? { at: str(s.lastRun.at), failed: Number(s.lastRun.failed) || 0, left: Number(s.lastRun.left) || 0, stopped: s.lastRun.stopped ? str(s.lastRun.stopped) : null } : null
+  return { on: s?.on === true, lastRunAt: s?.lastRunAt ? str(s.lastRunAt) : null, lastRun: lr, mailbox: g.email, granted: g.granted && g.scopes.some(x => x.endsWith('gmail.readonly')) }
+}
+
+// ── Change ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Save one patch and its version. The write only lands if the row still has the updated_at we read, so two edits at
+ * once never overwrite each other silently: the second is refused and the page reloads the item.
+ */
+async function save(it: Item, next: Item, changes: Change[], by: string): Promise<{ ok: true; item: Item } | { ok: false; why: string }> {
+  const sb = supabaseAdmin()
+  const at = nowIso()
+  const receipt = [...it.receipt, receiptFor(by, changes)].slice(-50)
+  const r = check(await sb.from('gm_desk_items').update({ ...rowPatch(next, changes), receipt, updated_at: at }).eq('id', it.id).eq('updated_at', it.updated_at).select('*'))
+  if (!(r.data || []).length) return { ok: false, why: 'This item changed while you were editing. It has been reloaded.' }
+  check(await sb.from('gm_desk_versions').insert({ item_id: it.id, by, changes }))
+  return { ok: true, item: itemFromRow((r.data as any[])[0]) }
+}
+
+export async function patchItem(id: string, patch: Record<string, unknown>, actor: 'jon' | 'model', by: string, expect?: string) {
+  const it = await itemById(id)
+  if (!it) return { ok: false as const, why: 'That item is gone.' }
+  // A second Yes on an item already approved does nothing (two taps, or two devices).
+  if (actor === 'jon' && patch.status === 'ready' && it.status === 'ready' && Object.keys(patch).length === 1) return { ok: true as const, item: it }
+  // Two devices: a change carries the version it was made on. If the item moved since, refuse and show the new one.
+  if (expect && expect !== it.updated_at) return { ok: false as const, why: 'This changed on another screen. Here is the latest; check it and try again.', item: it }
+  if (it.private && actor === 'model') return { ok: false as const, why: 'Private items are never sent to a model.' }
+  const r = applyPatch(actor, it, patch)
+  if (!r.ok) return r
+  // The last check at the moment of Yes: To, blanks, a time that has passed, and a newer message on the thread.
+  if (r.next.status === 'ready' && it.status !== 'ready') {
+    const why = yesProblem(r.next)
+    if (why) return { ok: false as const, why, item: it }
+    if (it.kind === 'email' && it.source_key.startsWith('gmail:')) {
+      const newer = await newerMessage(it.source_key.slice(6), it.last_msg_at)
+      if (newer) return { ok: false as const, why: 'A new reply came in after this was written. Tap Refresh, then check the draft.', item: it }
+    }
+  }
+  return save(it, r.next, r.changes, by)
+}
+
+export async function undoVersion(versionId: number, by: string) {
+  const sb = supabaseAdmin()
+  const { data: v } = check(await sb.from('gm_desk_versions').select('id,item_id,changes,undone_at').eq('id', versionId).maybeSingle())
+  if (!v) return { ok: false as const, why: 'That change is gone.' }
+  const it = await itemById(str((v as any).item_id))
+  if (!it) return { ok: false as const, why: 'That item is gone.' }
+  const r = undoPatch(it, { changes: (v as any).changes || [], undone_at: (v as any).undone_at })
+  if (!r.ok) return r
+  const s = await save(it, r.next, r.changes, by + ' (undo)')
+  if (s.ok) check(await sb.from('gm_desk_versions').update({ undone_at: nowIso(), undone_by: by }).eq('id', versionId).is('undone_at', null))
+  return s
+}
+
+/** "Change it to ...": Jon types what he wants, the model returns the fields to change, and the model's rules apply. */
+export async function askEdit(id: string, request: string, by: string) {
+  const it = await itemById(id)
+  if (!it) return { ok: false as const, why: 'That item is gone.' }
+  if (it.private) return { ok: false as const, why: 'Private items are never sent to a model. Edit it by hand.' }
+  const ask = str(request).trim().slice(0, 1500)
+  if (!ask) return { ok: false as const, why: 'Say what to change.' }
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return { ok: false as const, why: 'The AI key is not set.' }
+  const brake = await budgetBlock('gm-desk-edit')
+  if (brake) return { ok: false as const, why: brake }
+  const content = [
+    'Jon\'s request: ' + ask,
+    '',
+    'ITEM (data):',
+    JSON.stringify({ title: it.title, what: it.what, todo: it.todo, plan: it.plan, owner: it.owner, due: it.due, draft: it.draft }, null, 1),
+    'Addresses on the thread: ' + (it.contacts.join(', ') || '(none)'),
+    'Today: ' + new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()),
+  ].join('\n')
+  const { model, fallback } = await modelPairFor('gm-desk-edit')
+  const r = await anthropicMessages(key, { model, max_tokens: 1500, system: EDIT_PROMPT, messages: [{ role: 'user', content: maskSecrets(content) }] }, fallback, 'gm-desk-edit')
+  if (!r.ok) return { ok: false as const, why: 'The model did not answer. Try again.' }
+  const j = parseJson(textOf(r.data))
+  if (!j) return { ok: false as const, why: 'The model\'s answer could not be read. Try saying it another way.' }
+  const patch: Record<string, unknown> = {}
+  for (const k of Object.keys(j)) if ((MODEL_FIELDS as readonly string[]).includes(k)) patch[k] = typeof j[k] === 'string' ? maskSecrets(j[k]) : j[k]
+  // Anything else it sent (an approval, a pile, an amount) is the model reaching past its rules: refuse the whole answer.
+  const extra = Object.keys(j).filter(k => !(MODEL_FIELDS as readonly string[]).includes(k))
+  if (extra.length) return { ok: false as const, why: 'The model tried to change ' + extra.join(', ') + '. ' + 'Only Jon can do that; nothing was changed.' }
+  return patchItem(id, patch, 'model', 'Claude, asked by ' + by)
+}
+
+/** New ask: Jon's words become a draft item (email or task). Nothing goes anywhere until his Yes. */
+export async function newAsk(text: string, by: string) {
+  const ask = str(text).trim().slice(0, 1500)
+  if (!ask) return { ok: false as const, why: 'Say what you need done.' }
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return { ok: false as const, why: 'The AI key is not set.' }
+  const brake = await budgetBlock('gm-desk-edit')
+  if (brake) return { ok: false as const, why: brake }
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  const { model, fallback } = await modelPairFor('gm-desk-edit')
+  const r = await anthropicMessages(key, { model, max_tokens: 1500, system: NEW_PROMPT, messages: [{ role: 'user', content: 'Today: ' + today + '\nJon: ' + maskSecrets(ask) }] }, fallback, 'gm-desk-edit')
+  if (!r.ok) return { ok: false as const, why: 'Claude is busy. Your words are kept; try again.' }
+  const a = readNewAsk(textOf(r.data))
+  if (!a) return { ok: false as const, why: 'That could not be turned into a draft. Try saying it another way.' }
+  const ins = check(await supabaseAdmin().from('gm_desk_items').insert({
+    kind: a.kind, source_key: 'ask:' + crypto.randomUUID(), bucket: 'needs_you', title: a.title, sender: 'Your ask', what: a.what, todo: '', plan: a.plan,
+    draft: { to: [], cc: [], subject: a.subject, body: a.body }, contacts: [], owner: a.kind === 'task' ? null : 'Jon', due: a.due, status: 'open',
+    receipt: [{ at: nowIso(), by, what: 'asked: ' + maskSecrets(ask).slice(0, 200) }], last_msg_at: nowIso(),
+  }).select('*'))
+  return { ok: true as const, item: itemFromRow((ins.data as any[])[0]) }
+}
+
+/** "The email it answers": the thread's last few messages, read from Gmail when Jon opens the item, masked, never stored. */
+export async function threadFor(id: string): Promise<{ ok: true; mails: { from: string; at: string; body: string }[] } | { ok: false; why: string }> {
+  const it = await itemById(id)
+  if (!it) return { ok: false, why: 'That item is gone.' }
+  if (it.private) return { ok: false, why: 'Private mail is not read here. Open it in Gmail.' }
+  if (!it.source_key.startsWith('gmail:')) return { ok: true, mails: [] }
+  const grant = await getGoogleReadGrant()
+  if (!grant.email || !grant.granted) return { ok: false, why: 'Gmail read permission is off.' }
+  const t = await accessTokenFor(grant.email)
+  if (!t.token) return { ok: false, why: 'Google is not connected.' }
+  const r = await gmailGet(t.token, '/threads/' + encodeURIComponent(it.source_key.slice(6)) + '?format=full')
+  if (!r.ok) return { ok: false, why: 'Gmail answered ' + r.status + '.' }
+  const all = (r.data?.messages || []) as any[]
+  // The private list may have grown since this item was sorted: check it again on what Gmail says now.
+  const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}))
+  if (isPrivateMail(it.sender, it.title, priv) || all.some(m => isPrivateMail(hdr(m, 'From'), hdr(all[0], 'Subject'), priv))) return { ok: false, why: 'Private mail is not read here. Open it in Gmail.' }
+  const msgs = all.slice(-MSGS_TO_MODEL)
+  return { ok: true, mails: msgs.map(m => ({ from: maskSecrets(hdr(m, 'From')).slice(0, 200), at: new Date(Number(m.internalDate) || 0).toISOString(), body: maskSecrets(bodyOf(m.payload)) })) }
+}
+
+// ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; rechecked: number; stopped?: string } | { ok: false; why: string }
+
+async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit', system: string, content: string, max: number): Promise<string | null> {
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return null
+  const blocked = await budgetBlock(task).catch(() => null)
+  if (blocked) return null
+  const { model, fallback } = await modelPairFor(task)
+  const r = await anthropicMessages(key, { model, max_tokens: max, system, messages: [{ role: 'user', content }] }, fallback, task)
+  return r.ok ? textOf(r.data) : null
+}
+
+const WORKERS = 5                                 // threads read at once
+const LIST_CAP = 1000                             // thread ids listed per run (all received mail, not just the inbox)
+
+/** Read Jon's received mail (inbox AND archived; threads changed since the last run, or the last `days`) and sort it. */
+export async function sortMail(opts: { by: string; days?: number } = { by: 'cron' }): Promise<RunResult> {
+  const grant = await getGoogleReadGrant()
+  const mailbox = grant.email
+  if (!mailbox || !grant.granted) return { ok: false, why: 'Jon\'s Google read permission is not on.' }
+  const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}))
+  // Never sort without the private list: HR mail must be matched before any model sees it.
+  if (!privateListReady(priv)) return { ok: false, why: 'The private-mail list is missing, so nothing was read.' }
+  const t = await accessTokenFor(mailbox)
+  if (!t.token) return { ok: false, why: 'Google is not connected for ' + mailbox + '.' }
+  const token = t.token
+  const st = await getSettingFresh<any>(DESK_KEY, {})
+  // One read at a time: two quick taps, or a tap during the scheduled run, start one read.
+  if (st?.runningSince && Date.now() - Date.parse(st.runningSince) < 290_000) return { ok: false, why: 'A refresh is already running. It will show here when it finishes.' }
+  await setSetting(DESK_KEY, { ...(st || {}), runningSince: nowIso() }, opts.by)
+  const days = Math.max(1, Math.min(14, Math.floor(Number(opts.days) || 0)))
+  const since = opts.days ? Math.floor(Date.now() / 1000) - days * 86400
+    : st?.lastRunAt ? Math.floor(Date.parse(st.lastRunAt) / 1000) - 600 : Math.floor(Date.now() / 1000) - 7 * 86400
+  const startedAt = nowIso()
+  // All received mail, not only the inbox: an archived thread with no reply is still open business.
+  const q = '-in:chats -in:drafts -in:spam -in:trash -category:promotions -category:social after:' + since
+  const ids: string[] = []
+  let page = ''
+  do {
+    const list = await gmailGet(token, '/threads?maxResults=500&q=' + encodeURIComponent(q) + (page ? '&pageToken=' + encodeURIComponent(page) : ''))
+    if (!list.ok) { await setSetting(DESK_KEY, { ...(st || {}), runningSince: null }, opts.by); return { ok: false, why: list.status === 403 ? 'Gmail read permission is missing.' : 'Gmail answered ' + list.status + '.' } }
+    for (const x of (list.data?.threads || []) as any[]) if (str(x.id)) ids.push(str(x.id))
+    page = str(list.data?.nextPageToken)
+  } while (page && ids.length < LIST_CAP)
+  const sb = supabaseAdmin()
+  const byKey = new Map<string, Item>()
+  for (let i = 0; i < ids.length; i += 200) {
+    const keys = ids.slice(i, i + 200).map(id => 'gmail:' + id)
+    const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys))
+    for (const r of (have || []) as any[]) byKey.set(str(r.source_key), itemFromRow(r))
+  }
+  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, rechecked: 0, stopped: undefined as string | undefined }
+  const started = Date.now()
+  const nowLine = nowLineET()
+  const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
+
+  const lessons = await learned().catch(() => '')
+  const done = new Set<string>()
+  const people = new Set<string>()
+  const one = async (id: string, force = false) => {
+    done.add(id)
+    out.looked++
+    const meta = await gmailGet(token, '/threads/' + encodeURIComponent(id) + '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc')
+    if (!meta.ok) return fail(id)
+    const msgs = (meta.data?.messages || []) as any[]
+    if (!msgs.length) return fail(id)
+    const last = msgs[msgs.length - 1]
+    const lastAt = new Date(Number(last.internalDate) || Date.now()).toISOString()
+    const cur = byKey.get('gmail:' + id)
+    // Unchanged since we sorted it: nothing to do.
+    if (!force && cur && cur.last_msg_at && Date.parse(cur.last_msg_at) >= Date.parse(lastAt)) { out.skipped++; return }
+    const subject = cleanSubject(hdr(msgs[0], 'Subject'))
+    const from = hdr(last, 'From')
+    const froms = msgs.map(m => hdr(m, 'From'))
+    const labels: string[] = Array.from(new Set(msgs.flatMap(m => (Array.isArray(m?.labelIds) ? m.labelIds : []) as string[])))
+    const contacts = Array.from(new Set(msgs.flatMap(m => [...addressesIn(hdr(m, 'From')), ...addressesIn(hdr(m, 'To')), ...addressesIn(hdr(m, 'Cc'))])))
+      .filter(a => a !== mailbox.toLowerCase()).slice(0, 30)
+    const archived = archivedNoReply(last?.labelIds, from, mailbox)
+    const base = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(from).slice(0, 200), contacts, link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso() }
+    let row: Record<string, unknown>
+    // Once private, always private: a sender later dropping off the list never re-opens an item to the model.
+    // Every From line counts, so a private sender anywhere in the thread keeps it from the model.
+    if (cur?.private || froms.some(f => isPrivateMail(f, subject, priv))) {
+      row = { ...base, bucket: 'needs_you', title: 'Private email', what: '', todo: 'Open it in Gmail.', plan: '', draft: null, private: true, audit: null, due: null }
+      out.private++
+    } else if (noiseByLabel(labels)) {
+      row = { ...base, bucket: 'noise', title: maskSecrets(subject).slice(0, 200), what: '', todo: '', plan: '', private: false, audit: null }
+      out.noise++
+    } else if (froms.every(f => isMachineMail(f)) && !machineNeedsRead(subject)) {
+      // System mail, by sender, no model. A long run of alerts in one thread is one item to look into.
+      const bucket = machineBucket(msgs.length)
+      row = { ...base, bucket, title: maskSecrets(subject).slice(0, 200), what: msgs.length > 1 ? msgs.length + ' automated messages in this thread.' : 'An automated message.', todo: bucket === 'look_into' ? 'See why this keeps alerting.' : '', plan: '', private: false, audit: null }
+      out.machine++
+    } else {
+      // Only the newest messages, one by one: a 98-message thread in one read was too big and was skipped silently.
+      const tail = msgs.slice(-MSGS_TO_MODEL)
+      const full = await Promise.all(tail.map(m => gmailGet(token, '/messages/' + encodeURIComponent(str(m.id)) + '?format=full')))
+      if (full.some(f => !f.ok)) return fail(id)
+      const fm = full.map(f => (f.ok ? f.data : null) as any)
+      const thread = fm.map(m => '--- ' + etStamp(Number(m.internalDate) || 0) + ' · from ' + hdr(m, 'From') + ' · to ' + hdr(m, 'To') + (hdr(m, 'Cc') ? ' · cc ' + hdr(m, 'Cc') : '') + '\n' + bodyOf(m.payload)).join('\n\n')
+      // Later mail on the same subject OR with the same person (any thread), so a matter answered elsewhere is not left
+      // open. Each related thread shows its newest message's date, sender and snippet.
+      const person = replyTarget(froms, mailbox)[0] || ''
+      const terms = [subject.length >= 6 ? 'subject:"' + subject.replace(/"/g, '').slice(0, 80) + '"' : '', person ? 'from:' + person : '', person ? 'to:' + person : ''].filter(Boolean)
+      let related = ''
+      if (terms.length) {
+        const rl = await gmailGet(token, '/threads?maxResults=6&q=' + encodeURIComponent('{' + terms.join(' ') + '} -in:chats -in:drafts after:' + Math.floor(Date.parse(lastAt) / 1000 - 3600)))
+        const others = rl.ok ? ((rl.data?.threads || []) as any[]).filter(x => str(x.id) !== id).slice(0, 4) : []
+        const lines: string[] = []
+        for (const x of others) {
+          // A private thread is never shown, however it was found: every From, its subject, and the desk's own flag.
+          const known = byKey.get('gmail:' + str(x.id))
+          if (known?.private) continue
+          const m = await gmailGet(token, '/threads/' + encodeURIComponent(str(x.id)) + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
+          if (!m.ok) continue
+          const rm = (m.data?.messages || []) as any[]
+          const lm = rm.slice(-1)[0]
+          if (!lm || !relatedSafe(rm.map(y => hdr(y, 'From')), hdr(rm[0], 'Subject'), priv)) continue
+          if (!known) { const { data: pv } = await sb.from('gm_desk_items').select('private').eq('source_key', 'gmail:' + str(x.id)).maybeSingle(); if ((pv as any)?.private) continue }
+          if (Number(lm.internalDate) > Date.parse(lastAt) - 3600_000) lines.push(maskSecrets('- ' + etStamp(Number(lm.internalDate)) + ' · from ' + hdr(lm, 'From') + ': ' + str(lm.snippet || x.snippet).slice(0, 240)))
+        }
+        if (lines.length) related = '\n\nLater mail with the same person or subject, in OTHER threads (newest message of each):\n' + lines.join('\n')
+      }
+      const content = maskSecrets(nowLine + '\nMailbox owner: ' + mailbox + '\nSubject: ' + subject + '\nGmail labels: ' + labels.join(', ') + (archived ? '\nThis thread was archived and Jon has not replied.' : '') + '\nMessages in thread: ' + msgs.length + '\n\nThread (newest last):\n' + thread + related)
+      // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
+      const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + lessons, 1200), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
+      const s = a ? readSort(a, subject) : null
+      if (!s) { out.stopped = out.stopped || 'model'; return fail(id) }
+      const set = settle(s.bucket, b ? readAudit(b) : null)
+      const draft = s.draft ? { to: replyTarget(froms, mailbox), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() } : null
+      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo: s.todo, plan: s.plan, private: false }
+      if (s.due && !(cur && (await jonChose(cur.id, 'due')))) row.due = s.due
+      // A draft Jon (or an edit he asked for) already changed is his: a new message updates the summary, not his words.
+      if (!cur || !cur.draft || !(await hasEdits(cur.id))) row.draft = draft
+      else if (!force) row.todo = 'New reply since you edited this. ' + s.todo
+      if (!force && person) people.add(person)
+    }
+    if (cur) {
+      // A pile Jon chose stays on a recheck; a NEWER message may move it again.
+      if (force && (await jonChose(cur.id, 'bucket'))) delete row.bucket
+      // A newer message reopens anything closed (Done, Later, Approved, No, Given); a recheck never reopens.
+      const reopen = !force && (cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready' || cur.status === 'no' || cur.status === 'given')
+      const note = force ? 'checked again against today\'s date' : cur.status === 'ready' ? 'a new reply came in after you approved; approval taken back, check the draft' : 'new message, sorted again'
+      const r = await sb.from('gm_desk_items').update({ ...row, status: reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: note }].slice(-50) }).eq('id', cur.id)
+      if (!r.error) out.updated++; else fail(id)
+    } else {
+      const r = await sb.from('gm_desk_items').insert({ ...row, status: 'open', receipt: [{ at: nowIso(), by: 'Sorter', what: 'sorted' }] })
+      if (!r.error) out.made++; else fail(id)
+    }
+  }
+
+  let next = 0
+  const worker = async () => {
+    while (next < ids.length) {
+      if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
+      const id = ids[next++]
+      try { await one(id) } catch { fail(id) }
+    }
+  }
+  await Promise.all(Array.from({ length: WORKERS }, worker))
+  out.left = Math.max(0, ids.length - next)
+  // Then the daily recheck: open drafts and due dates sorted on an earlier day are read again against today.
+  if (!out.stopped) {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+    const { data: open } = await sb.from('gm_desk_items').select('*').eq('status', 'open').eq('private', false).like('source_key', 'gmail:%').order('updated_at', { ascending: true }).limit(200)
+    const again = ((open || []) as any[]).map(itemFromRow)
+      .filter(it => needsRecheck(it, today) || addressesIn(it.sender).some(a => people.has(a)))
+      .map(it => it.source_key.slice(6)).filter(id => !done.has(id)).slice(0, 30)
+    let k = 0
+    const reworker = async () => {
+      while (k < again.length) {
+        if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
+        const id = again[k++]
+        try { await one(id, true); out.rechecked++ } catch { fail(id) }
+      }
+    }
+    await Promise.all(Array.from({ length: WORKERS }, reworker))
+  }
+  if (page) out.stopped = out.stopped || 'more'
+  // Only move the mark when every thread was read, so a stopped or failed run picks up the rest next time.
+  const clean = !out.stopped && out.failed === 0
+  await setSetting(DESK_KEY, { ...(st || {}), runningSince: null, ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
+  return out
+}
+
+/** Jon's corrections, newest first: pile moves, No with a reason, and his own draft wording. Never private items. */
+async function learned(): Promise<string> {
+  const sb = supabaseAdmin()
+  const { data: vs } = await sb.from('gm_desk_versions').select('item_id,by,changes,at').is('undone_at', null).order('id', { ascending: false }).limit(300)
+  const mine = ((vs || []) as any[]).filter(v => !/^Claude|^Sorter/.test(str(v.by)))
+  if (!mine.length) return ''
+  const ids = Array.from(new Set(mine.map(v => str(v.item_id)))).slice(0, 100)
+  const { data: its } = await sb.from('gm_desk_items').select('id,sender,title,private,reason').in('id', ids)
+  const byId = new Map(((its || []) as any[]).filter(i => !i.private).map(i => [str(i.id), i]))
+  const out: Lesson[] = []
+  let wording = 0
+  for (const v of mine) {
+    const it = byId.get(str(v.item_id))
+    if (!it) continue
+    for (const c of (v.changes || []) as any[]) {
+      if (c.field === 'bucket') out.push({ kind: 'pile', sender: str(it.sender), title: str(it.title), from: str(c.before), to: str(c.after) })
+      else if (c.field === 'status' && c.after === 'no' && str(it.reason).trim()) out.push({ kind: 'no', sender: str(it.sender), title: str(it.title), text: str(it.reason) })
+      else if (c.field === 'draft.body' && wording < 3 && str(c.after).trim()) { wording++; out.push({ kind: 'wording', sender: str(it.sender), title: str(it.title), text: str(c.after) }) }
+    }
+    if (out.length >= 20) break
+  }
+  return lessonLines(out)
+}
+
+/** Is there a message on the thread newer than the one the item was sorted from? A read error counts as "yes", so Yes
+ *  never goes through on a thread we could not check. */
+async function newerMessage(threadId: string, lastMsgAt: string | null): Promise<boolean> {
+  const grant = await getGoogleReadGrant()
+  if (!grant.email || !grant.granted) return true
+  const t = await accessTokenFor(grant.email)
+  if (!t.token) return true
+  const meta = await gmailGet(t.token, '/threads/' + encodeURIComponent(threadId) + '?format=minimal')
+  if (!meta.ok) return true
+  const msgs = (meta.data?.messages || []) as any[]
+  const last = Number(msgs[msgs.length - 1]?.internalDate) || 0
+  return !!lastMsgAt && last > Date.parse(lastMsgAt) + 1000
+}
+
+async function hasEdits(itemId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin().from('gm_desk_versions').select('changes').eq('item_id', itemId).is('undone_at', null).limit(50)
+  return ((data || []) as any[]).some(v => (v.changes || []).some((c: any) => str(c.field).startsWith('draft.')))
+}
+async function jonChose(itemId: string, field: string): Promise<boolean> {
+  const { data } = await supabaseAdmin().from('gm_desk_versions').select('by,changes').eq('item_id', itemId).is('undone_at', null).limit(50)
+  return ((data || []) as any[]).some(v => !/^Claude/.test(str(v.by)) && (v.changes || []).some((c: any) => c.field === field))
+}

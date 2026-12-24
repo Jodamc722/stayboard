@@ -8,7 +8,7 @@
 // The procedure Jon and Bernadette confirmed on EXP-2617813419-XT4WV (PT 205 Studio, paid $314.13):
 //   1. Only bookings that are already PAID (fully paid, balance 0), from Expedia, with a Service line
 //      above $0 and no Revenue Fee / Cleaning fee line yet.
-//   2. Add "Revenue Fee" = 2% x (Accommodation fare + Markup), realized on the check-in date.
+//   2. Add "Revenue Fee" (see NET, NOT GROSS below: Service - the whole-dollar cleaning fee), realized on the check-in date.
 //   3. Add "Cleaning fee", realized on the check-in date (one date, not spread by night). Jon, 2026-12-16: "Start
 //      with the RMV (Revenue Fee), and then the rest should be the cleaning fee": Cleaning fee = Service - Revenue
 //      Fee, from the live booking, so the fee lines net to the Service exactly and only the taxes can need a plug.
@@ -37,6 +37,17 @@
 //
 // THE PLUG. The difference put on the channel Tourism Tax. It must bring the folio to exactly the amount
 // paid; above `plugMax` (default $25) the booking is not split here: a person looks at it.
+//
+// NET, NOT GROSS (Jon, 2026-12-23: "moving forward let's calculate it on the net"). Penny's check of 786 Expedia
+// stays: Service - 2% x (Accommodation fare + Markup + Host channel Fee, which is negative) lands on a whole-dollar
+// cleaning fee to the cent on 765 of them; on the gross, none do. So:
+//   Cleaning fee = Service - 2% x net, ROUNDED TO THE WHOLE DOLLAR; Revenue Fee = Service - Cleaning fee.
+// The fee lines still net to the Service exactly. Guesty's automatic tax lines go to $0 (autoTax 'zero', the
+// default now), so Expedia's own tax lines keep Expedia's amounts. A Service too small to hold a clean (the
+// December Elser stays at about $18) is refused: a person decides.
+// REPAIR (same day): planRepair() takes a folio that is ALREADY split (by anyone, on the old gross rule) to the
+// net rule: the two fee lines are adjusted, the automatic tax lines go to $0 and the Expedia Tourism Tax goes
+// back to what makes the folio equal what was paid. Dry run first; nothing writes without a person's click.
 import { isExpedia } from './expedia-watch-rules'
 
 export const SPLIT_SETTINGS_KEY = 'expedia_split'
@@ -44,10 +55,14 @@ export const SPLIT_LOG_KEY = 'expedia_split_log'
 export const LOG_MAX = 2000
 export const PLUG_MAX_DEFAULT = 25
 export const REVENUE_PCT_DEFAULT = 2
-/** Revenue Fee within this of 2% x (fare + markup) passes the audit. */
+/** Revenue Fee within this of the net rule passes the audit. */
 export const AUDIT_REV_TOL = 0.02
 export const REV_TITLE = 'Revenue Fee'
 export const CF_TITLE = 'Cleaning fee'
+/** Below this the Service cannot hold a clean (December Elser stays carried about $18): refused, a person decides. */
+export const MIN_CLEANING = 40
+/** The net rule lands within cents of a whole dollar; further than this is flagged on the plan (never blocked). */
+export const WHOLE_TOL = 0.05
 
 export type AutoTaxRule = 'reverse-service' | 'zero'
 /** 'adjust': adjust the existing tax lines (Bernadette's way). 'add-line': add a manual tax line per tax instead. */
@@ -96,7 +111,8 @@ export function cleanSettings(v: any): SplitSettings {
     cleaning,
     plugMax: Number.isFinite(plugMax) && plugMax >= 0 && plugMax <= 500 ? plugMax : PLUG_MAX_DEFAULT,
     revenuePct: Number.isFinite(revenuePct) && revenuePct > 0 && revenuePct <= 20 ? revenuePct : REVENUE_PCT_DEFAULT,
-    autoTax: o.autoTax === 'zero' ? 'zero' : 'reverse-service',
+    // 'zero' by default since 2026-12-23 (net rule): Expedia's own tax lines keep Expedia's amounts.
+    autoTax: o.autoTax === 'reverse-service' ? 'reverse-service' : 'zero',
     taxMethod: o.taxMethod === 'add-line' ? 'add-line' : 'adjust',
   }
 }
@@ -128,7 +144,21 @@ export const TAX_TYPES = ['TT', 'CT', 'LT', 'ST', 'TAX', 'TRT', 'VAT', 'GST', 'C
 export const folioTotal = (lines: Line[]) => cents(lines.reduce((t, l) => t + l.amount, 0))
 const isService = (l: Line) => !l.isTax && l.normalType === 'AFE' && (l.secondIdentifier === 'SERVICE' || (!l.secondIdentifier && /^service$/i.test(l.title)))
 const isRevFee = (l: Line) => !l.isTax && /^revenue\s*fee$/i.test(l.title)
+const isHostFee = (l: Line) => !l.isTax && (l.normalType === 'PCM' || /^host\s*channel\s*fee$/i.test(l.title))
 const isCleaning = (l: Line) => !l.isTax && (l.normalType === 'CF' || /^cleaning\s*fee$/i.test(l.title))
+/** The net the Revenue Fee is taken on: Accommodation fare + Markup + Host channel Fee (negative). */
+export function netOf(lines: Line[]): { fare: number; markup: number; hostFee: number; net: number } {
+  const sum = (f: (l: Line) => boolean) => cents(lines.filter(l => !l.isTax && f(l)).reduce((t, l) => t + l.amount, 0))
+  const fare = sum(l => l.normalType === 'AF'), markup = sum(l => l.normalType === 'MAR'), hostFee = sum(isHostFee)
+  return { fare, markup, hostFee, net: cents(fare + markup + hostFee) }
+}
+/** The net rule: cleaning = Service - pct x net to the whole dollar; Revenue Fee = Service - cleaning. */
+export function netSplit(service: number, net: number, pct: number): { cleaning: number; revenueFee: number; exact: number; off: number } {
+  const exact = cents(service - (pct / 100) * net)
+  const cleaning = Math.round(exact)
+  return { cleaning, revenueFee: cents(service - cleaning), exact, off: cents(Math.abs(exact - cleaning)) }
+}
+
 /** The fee code a tax's appliedOnFees names a line by: AF / CF, or the AFE's own fee type. */
 const feeCode = (normalType: string, second: string | null) => normalType === 'AFE' ? (second || '') : normalType
 
@@ -164,7 +194,7 @@ export type SplitInput = {
   /** The listing's own cleaning fee in Guesty (prices.cleaningFee), read live at split time. Shown beside the remainder only. */
   guestyCleaningFee?: number | null
 }
-export type RefusalCode = 'not_expedia' | 'not_confirmed' | 'not_paid' | 'no_service' | 'already_split' | 'touched' | 'no_remainder' | 'tax_setup' | 'no_tt' | 'big_plug' | 'mismatch'
+export type RefusalCode = 'small_service' | 'not_split' | 'nothing_to_fix' | 'not_expedia' | 'not_confirmed' | 'not_paid' | 'no_service' | 'already_split' | 'touched' | 'no_remainder' | 'tax_setup' | 'no_tt' | 'big_plug' | 'mismatch'
 export type Refusal = { ok: false; code: RefusalCode; reason: string }
 
 /** One Guesty call. `body` is sent as is; a 'tax' op's body is filled in at run time against the live line. */
@@ -177,7 +207,7 @@ export type ExpectedLine = { title: string; normalType: string; secondIdentifier
 export type Plan = {
   ok: true
   id: string; code: string; checkIn: string; unitType: string
-  service: number; fare: number; markup: number; revenueFee: number; cleaning: number
+  service: number; fare: number; markup: number; hostFee: number; net: number; revenueFee: number; cleaning: number
   /** The sanity check on the cleaning fee (the remainder): the table's value, the listing's Guesty fee, and a flag
    *  when the remainder is more than CHECK_TOL away from both (flagged, never blocked). */
   check: { table: number | null; guesty: number | null; flag: string | null }
@@ -247,14 +277,16 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
   const unitType = typeKey(r.building, r.bedrooms)
 
   const service = svc[0].amount
-  const fare = cents(lines.filter(l => !l.isTax && l.normalType === 'AF').reduce((t, l) => t + l.amount, 0))
-  const markup = cents(lines.filter(l => !l.isTax && l.normalType === 'MAR').reduce((t, l) => t + l.amount, 0))
-  const revenueFee = cents((s.revenuePct / 100) * (fare + markup))
-  if (!(revenueFee > 0)) return no('mismatch', 'no accommodation fare to take the Revenue Fee from')
-  // THE REMAINDER (Jon, 2026-12-16: "Start with the RMV (Revenue Fee), and then the rest should be the cleaning fee").
-  // Cleaning fee = Service - Revenue Fee, so the fee lines always net to the Service exactly; only taxes can need a plug.
-  const cleaning = cents(service - revenueFee)
-  if (!(cleaning > 0)) return no('no_remainder', 'the Revenue Fee ($' + revenueFee.toFixed(2) + ') is not less than the Service ($' + service.toFixed(2) + '); nothing is left for the cleaning fee')
+  // THE NET RULE (Jon, 2026-12-23: "moving forward let's calculate it on the net"). The Revenue Fee is 2% of what
+  // Expedia actually pays for the room: Accommodation fare + Markup + Host channel Fee (negative). The cleaning fee
+  // is the rest of the Service to the whole dollar, and the Revenue Fee takes the cents, so the fee lines still net
+  // to the Service exactly; only taxes can need a plug.
+  const { fare, markup, hostFee, net } = netOf(lines)
+  if (!(net > 0)) return no('mismatch', 'no accommodation fare to take the Revenue Fee from')
+  const ns = netSplit(service, net, s.revenuePct)
+  const cleaning = ns.cleaning, revenueFee = ns.revenueFee
+  if (!(revenueFee > 0)) return no('no_remainder', 'the Service ($' + service.toFixed(2) + ') does not hold a Revenue Fee on the net ($' + net.toFixed(2) + ')')
+  if (cleaning < MIN_CLEANING) return no('small_service', 'the Service ($' + service.toFixed(2) + ') is too small to hold a clean: after 2% of the net it leaves $' + Math.max(0, cleaning).toFixed(2) + '; a person decides')
   const check = cleaningCheck(cleaning, s.cleaning[unitType] ?? null, r.guestyCleaningFee ?? null)
 
   // The taxes Guesty will move. Every tax that touches Service, the Revenue Fee or the Cleaning fee must be a
@@ -327,7 +359,7 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
 
   return {
     ok: true, id: r.id, code: r.code, checkIn: r.checkIn, unitType,
-    service, fare, markup, revenueFee, cleaning, check, autoPredicted, autoFinal, plug, totalPaid, expectedTotal,
+    service, fare, markup, hostFee, net, revenueFee, cleaning, check, autoPredicted, autoFinal, plug, totalPaid, expectedTotal,
     before, after, ops,
     fingerprint: fp([r.id, r.checkIn, lines.map(l => [l.title.toLowerCase(), l.normalType, l.secondIdentifier, l.origin, l.amount]), totalPaid, cents(num(m.balanceDue)), s.revenuePct, s.plugMax, s.autoTax, s.taxMethod, ops.map(o => [o.kind, o.label])]),
   }
@@ -420,11 +452,14 @@ export function auditSplit(r: AuditInput, s: SplitSettings): AuditRow {
   const issues: AuditRow['issues'] = []
   const svc = cents(ls.filter(isService).reduce((t, l) => t + l.amount, 0))
   if (!same(svc, 0)) issues.push({ kind: 'service', text: 'Service is $' + svc.toFixed(2) + ', not $0' })
-  const fare = ls.filter(l => !l.isTax && l.normalType === 'AF').reduce((t, l) => t + l.amount, 0)
-  const markup = ls.filter(l => !l.isTax && l.normalType === 'MAR').reduce((t, l) => t + l.amount, 0)
-  const wantRf = cents((s.revenuePct / 100) * (fare + markup))
+  // On the net since 2026-12-23 (Jon: "moving forward let's calculate it on the net").
+  const { net } = netOf(ls)
+  const raw0: any[] = Array.isArray(r.money?.invoiceItems) ? r.money.invoiceItems : []
+  const svc0 = raw0.find(x => isService(lineOf(x)))
+  const orig0 = svc0 && Number(svc0.baseAmount) > 0 ? cents(Number(svc0.baseAmount)) : null
+  const wantRf = orig0 != null ? netSplit(orig0, net, s.revenuePct).revenueFee : cents((s.revenuePct / 100) * net)
   const rf = cents(ls.filter(isRevFee).reduce((t, l) => t + l.amount, 0))
-  if (Math.abs(rf - wantRf) > AUDIT_REV_TOL + 1e-9) issues.push({ kind: 'revfee', text: 'Revenue Fee $' + rf.toFixed(2) + ', expected $' + wantRf.toFixed(2) + ' (' + s.revenuePct + '% of $' + cents(fare + markup).toFixed(2) + ')' })
+  if (Math.abs(rf - wantRf) > AUDIT_REV_TOL + 1e-9) issues.push({ kind: 'revfee', text: 'Revenue Fee $' + rf.toFixed(2) + ', expected $' + wantRf.toFixed(2) + ' (' + s.revenuePct + '% of the net $' + net.toFixed(2) + (orig0 != null ? ', cleaning to the whole dollar' : '') + ')' })
   const unitType = typeKey(r.building, r.bedrooms)
   const table = s.cleaning[unitType]
   const cf = cents(ls.filter(isCleaning).reduce((t, l) => t + l.amount, 0))
@@ -443,6 +478,78 @@ export function auditSplit(r: AuditInput, s: SplitSettings): AuditRow {
   const paid = cents(num(r.money?.totalPaid))
   if (!same(bal, 0)) issues.push(paid <= 0 ? { kind: 'unpaid', text: 'nothing paid yet (balance $' + bal.toFixed(2) + ')' } : { kind: 'balance', text: 'balance due $' + bal.toFixed(2) + ' (paid $' + paid.toFixed(2) + ')' })
   return { id: r.id, code: r.code, checkIn: r.checkIn, unitType, splitBy: r.splitBy || null, ok: issues.length === 0, issues }
+}
+
+// ─── REPAIR: AN ALREADY-SPLIT FOLIO TO THE NET RULE (DRY RUN) ──────────────────────────────────────
+
+export type RepairChange = { line: string; lineId: string; origin: string; tax: boolean; now: number; target: number; delta: number; body: any }
+export type RepairPlan = {
+  ok: true; id: string; code: string; checkIn: string
+  service: number; net: number; revenueFee: number; cleaning: number
+  totalPaid: number; totalNow: number; totalAfter: number
+  changes: RepairChange[]
+  /** True when the folio already matches the net rule: nothing to change. */
+  clean: boolean
+  /** Changes when the folio or the settings change: the live repair refuses on a mismatch. */
+  fingerprint: string
+}
+
+/**
+ * The ONLY bookings the live repair may write (Jon, 2026-12-23, on EXP-2602041069-84ZI0: "Go ahead and adjust this
+ * folio"). Widening this list is a code change with its own review and Jon's yes.
+ */
+export const REPAIR_ALLOW: readonly string[] = ['6af72410c0a0418b5d726e5c']
+
+/**
+ * What it takes to bring a folio that is ALREADY split (by anyone, e.g. on the old gross rule) to the net rule:
+ * Revenue Fee and Cleaning fee to their net amounts, Guesty's automatic tax lines to $0, and the Expedia Tourism
+ * Tax (channel line) set so the folio equals what was paid. Pure: a dry run that changes nothing. A folio with
+ * more than one Revenue Fee or Cleaning fee line, or none, is refused (a person looks).
+ */
+export function planRepair(r: SplitInput, s: SplitSettings): RepairPlan | Refusal {
+  const no = (code: RefusalCode, reason: string): Refusal => ({ ok: false, code, reason })
+  if (!isExpedia(r.source)) return no('not_expedia', 'not an Expedia booking (source ' + (r.source || 'none') + ')')
+  const m = r.money || {}
+  const raw: any[] = Array.isArray(m.invoiceItems) ? m.invoiceItems : []
+  const lines: Line[] = raw.map(lineOf)
+  if (!isSplit(raw)) return no('not_split', 'not split yet: use the normal split')
+  const rfs = lines.filter(isRevFee), cfs = lines.filter(isCleaning)
+  if (rfs.length !== 1 || cfs.length !== 1) return no('mismatch', 'expected one Revenue Fee and one Cleaning fee line, found ' + rfs.length + ' and ' + cfs.length + '; a person looks')
+  const svcRaw = raw.filter(x => isService(lineOf(x)))
+  if (svcRaw.length > 1) return no('mismatch', 'more than one Service line')
+  const svcNow = cents(lines.filter(isService).reduce((t, l) => t + l.amount, 0))
+  if (!same(svcNow, 0)) return no('mismatch', 'Service is $' + svcNow.toFixed(2) + ', not $0; a person looks')
+  // The Service Expedia sent: its original amount when Guesty kept it, else what the two fee lines hold now.
+  const held = cents(rfs[0].amount + cfs[0].amount)
+  const base = svcRaw[0] && Number(svcRaw[0].baseAmount) > 0 ? cents(Number(svcRaw[0].baseAmount)) : null
+  const service = base ?? held
+  if (base != null && !same(base, held)) return no('mismatch', 'the fee lines hold $' + held.toFixed(2) + ' but the Service was $' + base.toFixed(2) + '; a person looks')
+  const { net } = netOf(lines)
+  if (!(net > 0)) return no('mismatch', 'no accommodation fare to take the Revenue Fee from')
+  const ns = netSplit(service, net, s.revenuePct)
+  if (ns.cleaning < MIN_CLEANING) return no('small_service', 'the Service ($' + service.toFixed(2) + ') is too small to hold a clean; a person decides')
+  const tt = lines.filter(l => l.isTax && l.origin === 'CHANNEL' && l.normalType === 'TT')
+  if (tt.length !== 1) return no('no_tt', tt.length ? 'more than one Expedia Tourism Tax line' : 'no Expedia Tourism Tax line to carry the difference')
+
+  const realize = /^\d{4}-\d{2}-\d{2}$/.test(r.checkIn) ? [{ date: r.checkIn }] : undefined
+  const adj = (l: Line, delta: number, why: string) => ({ reservationId: r.id, priceAdjustments: [{ normalType: l.normalType, ...(l.secondIdentifier ? { secondIdentifier: l.secondIdentifier } : {}), amount: delta, description: 'Expedia fee split, net rule: ' + why, ...(realize ? { realizationDates: realize } : {}), ...(l.id ? { parentInvoiceItemId: l.id } : {}) }] })
+  const changes: RepairChange[] = []
+  const want = (l: Line, target: number, why: string) => {
+    const delta = cents(target - l.amount)
+    if (!same(delta, 0)) changes.push({ line: l.title, lineId: l.id, origin: l.origin, tax: l.isTax, now: l.amount, target, delta, body: { path: ADJ_PATH, ...adj(l, delta, why) } })
+  }
+  want(rfs[0], ns.revenueFee, 'Revenue Fee to ' + s.revenuePct + '% of the net')
+  want(cfs[0], ns.cleaning, 'Cleaning fee = Service - Revenue Fee')
+  for (const l of lines) if (l.isTax && l.origin === 'AUTOMATIC') want(l, 0, 'automatic tax to $0')
+  const totalPaid = cents(num(m.totalPaid))
+  const totalNow = folioTotal(lines)
+  const sumDelta = cents(changes.reduce((t, c) => t + c.delta, 0))
+  const ttTarget = cents(tt[0].amount + (totalPaid - (totalNow + sumDelta)))
+  want(tt[0], ttTarget, 'Tourism Tax set so the folio equals what was paid')
+  const totalAfter = cents(totalNow + changes.reduce((t, c) => t + c.delta, 0))
+  if (!same(totalAfter, totalPaid)) return no('mismatch', 'the folio after would be $' + totalAfter.toFixed(2) + ', not the $' + totalPaid.toFixed(2) + ' paid')
+  return { ok: true, id: r.id, code: r.code, checkIn: r.checkIn, service, net, revenueFee: ns.revenueFee, cleaning: ns.cleaning, totalPaid, totalNow, totalAfter, changes, clean: changes.length === 0,
+    fingerprint: fp([r.id, lines.map(l => [l.id, l.title.toLowerCase(), l.normalType, l.origin, l.amount]), totalPaid, s.revenuePct]) }
 }
 
 /** Who made the split, read off the folio: the person Guesty logged on the Revenue Fee line. */

@@ -275,6 +275,16 @@ export const AI_TASKS: AiTask[] = [
   { key: 'boards-summary', title: 'Boards — where an email card stands', group: 'Operations', def: 'haiku', background: true,
     what: 'Reads the email thread behind one card on a person\'s board and writes 2–4 sentences: who said what last, what is open, whose move it is.',
     matters: 'Only the board\'s owner reads it, beside the email link. A weak line costs a click into the thread. Runs only when the thread has a new message, at most 8 cards a board an hour, 7 AM–7 PM.' },
+  // GM desk (Jon, 2026-12-23): Jon's email sorted into piles, a second pass checking it, and edits he asks for.
+  { key: 'gm-desk-sort', title: 'GM desk — sorting Jon\'s email', group: 'Operations', def: 'sonnet', background: true,
+    what: 'Reads one email thread from Jon\'s inbox and puts it in a pile (needs you, look into, waiting, close, notification, noise) with one line on what it is, what to do, a short plan and a reply draft.',
+    matters: 'Only Jon sees it, on the GM desk. A wrong pile hides something that needs him; the checker pass catches most. At most 25 threads a run, only threads that changed.' },
+  { key: 'gm-desk-audit', title: 'GM desk — checking the sort', group: 'Operations', def: 'haiku', background: true,
+    what: 'Sorts the same thread again without seeing the first answer. Where the two differ, the thread goes to the more urgent pile and the card says so.',
+    matters: 'The safety net for the sort. One short call a thread.' },
+  { key: 'gm-desk-edit', title: 'GM desk — changing a draft as Jon asks', group: 'Operations', def: 'sonnet',
+    what: 'Rewrites a reply draft, plan, owner or due date on one desk item the way Jon asks in the box under it.',
+    matters: 'Jon reads the result before anything goes anywhere. It cannot approve, add an address or add a dollar amount.' },
   // And what Adam takes from a document: the rules he files as memories.
   { key: 'adam-study', title: 'Adam — learning from an uploaded file', group: 'Garden Hotel', def: 'sonnet', background: true,
     what: 'Reads one uploaded hotel document and lists the rules and facts it states, which become Adam\'s memories.',

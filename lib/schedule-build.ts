@@ -457,8 +457,18 @@ if (view === 'day') {
 // of truth, so board-added tasks show on the calendar even without a Guesty checkout.
 try {
 const { data: manual } = await db.from('schedule_manual_cleans').select('listing_id,date,breezeway_task_id').gte('date', start).lte('date', end)
+// A LOGGED MANUAL CLEAN FOLLOWS ITS TASK (Jon, 2026-12-23: "the team deleted it and it still showing"). The log row
+// keeps the day it was added; when its Breezeway task is deleted, or moved to another day, the row is a ghost.
+const _mIds = ((manual || []) as any[]).map(r => String(r.breezeway_task_id || '')).filter(Boolean)
+const _mTask = new Map<string, { status: string; date: string }>()
+if (_mIds.length) {
+  const { data: _mt } = await db.from('breezeway_tasks_sync').select('id,status,scheduled_date').in('id', _mIds)
+  for (const t of (_mt || []) as any[]) _mTask.set(String(t.id), { status: String(t.status || ''), date: String(t.scheduled_date || '').slice(0, 10) })
+}
 for (const mr of (manual || []) as any[]) {
 const id = String(mr.listing_id); const d = String(mr.date).slice(0, 10)
+const _t = mr.breezeway_task_id ? _mTask.get(String(mr.breezeway_task_id)) : null
+if (_t && (/delet|cancel/i.test(_t.status) || (_t.date && _t.date !== d))) continue
 if (cleans.some(c => c.listingId === id && c.date === d)) continue
 const m = meta[id]
 cleans.push({ listingId: id, unit: m?.name || 'Unit', ...placeOf(m, null), hub: m?.hub || 'Other', date: d, guestOut: null, nights: null, bedrooms: m?.bedrooms ?? null, checkInTime: m?.checkIn || null, checkOutTime: m?.checkOut || null, sameDayTurn: false, nextArrival: null, doorCode: m?.doorCode || null, cleaningTime: m?.cleaningTime || null, vendor: m?.vendor || null, assignedIds: [], assignedNames: [], syncStatus: 'synced', breezewayTaskId: mr.breezeway_task_id ? String(mr.breezeway_task_id) : null, manual: true, cleaningFee: m?.listFee ?? null, feeSource: m?.listFee ? 'listing' : null })
@@ -561,7 +571,8 @@ const _to = Date.now()
           for (const key of Object.keys(mk)) {
             for (const c of ((mk[key] || []) as any[])) {
               const hit = smap.get(String(c.listingId) + '|' + String(c.date).slice(0, 10))
-              if (hit) {
+              // A pick staged before the clean was moved to another day belongs to no one now (2026-12-23).
+              if (hit && !c.movedTo) {
                 // The main pick, then its helpers (migration 239; absent columns read as none).
                 const hIds = Array.isArray(hit.helper_ids) ? hit.helper_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []
                 const hNames = Array.isArray(hit.helper_names) ? hit.helper_names.map(String) : []

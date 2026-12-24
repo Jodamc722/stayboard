@@ -2,8 +2,8 @@
 // Setting app_settings 'pacer_new_units':
 //   { on, to[], cc[], hour, since, sent: { [listingId]: 'YYYY-MM-DD' }, lastRun }
 // OFF until Jon turns it on (Jon's rule: no email goes out without his yes). `since` is set when it is turned on, so
-// switching it on never mails the listings created before that. Each listing is sent once, in the email for the day
-// it was created (or the next run after it, if the run that day missed it).
+// switching it on never mails the listings created before that. After 6pm ET, each property with newly FINISHED listings
+// gets one email. A listing is written down as sent BEFORE its email goes, so a crash can never send it twice.
 import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
@@ -11,11 +11,12 @@ import { sendResendEmail } from '@/lib/resend-send'
 import { listRecords, readRecord } from '@/lib/owner-onboard-server'
 import { unitsOf } from '@/lib/owner-onboard'
 import { priceLabsMarks } from '@/lib/pricelabs-setup'
-import { pacerUnit, pickNew, pacerHtml, pacerSubject, type PacerUnit, type PacerOnboard, type PacerComp } from '@/lib/pacer-new-units-rules'
+import { siteOrigin } from '@/lib/site-origin'
+import { pacerUnit, pickNew, planPacer, propertyKey, pacerHtml, pacerSubject, type PacerUnit, type PacerOnboard } from '@/lib/pacer-new-units-rules'
 
 export const PACER_KEY = 'pacer_new_units'
 const TZ = 'America/New_York'
-const ymdET = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d)
+export const ymdET = (d = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(d)
 const hourET = (d = new Date()) => Number(new Intl.DateTimeFormat('en-US', { timeZone: TZ, hour: 'numeric', hourCycle: 'h23' }).format(d))
 
 export type PacerCfg = { on: boolean; to: string[]; cc: string[]; hour: number; since: string; sent: Record<string, string>; lastRun?: string }
@@ -33,91 +34,102 @@ export async function getPacerCfg(): Promise<PacerCfg> {
   }
 }
 
-/** The onboarding record behind a listing: owner, live date, fee and what the owner said about the home. */
-async function onboardFor(listingId: string): Promise<PacerOnboard | null> {
+/** The onboarding record behind each listing: live date, a key for the owner, and the owner's own facts once the form is in. */
+async function onboardFor(ids: string[]): Promise<Map<string, PacerOnboard>> {
+  const want = new Set(ids), out = new Map<string, PacerOnboard>()
   const idx = (await listRecords().catch(() => [])).filter(r => !r.archived)
-  const order = [...idx.filter(r => r.listingId === listingId), ...idx.filter(r => r.listingId !== listingId)].slice(0, 120)
-  for (const row of order) {
-    const rec = await readRecord(row.code).catch(() => null)
+  const recs = await Promise.all(idx.slice(0, 150).map(r => readRecord(r.code).catch(() => null)))
+  for (const rec of recs) {
     if (!rec) continue
+    const filled = rec.steps?.find(s => s.key === 'details')?.status === 'done'
     const homes = unitsOf(rec as any)
-    let i = homes.findIndex(h => h.listingId === listingId)
-    if (i < 0 && rec.attach?.listingId === listingId) i = 0
-    if (i < 0) continue
-    const h = homes[i] || null
-    return {
-      ownerName: String(rec.custom?.ownerName || ''), liveDate: String(rec.deal?.liveDate || ''), fee: typeof rec.deal?.fee === 'number' ? rec.deal.fee : null,
-      home: h ? { sqft: Number(h.sqft) || 0, bedrooms: Number(h.bedrooms) || 0, bathrooms: Number(h.bathrooms) || 0, guests: Number(h.guests) || 0, beds: h.beds || {}, parking: String(h.parking || '') } : null,
+    const add = (id: string | undefined, i: number) => {
+      if (!id || !want.has(id) || out.has(id)) return
+      const h = homes[i]
+      out.set(id, {
+        ownerKey: String(rec.custom?.ownerName || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() || rec.code, liveDate: String(rec.deal?.liveDate || '').slice(0, 10),
+        home: filled && h ? { sqft: Number(h.sqft) || 0, bedrooms: Number(h.bedrooms) || 0, bathrooms: Number(h.bathrooms) || 0, guests: Number(h.guests) || 0, beds: h.beds || {} } : null,
+      })
     }
-  }
-  return null
-}
-
-async function compsFor(listingId: string, building: string | null): Promise<PacerComp[]> {
-  if (!building) return []
-  const { data } = await supabaseAdmin().from('guesty_listings').select('id,nickname,raw').eq('building', building).neq('id', listingId).limit(60)
-  return ((data || []) as any[]).filter(l => l.raw?.active !== false)
-    .map(l => ({ nickname: String(l.nickname || ''), bedrooms: Number.isFinite(Number(l.raw?.bedrooms)) ? Number(l.raw.bedrooms) : null, basePrice: Number(l.raw?.prices?.basePrice) || null, cleaningFee: Number(l.raw?.prices?.cleaningFee) || null, minNights: Number(l.raw?.terms?.minNights) || null }))
-    .sort((a, b) => a.nickname.localeCompare(b.nickname, undefined, { numeric: true }))
-}
-
-/** The brief for given listings (the preview uses this too). */
-export async function buildPacerUnits(ids: string[]): Promise<PacerUnit[]> {
-  if (!ids.length) return []
-  const { data } = await supabaseAdmin().from('guesty_listings').select('id,nickname,building,raw').in('id', ids)
-  const marks = await priceLabsMarks().catch(() => ({} as Record<string, any>))
-  const out: PacerUnit[] = []
-  for (const id of ids) {
-    const row = ((data || []) as any[]).find(r => String(r.id) === id)
-    if (!row) continue
-    const [onboard, comps] = await Promise.all([onboardFor(id), compsFor(id, row.building || null)])
-    out.push(pacerUnit({ id, nickname: row.nickname, building: row.building, raw: row.raw }, { pricelabs: !!marks[id], onboard, comps }))
+    homes.forEach((h, i) => add(h.listingId, i))
+    add(rec.attach?.listingId, 0)
   }
   return out
 }
 
-/** Listings created on or after `since` (ISO) that this would send now. */
-export async function pendingPacerIds(cfg: PacerCfg): Promise<string[]> {
-  if (!cfg.since) return []
-  const { data } = await supabaseAdmin().from('guesty_listings').select('id,raw:raw').gte('raw->>createdAt', cfg.since).limit(200)
-  return pickNew(((data || []) as any[]).map(r => ({ id: String(r.id), raw: r.raw })), cfg.since, cfg.sent).slice(0, 15)
+/** Our other listed units at the same addresses (not the ones being priced). */
+async function neighbours(rows: { id: string; raw: any }[]) {
+  const zips = Array.from(new Set(rows.map(r => String(r.raw?.address?.zipcode || '')).filter(Boolean)))
+  if (!zips.length) return []
+  const mine = new Set(rows.map(r => r.id))
+  const { data } = await supabaseAdmin().from('guesty_listings')
+    .select('id,nickname,bedrooms,address:raw->address,minNights:raw->terms->minNights,active:raw->active,listed:raw->isListed')
+    .in('raw->address->>zipcode', zips).limit(1000)
+  return ((data || []) as any[]).filter(l => l.active !== false && l.listed === true && !mine.has(String(l.id)))
+    .map(l => ({ key: propertyKey(l.address, String(l.id)), nickname: String(l.nickname || ''), bedrooms: l.bedrooms === null ? null : Number(l.bedrooms), minNights: Number(l.minNights) || null }))
+    .sort((a, b) => a.nickname.localeCompare(b.nickname, undefined, { numeric: true }))
 }
 
-/** Send the brief for chosen listings now (Jon's "send it" for a listing created before the email was on). Records them
- *  as sent so the nightly run does not send them again. */
-export async function sendPacerNow(ids: string[]): Promise<{ sent: number; error?: string; units?: string[] }> {
+export async function buildPacerUnits(ids: string[]): Promise<PacerUnit[]> {
+  if (!ids.length) return []
+  const { data } = await supabaseAdmin().from('guesty_listings').select('id,nickname,raw').in('id', ids)
+  const rows = ((data || []) as any[]).map(r => ({ id: String(r.id), nickname: r.nickname, raw: r.raw }))
+  const [onboard, near] = await Promise.all([onboardFor(rows.map(r => r.id)), neighbours(rows)])
+  return rows.map(r => { const key = propertyKey(r.raw?.address, r.id); return pacerUnit(r, { onboard: onboard.get(r.id) || null, comps: near.filter(n => n.key === key) }) })
+}
+
+/** New listings not sent yet, sorted into tonight's emails and what the others are waiting for. */
+export async function planTonight(cfg: PacerCfg): Promise<ReturnType<typeof planPacer>> {
+  if (!cfg.since) return { emails: [], waiting: [] }
+  const { data } = await supabaseAdmin().from('guesty_listings').select('id,active:raw->active,createdAt:raw->>createdAt').gte('raw->>createdAt', cfg.since).limit(300)
+  const marks = await priceLabsMarks().catch(() => ({} as Record<string, any>))   // marked = Pacer has priced it already
+  const ids = pickNew(((data || []) as any[]).map(r => ({ id: String(r.id), raw: { active: r.active, createdAt: r.createdAt } })), cfg.since, cfg.sent).filter(id => !marks[id])
+  return planPacer(await buildPacerUnits(ids), ymdET())
+}
+
+export const pacerEmail = (units: PacerUnit[], today = ymdET()) => ({ subject: pacerSubject(units), html: pacerHtml(units, today, siteOrigin()) })
+
+/** One property's email. Claims its units first; a failed send gives them back so the next run tries again. */
+async function sendProperty(units: PacerUnit[], today: string): Promise<{ sent: string[]; error?: string }> {
   const cfg = await getPacerCfg()
-  if (!cfg.to.length) return { sent: 0, error: 'no recipients' }
-  const units = await buildPacerUnits(ids.slice(0, 10))
+  const go = units.filter(u => !cfg.sent[u.id])
+  if (!go.length) return { sent: [] }
+  if (!cfg.to.length) return { sent: [], error: 'no recipients' }
+  const claim = await setSetting(PACER_KEY, { ...cfg, sent: { ...cfg.sent, ...Object.fromEntries(go.map(u => [u.id, today])) } }, 'pacer-new-units')
+  if (!claim.ok) return { sent: [], error: 'not sent, could not write it down first: ' + claim.error }
+  const r = await sendResendEmail({ to: cfg.to, cc: cfg.cc, ...pacerEmail(go, today), replyTo: ['jon@stay-hospitality.com', 'eric@stay-hospitality.com'] })
+  if (r.ok && !r.error) return { sent: go.map(u => u.name) }
+  const now = await getPacerCfg()
+  const back = { ...now.sent }
+  for (const u of go) delete back[u.id]
+  await setSetting(PACER_KEY, { ...now, sent: back }, 'pacer-new-units')
+  return { sent: [], error: r.error || 'not sent' }
+}
+
+async function sendAll(emails: PacerUnit[][], today: string) {
+  const units: string[] = [], errors: string[] = []
+  for (const e of emails) { const r = await sendProperty(e, today); units.push(...r.sent); if (r.error) errors.push(r.error) }
+  return { sent: units.length, units, ...(errors.length ? { error: errors.join('; ') } : {}) }
+}
+
+/** Send chosen listings now (Jon's "send it"), one email per property, finished or not. Ones already sent are skipped. */
+export async function sendPacerNow(ids: string[]): Promise<{ sent: number; error?: string; units?: string[] }> {
+  const units = await buildPacerUnits(ids.slice(0, 20))
   if (!units.length) return { sent: 0, error: 'listings not found' }
   const today = ymdET()
-  const r = await sendResendEmail({ to: cfg.to, cc: cfg.cc, subject: pacerSubject(units, today), html: pacerHtml(units, today), replyTo: ['jon@stay-hospitality.com', 'eric@stay-hospitality.com'] })
-  if (!r.ok) return { sent: 0, error: r.error }
-  const fresh = await getPacerCfg()
-  const saved = await setSetting(PACER_KEY, { ...fresh, sent: { ...fresh.sent, ...Object.fromEntries(units.map(u => [u.id, today])) } }, 'pacer-new-units')
-  return { sent: units.length, units: units.map(u => u.nickname), ...(saved.ok ? {} : { error: 'sent, but could not record it: ' + saved.error }) }
+  return sendAll(planPacer(units.map(u => ({ ...u, holds: [] })), today).emails, today)
 }
 
-export async function runPacerNewUnits(opts: { force?: boolean } = {}): Promise<{ sent: number; skipped?: string; error?: string; units?: string[] }> {
+export async function runPacerNewUnits(opts: { force?: boolean } = {}): Promise<{ sent: number; skipped?: string; error?: string; units?: string[]; waiting?: string[] }> {
   const cfg = await getPacerCfg()
   if (!cfg.on) return { sent: 0, skipped: 'off' }
-  if (!cfg.to.length) return { sent: 0, skipped: 'no recipients' }
   const today = ymdET()
   if (!opts.force && hourET() < cfg.hour) return { sent: 0, skipped: 'before end of day' }
   if (!opts.force && cfg.lastRun === today) return { sent: 0, skipped: 'already ran today' }
-  const ids = await pendingPacerIds(cfg)
-  if (!ids.length) {
-    await setSetting(PACER_KEY, { ...cfg, lastRun: today }, 'pacer-new-units')
-    return { sent: 0, skipped: 'no new listings' }
-  }
-  const units = await buildPacerUnits(ids)
-  if (!units.length) return { sent: 0, skipped: 'listings not readable' }
-  const r = await sendResendEmail({ to: cfg.to, cc: cfg.cc, subject: pacerSubject(units, today), html: pacerHtml(units, today), replyTo: ['jon@stay-hospitality.com', 'eric@stay-hospitality.com'] })
-  if (!r.ok) return { sent: 0, error: r.error }
-  // Written down right away: a failed save would send the same units again tomorrow, so retry once and say so.
-  const next: PacerCfg = { ...cfg, lastRun: today, sent: { ...cfg.sent, ...Object.fromEntries(units.map(u => [u.id, today])) } }
-  let saved = await setSetting(PACER_KEY, next, 'pacer-new-units')
-  if (!saved.ok) saved = await setSetting(PACER_KEY, next, 'pacer-new-units')
-  if (!saved.ok) return { sent: units.length, error: 'sent, but could not record it: ' + saved.error, units: units.map(u => u.nickname) }
-  return { sent: units.length, units: units.map(u => u.nickname) }
+  const plan = await planTonight(cfg)
+  const waiting = plan.waiting.map(w => `${w.name}: ${w.needs.join(', ')}`)
+  const r = await sendAll(plan.emails, today)
+  // A failed property is tried again on the next hourly run; the ones that went are already written down.
+  if (!r.error) await setSetting(PACER_KEY, { ...(await getPacerCfg()), lastRun: today }, 'pacer-new-units')
+  return { ...r, waiting, ...(r.sent || r.error ? {} : { skipped: waiting.length ? 'no finished listings' : 'no new listings' }) }
 }
