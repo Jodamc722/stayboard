@@ -288,6 +288,8 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const plan = (await portPlans(0, a.guestyId)).find(x => x.guestyId === a.guestyId)
     if (!plan) return { status: 'failed', result: { error: 'no such Botanica booking in the port plan' } }
     if (!plan.virtualId || !plan.virtualTypeId) return { status: 'refused', result: { error: 'no virtual room for this booking; ports go to virtual rooms only' } }
+    // Cloudbeds has it canceled, Guesty still says confirmed (Adam 12-24): a channel question, never a re-port.
+    if (plan.state === 'check_channel') return { status: 'refused', result: { error: plan.why, label: 'check the channel', cloudbedsId: plan.cloudbedsId } }
     // The mirror can be days old for an inactive listing (6103, 12-23), so ask Guesty now: refuse a booking that is no
     // longer live there or whose dates moved, and show what Guesty says on the dry run too.
     const { guestyGet } = await import('@/lib/guesty')

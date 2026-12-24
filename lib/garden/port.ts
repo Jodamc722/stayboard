@@ -23,6 +23,7 @@
 //      started, the payout is recorded as paid (the channel's payment method); then the status: checked in, and
 //      checked out once the stay is over.
 // Cloudbeds' API cannot price a new reservation, which is why step 4 adjusts it.
+import { cbByCode, CHECK_CHANNEL } from './port-match'
 import { supabaseAdmin } from '../supabase-admin'
 import { cbGetV, cbPostV, cbPutV } from './cloudbeds'
 import { roomMap, cbBlocks, cbBlockRoom, cbUnblock, isOurs, MARK, type CbBlock } from './calendar-link'
@@ -55,7 +56,7 @@ export type PortPlan = {
   checkIn: string; checkOut: string; booked: string | null; nights: number; adults: number; children: number; payout: number | null
   status: 'checked_out' | 'checked_in' | 'confirmed'
   source: { id: string; name: string }; virtualId: string | null; virtualTypeId: string | null; physicalId: string | null
-  state: 'ready' | 'done' | 'in_cloudbeds' | 'skip'; why?: string; cloudbedsId?: string
+  state: 'ready' | 'done' | 'in_cloudbeds' | 'check_channel' | 'skip'; why?: string; cloudbedsId?: string
 }
 type PortRec = { cloudbedsId: string; at: string; by: string; payout: number | null; charged: number | null; adjusted: number | null; paid: number | null; status: string; balance: number | null; notes?: string }
 type PortState = { done: Record<string, PortRec> }
@@ -88,11 +89,12 @@ export async function portPlans(days = 30, onlyId?: string): Promise<PortPlan[]>
   const read = async () => { const all: any[] = []; for (let f = 0; ; f += 1000) { const { data: d, error } = await page(f); if (error) throw new Error(error.message); all.push(...(d || [])); if (!d || d.length < 1000) break } return { data: all } }
   const [{ data }, map, st] = await Promise.all([read(), roomMap({ history: true }), state()])
   const codes = Array.from(new Set(((data || []) as any[]).map(r => s(r.confirmation_code)).filter(Boolean)))
-  const inCb: Record<string, string> = {}
+  const cbRows: { id: string; status: string; code: string }[] = []
   for (let i = 0; i < codes.length; i += 200) {
     const { data: c } = await supabaseAdmin().from('garden_reservations').select('id,status,raw').in('raw->>thirdPartyIdentifier', codes.slice(i, i + 200))
-    for (const r of (c || []) as any[]) if (!/cancel/i.test(s(r.status))) inCb[s(r.raw?.thirdPartyIdentifier)] = s(r.id)
+    for (const r of (c || []) as any[]) cbRows.push({ id: s(r.id), status: s(r.status), code: s(r.raw?.thirdPartyIdentifier) })
   }
+  const { live: inCb, canceled: cbCanceled } = cbByCode(cbRows)
   return ((data || []) as any[]).map(r => {
     const raw = r.raw || {}, g = raw.guest || {}, room = num(r.listing_name), m = map[room]
     const ci = s(raw.checkInDateLocalized || r.check_in).slice(0, 10), co = s(raw.checkOutDateLocalized || r.check_out).slice(0, 10)
@@ -111,6 +113,7 @@ export async function portPlans(days = 30, onlyId?: string): Promise<PortPlan[]>
     }
     if (st.done[p.guestyId]) { p.state = 'done'; p.cloudbedsId = st.done[p.guestyId].cloudbedsId }
     else if (p.code && inCb[p.code]) { p.state = 'in_cloudbeds'; p.cloudbedsId = inCb[p.code]; p.why = 'Cloudbeds already has a reservation with this channel code' }
+    else if (p.code && cbCanceled[p.code]) { p.state = 'check_channel'; p.cloudbedsId = cbCanceled[p.code]; p.why = CHECK_CHANNEL }
     else if (/owner/i.test(p.channel)) { p.state = 'skip'; p.why = 'owner stay' }
     else if (!m?.virtualId || !m.virtualTypeId) { p.state = 'skip'; p.why = `no virtual room for ${room || r.listing_name}` }
     else if (!p.firstName) { p.state = 'skip'; p.why = 'no guest name' }
@@ -274,7 +277,7 @@ export async function portOne(guestyId: string, by: string, opts: { dry?: boolea
   const p = (await portPlans(0, guestyId)).find(x => x.guestyId === guestyId)
   if (!p) return { ok: false, error: 'no such Botanica booking in Guesty (confirmed or stayed)' }
   // Re-booking: the reservation being replaced (already canceled) doesn't count as "already in Cloudbeds".
-  if (opts.rebookOf && (p.state === 'done' || p.state === 'in_cloudbeds') && p.cloudbedsId === opts.rebookOf) { p.state = 'ready'; p.why = undefined }
+  if (opts.rebookOf && (p.state === 'done' || p.state === 'in_cloudbeds' || p.state === 'check_channel') && p.cloudbedsId === opts.rebookOf) { p.state = 'ready'; p.why = undefined }
   if (p.state !== 'ready') return { ok: false, plan: p, error: p.why || `already ${p.state}` }
   // IN-HOUSE GUESTS FROM TODAY (Jon via Adam, 2026-12-09: in-house guests need real reservations so door codes can go out).
   // Cloudbeds refuses postReservation for a stay that started in the past ("could not accommodate"), so the reservation
