@@ -25,6 +25,7 @@
 // Cloudbeds' API cannot price a new reservation, which is why step 4 adjusts it.
 import { supabaseAdmin } from '../supabase-admin'
 import { cbGetV, cbPostV, cbPutV } from './cloudbeds'
+import { settleFactor } from './port-rules'
 import { roomMap, cbBlocks, cbBlockRoom, cbUnblock, isOurs, MARK, type CbBlock } from './calendar-link'
 
 const KEY = 'garden_port'
@@ -173,14 +174,34 @@ function assignedRooms(d: any): string[] { return (Array.isArray(d?.assigned) ? 
  * cleaning fee stays inside it, as on Cloudbeds' own Airbnb imports; a few cents off is fine). Cloudbeds subtracts an
  * adjustment's amount, so a positive amount lowers the total.
  */
-async function settleTotal(cbId: string, p: { payout: number | null; code: string; checkIn: string; source: { name: string } }): Promise<{ charged: number | null; adjusted: number | null }> {
+async function settleTotal(cbId: string, p: { payout: number | null; code: string; checkIn: string; source: { name: string } }, dry = false): Promise<{ charged: number | null; adjusted: number | null; after?: number | null; planned?: number | null }> {
   const d = await readRes(cbId)
   const charged = money(d?.balanceDetailed?.grandTotal ?? d?.total)
   if (p.payout == null || charged == null) return { charged, adjusted: null }
-  const cut = Math.round((charged - p.payout) * 100) / 100
-  if (cut === 0) return { charged, adjusted: null }
-  await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: cut, notes: `Ported from Guesty ${p.code}: total = ${p.source.name.split(' (')[0]} payout $${p.payout.toFixed(2)}`, serviceDate: p.checkIn })
-  return { charged, adjusted: cut }
+  const gap = Math.round((charged - p.payout) * 100) / 100
+  if (Math.abs(gap) < 0.01) return { charged, adjusted: null, after: charged }
+  // Cloudbeds also takes the tax off a rate adjustment (Adam 12-24, 6103: a $76.39 cut moved the total $86.31), so
+  // gross the cut down by the reservation's own tax share: cut = gap / (1 + taxes / room revenue).
+  const sub = Number(d?.balanceDetailed?.subTotal), tax = Number(d?.balanceDetailed?.taxesFees)
+  const f = settleFactor(sub, tax)
+  const cut = Math.round(gap / f * 100) / 100
+  if (dry) return { charged, adjusted: null, planned: cut }
+  const note = `Ported from Guesty ${p.code}: total = ${p.source.name.split(' (')[0]} payout $${p.payout.toFixed(2)}`
+  await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: cut, notes: note, serviceDate: p.checkIn })
+  let adjusted = cut
+  // Read back once; if the estimate missed by more than 50 cents, post one correction scaled by what the first moved.
+  let after = money((await readRes(cbId))?.balanceDetailed?.grandTotal)
+  if (after != null && Math.abs(after - p.payout) > 0.5) {
+    const moved = charged - after
+    const k = Math.abs(cut) >= 0.01 && Math.abs(moved) >= 0.01 ? moved / cut : f
+    const fix = Math.round((after - p.payout) / (k > 0 ? k : f) * 100) / 100
+    if (Math.abs(fix) >= 0.01) {
+      await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: fix, notes: note + ' (tax correction)', serviceDate: p.checkIn })
+      adjusted = Math.round((cut + fix) * 100) / 100
+      after = money((await readRes(cbId))?.balanceDetailed?.grandTotal)
+    }
+  }
+  return { charged, adjusted, after }
 }
 
 /**
@@ -258,11 +279,12 @@ export async function portRebook(guestyId: string, by: string) {
 }
 
 /** Re-settle a reservation already ported (e.g. the first 6103 test, whose adjustment went the wrong way). */
-export async function portSettle(guestyId: string, by: string) {
+export async function portSettle(guestyId: string, by: string, opts: { dry?: boolean } = {}) {
   const st = await state(), rec = st.done[guestyId]
   if (!rec?.cloudbedsId) return { ok: false, error: 'not ported yet' }
   const p = (await portPlans(0, guestyId))[0]
   if (!p) return { ok: false, error: 'no such Botanica booking in Guesty' }
+  if (opts.dry) return { ok: true, dry: true, cloudbedsId: rec.cloudbedsId, payout: p.payout, ...(await settleTotal(rec.cloudbedsId, p, true)) }
   const r = await settleTotal(rec.cloudbedsId, p)
   const balance = money((await readRes(rec.cloudbedsId))?.balance)
   await remember(guestyId, { ...rec, by, adjusted: r.adjusted, balance, at: new Date().toISOString() })
