@@ -841,8 +841,8 @@ export const VENDOR_GROUPS: { key: VendorGroup; label: string; presetIds: string
   { key: 'north', label: 'Capri · Lucerne · Amrit', presetIds: ['capri', 'lucerne', 'amrit'], board: 'amrit-capri-lucerne' },
 ]
 
-export async function buildVendorBrief(group: VendorGroup): Promise<{ subject: string; html: string; counts: { checkouts: number; arrivals: number } }> {
-  if (group === 'botanica') { const { buildGardenMorning } = await import('./briefs/garden-morning'); return buildGardenMorning() }
+export async function buildVendorBrief(group: VendorGroup, opts: { revenue?: boolean } = {}): Promise<{ subject: string; html: string; htmlWithRevenue?: string; counts: { checkouts: number; arrivals: number } }> {
+  if (group === 'botanica') { const { buildGardenMorning } = await import('./briefs/garden-morning'); return buildGardenMorning(opts) }
   const today = ymdET(new Date())
   const tomorrow = ymdET(new Date(Date.now() + 86400000))
   const presets = await getOpsPresets()
