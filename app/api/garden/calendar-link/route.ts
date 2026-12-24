@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
     if (op === 'port_rateplan') return NextResponse.json(await portRatePlan(String(b?.guestyId || ''), by))
     if (op === 'port_rebook') return NextResponse.json(await portRebook(String(b?.guestyId || ''), by))
     if (op === 'port_note') return NextResponse.json(await portNote(String(b?.guestyId || '')))
-    if (op === 'port_settle') return NextResponse.json(await portSettle(String(b?.guestyId || ''), by))
+    if (op === 'port_settle') return NextResponse.json(await portSettle(String(b?.guestyId || ''), by, { dry: b?.dry === true }))
     // Cloudbeds' own Airbnb imports: onto their virtual room, and the total to the Guesty payout (lib/garden/airbnb-fix)
     if (op === 'assign_virtual') return NextResponse.json(await assignVirtual(String(b?.reservationID || ''), !!b?.dry, { reinstate: !!b?.reinstate }))
     if (op === 'release_block_room') return NextResponse.json(await releaseBlockRoom({ blockId: String(b?.blockId || ''), roomId: String(b?.roomId || ''), near: b?.near ? String(b.near) : undefined, ending: !!b?.ending, endBy: b?.endBy ? String(b.endBy) : undefined, moveTo: b?.moveTo ? String(b.moveTo) : undefined }, !!b?.dry, by))
