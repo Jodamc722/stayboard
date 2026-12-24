@@ -10,3 +10,16 @@ export function settleFactor(subTotal: number, taxesFees: number): number {
   const f = 1 + taxesFees / subTotal
   return f > 1.5 ? 1 : Math.round(f * 10000) / 10000
 }
+
+/**
+ * The one read-back correction after the first adjustment (Vic, PR 627). k = how much the total moved per dollar of the
+ * first cut, used only when it is believable (0.9-1.5), else the estimate f. A correction bigger than the original gap
+ * is never posted: the folio needs a person's look instead.
+ */
+export function settleFix(x: { gap: number; cut: number; moved: number; after: number; payout: number; f: number }): { fix: number } | { needsLook: true } {
+  const kRaw = Math.abs(x.cut) >= 0.01 ? x.moved / x.cut : NaN
+  const k = Number.isFinite(kRaw) && kRaw >= 0.9 && kRaw <= 1.5 ? kRaw : x.f
+  const fix = Math.round((x.after - x.payout) / k * 100) / 100
+  if (!Number.isFinite(fix) || Math.abs(fix) > Math.abs(x.gap)) return { needsLook: true }
+  return { fix }
+}

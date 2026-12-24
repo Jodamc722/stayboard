@@ -25,7 +25,7 @@
 // Cloudbeds' API cannot price a new reservation, which is why step 4 adjusts it.
 import { supabaseAdmin } from '../supabase-admin'
 import { cbGetV, cbPostV, cbPutV } from './cloudbeds'
-import { settleFactor } from './port-rules'
+import { settleFactor, settleFix } from './port-rules'
 import { roomMap, cbBlocks, cbBlockRoom, cbUnblock, isOurs, MARK, type CbBlock } from './calendar-link'
 
 const KEY = 'garden_port'
@@ -174,7 +174,7 @@ function assignedRooms(d: any): string[] { return (Array.isArray(d?.assigned) ? 
  * cleaning fee stays inside it, as on Cloudbeds' own Airbnb imports; a few cents off is fine). Cloudbeds subtracts an
  * adjustment's amount, so a positive amount lowers the total.
  */
-async function settleTotal(cbId: string, p: { payout: number | null; code: string; checkIn: string; source: { name: string } }, dry = false): Promise<{ charged: number | null; adjusted: number | null; after?: number | null; planned?: number | null }> {
+async function settleTotal(cbId: string, p: { payout: number | null; code: string; checkIn: string; source: { name: string } }, dry = false): Promise<{ charged: number | null; adjusted: number | null; after?: number | null; planned?: number | null; needsLook?: boolean }> {
   const d = await readRes(cbId)
   const charged = money(d?.balanceDetailed?.grandTotal ?? d?.total)
   if (p.payout == null || charged == null) return { charged, adjusted: null }
@@ -192,12 +192,11 @@ async function settleTotal(cbId: string, p: { payout: number | null; code: strin
   // Read back once; if the estimate missed by more than 50 cents, post one correction scaled by what the first moved.
   let after = money((await readRes(cbId))?.balanceDetailed?.grandTotal)
   if (after != null && Math.abs(after - p.payout) > 0.5) {
-    const moved = charged - after
-    const k = Math.abs(cut) >= 0.01 && Math.abs(moved) >= 0.01 ? moved / cut : f
-    const fix = Math.round((after - p.payout) / (k > 0 ? k : f) * 100) / 100
-    if (Math.abs(fix) >= 0.01) {
-      await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: fix, notes: note + ' (tax correction)', serviceDate: p.checkIn })
-      adjusted = Math.round((cut + fix) * 100) / 100
+    const r = settleFix({ gap, cut, moved: charged - after, after, payout: p.payout, f })
+    if ('needsLook' in r) return { charged, adjusted, after, needsLook: true }
+    if (Math.abs(r.fix) >= 0.01) {
+      await cbPostV('v1.3', 'postAdjustment', { reservationID: cbId, type: 'rate', amount: r.fix, notes: note + ' (tax correction)', serviceDate: p.checkIn })
+      adjusted = Math.round((cut + r.fix) * 100) / 100
       after = money((await readRes(cbId))?.balanceDetailed?.grandTotal)
     }
   }
