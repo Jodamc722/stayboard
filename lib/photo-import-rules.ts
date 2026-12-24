@@ -78,11 +78,16 @@ export function majorChannels(integrations: unknown): string[] {
 }
 
 /** Why the push is refused, or '' when it may go. Unknown live date = refused (we only import before go-live). */
-export function pushBlock(x: { channels: string[]; liveDate: string | null | undefined; today: string; listed?: boolean | null }): string {
+export function pushBlock(x: { channels: string[]; liveDate: string | null | undefined; today: string; listed?: boolean | null
+  /** the listing's default calendar is BLOCKED (true), open (false) or unread (null) */ calendarBlocked?: boolean | null
+  /** reservations that still check out today or later and are not cancelled/declined/closed; null = could not read */ upcoming?: number | null }): string {
   if (x.channels.length) return `connected to ${x.channels.join(', ')}: change photos through Properties instead`
   // Unlisted in Guesty with no channel = nothing can sell it, so the push is safe even if the live date slipped
   // (Gale 2008, 12-23: live date 12-20 passed while the unit still waited for photos). Only an explicit false counts.
   if (x.listed === false) return ''
+  // Listed but nothing can sell it either (Jon 12-24, Salato 303 "keep it listed and add the photos"): no channel, the
+  // default calendar is blocked, and no stay is booked. Every part must be read for certain; unknown = the old rule.
+  if (x.calendarBlocked === true && x.upcoming === 0) return ''
   if (!x.liveDate || !/^\d{4}-\d{2}-\d{2}$/.test(x.liveDate)) return 'no live date on the onboarding record'
   if (x.liveDate <= x.today) return `the live date (${x.liveDate}) has come: change photos through Properties instead`
   return ''

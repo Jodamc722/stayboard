@@ -77,7 +77,19 @@ export async function grab(url: string, ms: number, accept: RegExp, max: number)
 
 /** The push guard for one unit (pushBlock with the listing's own listed flag). '' = allowed. */
 export async function blockFor(listingId: string, u: NonNullable<Awaited<ReturnType<typeof unitOf>>>): Promise<string> {
-  return pushBlock({ channels: u.channels, liveDate: await liveDateFor(listingId), today: todayET(), listed: typeof u.raw.isListed === 'boolean' ? u.raw.isListed : null })
+  const listed = typeof u.raw.isListed === 'boolean' ? u.raw.isListed : null
+  const s = listed === true && !u.channels.length ? await sellState(listingId, u) : { calendarBlocked: null, upcoming: null }
+  return pushBlock({ channels: u.channels, liveDate: await liveDateFor(listingId), today: todayET(), listed, ...s })
+}
+
+/** Can anything book this listing? Its default calendar (mirror) and its upcoming stays that still count. Any read
+ *  that fails gives null, which pushBlock treats as "can sell". */
+export async function sellState(listingId: string, u: NonNullable<Awaited<ReturnType<typeof unitOf>>>): Promise<{ calendarBlocked: boolean | null; upcoming: number | null }> {
+  const d = u.raw?.calendarRules?.defaultAvailability
+  const calendarBlocked = d === 'BLOCKED' ? true : typeof d === 'string' && d ? false : null
+  const { count, error } = await supabaseAdmin().from('guesty_reservations').select('id', { count: 'exact', head: true })
+    .eq('listing_id', listingId).gte('check_out', todayET()).not('status', 'in', '(canceled,cancelled,declined,closed)')
+  return { calendarBlocked, upcoming: error || typeof count !== 'number' ? null : count }
 }
 
 /** The photos on a SwiftPix / Aryeo delivery page, in page order (nothing stored). */
