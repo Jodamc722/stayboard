@@ -288,8 +288,16 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const plan = (await portPlans(0, a.guestyId)).find(x => x.guestyId === a.guestyId)
     if (!plan) return { status: 'failed', result: { error: 'no such Botanica booking in the port plan' } }
     if (!plan.virtualId || !plan.virtualTypeId) return { status: 'refused', result: { error: 'no virtual room for this booking; ports go to virtual rooms only' } }
+    // The mirror can be days old for an inactive listing (6103, 12-23), so ask Guesty now: refuse a booking that is no
+    // longer live there or whose dates moved, and show what Guesty says on the dry run too.
+    const { guestyGet } = await import('@/lib/guesty')
+    const g: any = await guestyGet('/reservations/' + a.guestyId + '?fields=' + encodeURIComponent('status checkInDateLocalized checkOutDateLocalized confirmationCode listingId')).catch(() => null)
+    if (!g?._id) return { status: 'failed', result: { error: 'could not read the booking from Guesty just now; try again' } }
+    const guesty = { status: String(g.status || ''), checkIn: String(g.checkInDateLocalized || '').slice(0, 10), checkOut: String(g.checkOutDateLocalized || '').slice(0, 10), code: String(g.confirmationCode || '') }
+    if (!['confirmed', 'checked_in', 'checked_out', 'reserved'].includes(guesty.status)) return { status: 'refused', result: { error: `Guesty says this booking is ${guesty.status || 'unknown'} now; not ported`, guesty } }
+    if (guesty.checkIn !== plan.checkIn || guesty.checkOut !== plan.checkOut) return { status: 'refused', result: { error: `Guesty's dates (${guesty.checkIn} to ${guesty.checkOut}) differ from the mirror (${plan.checkIn} to ${plan.checkOut}); re-sync first`, guesty } }
     const out: any = await portOne(a.guestyId, by, { dry: row.dry, baseFallback: a.baseFallback, fromToday: a.fromToday, paymentType: a.paymentType })
-    return { status: out?.ok ? 'done' : 'failed', result: trim(out) }
+    return { status: out?.ok ? 'done' : 'failed', result: { ...trim(out), guesty } }
   }
   if (a.op === 'garden_reconcile') {
     const L = await import('@/lib/garden/calendar-link')
