@@ -9,7 +9,7 @@
 //
 // Pure and import-free at run time (types only), so lib/__tests__/garden-mail.test.mjs renders it in plain node.
 import type { GardenModel, TurnLine } from './garden-morning-rules'
-import type { Pace, PaceMonth } from './garden-pace'
+import type { Pace, PaceMonth, PaceWeek } from './garden-pace'
 
 // White first, with the forest green of the hotel's own site (thegardenhotelandresort.com). Green fills only the
 // header, the turns tile and the button; red and amber are quiet words, never a filled block.
@@ -77,6 +77,17 @@ function paceHtml(p: Pace): string {
     + `<p class="g-mut" style="margin:12px 0 0;font-size:13px;line-height:1.5;color:${C.muted}">Before taxes. Airbnb includes its cleaning fee, and Garden is every other channel. New is what bookings made in the past 7 days added to that month.</p>`, 0)
 }
 
+const shortDay = (ymd: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(new Date(ymd + 'T12:00:00Z'))
+/** The next 7 nights, right under the day's own counts: one outlined box, smaller than the tiles above it so the day's work still leads. */
+function weekHtml(w: PaceWeek): string {
+  const figs: [string, string][] = [[usd(w.revenue), 'booked revenue'], [pct(w.occ), 'occupied'], ...(w.rate != null ? [[usd(w.rate), 'average rate'] as [string, string]] : [])]
+  const fig = ([v, label]: [string, string], i: number) => `<td valign="top" style="padding:10px 0 0 ${i ? 10 : 0}px;font-family:${F};text-align:left"><div class="g-num" style="font-size:24px;line-height:1.1;font-weight:bold;white-space:nowrap;color:${C.forest}">${v}</div><div class="g-mut" style="margin-top:4px;font-size:13px;line-height:1.3;color:${C.muted}">${label}</div></td>`
+  return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin-top:6px"><tr><td class="g-sheet g-line" bgcolor="${C.sheet}" style="background:${C.sheet};color:${C.ink};border:2px solid ${C.forest};padding:13px 14px;font-family:${F};text-align:left">
+<div class="g-ink" style="font-size:16px;line-height:1.35;font-weight:bold;color:${C.ink}">Next 7 nights <span class="g-mut" style="font-size:14px;font-weight:normal;color:${C.muted}">tonight to ${shortDay(w.to)}</span></div>
+${table(`<tr>${figs.map(fig).join('')}</tr>`)}
+<div class="g-mut" style="margin-top:10px;font-size:14px;line-height:1.4;color:${C.muted}">Airbnb ${usd(w.airbnb)}, Garden ${usd(w.garden)}</div></td></tr></table>`
+}
+
 /** The whole email from the model. Every fact the old layout carried is here. */
 export function gardenMailHtml(m: GardenModel, o: GardenMailOpts): string {
   const c = m.counts
@@ -98,6 +109,7 @@ export function gardenMailHtml(m: GardenModel, o: GardenMailOpts): string {
   const score = row(table(`<tr>${big(c.arrivals, c.arrivals === 1 ? 'arrival' : 'arrivals')}${gap}${big(c.departures, c.departures === 1 ? 'departure' : 'departures')}${gap}${big(c.stayovers, c.stayovers === 1 ? 'stayover' : 'stayovers')}</tr>`)
     + `<div style="height:6px;line-height:6px;font-size:0">&nbsp;</div>`
     + table(`<tr>${c.turns ? `<td bgcolor="${C.forest}" align="center" width="33%" style="width:33%;text-align:center;background:${C.forest};color:#FFFFFF;font-family:${F};padding:12px 4px"><div style="font-size:42px;line-height:1;font-weight:bold;color:#FFFFFF">${c.turns}</div><div style="margin-top:4px;font-size:14px;line-height:1.3;color:#FFFFFF">same-day ${c.turns === 1 ? 'turn' : 'turns'}</div></td>${gap}` : ''}<td class="g-tile" bgcolor="${C.tile}" valign="middle" style="background:${C.tile};color:${C.ink};font-family:${F};padding:12px 14px;font-size:16px;line-height:1.5;text-align:left">${flags}</td></tr>`)
+    + (o.pace?.week ? weekHtml(o.pace.week) : '')
     + `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin-top:14px"><tr><td align="center" bgcolor="${C.forest}" style="background:${C.forest};border-radius:8px"><a href="${esc(o.boardUrl)}" style="display:block;padding:14px 16px;font-family:${F};font-size:16px;line-height:1.25;font-weight:bold;color:#FFFFFF;text-align:center;text-decoration:none">Open the Garden board</a></td></tr></table>`, 20)
 
   const fix = m.fixFirst.length ? band('Fix first', m.fixFirst.length, 'red') + row(table(m.fixFirst.slice(0, FIX_CAP).map((f, i) => {

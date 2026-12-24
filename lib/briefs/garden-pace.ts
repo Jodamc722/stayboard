@@ -2,11 +2,14 @@
 // Garden, which add up to the whole property. The numbers are the nightly report's own (lib/garden/nightly: same
 // stays, same rooms, revenue before taxes), so the email and Lighthouse's Garden report agree. Pure and tested
 // (lib/__tests__/garden-pace.test.mjs); lib/briefs/garden-morning.ts loads the rows.
-export type PaceNight = { date: string; inv: number; rns: number; rev: number }
+export type PaceNight = { date: string; inv: number; rns: number; rev: number; /** Room nights with no rate in Cloudbeds: sold, but kept out of the average rate, as on the nightly report. */ unpriced?: number }
 export type PaceBooked = { side: 'garden' | 'botanica'; status: string; checkIn: string; checkOut: string; nights: number; total: number }
 export type PaceRow = { label: string; revenue: number; occ: number; nights: number; added: number }
 export type PaceMonth = { key: string; name: string; rows: PaceRow[] }
+/** Tonight and the six nights after it, for the top of the email. `rate` is null when no night carries a rate. */
+export type PaceWeek = { from: string; to: string; revenue: number; occ: number; rate: number | null; airbnb: number; garden: number }
 export type Pace = {
+  week: PaceWeek | null
   month: PaceMonth; next: PaceMonth
   /** Revenue of the nights already behind us this month, and how many nights are still to come (tonight included). */
   earned: number; nightsLeft: number
@@ -52,9 +55,18 @@ export function paceModel(input: { today: string; days: Record<'all' | 'garden' 
     const whole: PaceRow = { label: 'Whole property', revenue: air.revenue + gar.revenue, occ: air.occ + gar.occ, nights: air.nights + gar.nights, added: air.added + gar.added }
     return { key: from.slice(0, 7), name: nameOf(from), rows: [air, gar, whole] }
   }
+  // The next 7 nights, only when every one of them was read: a short week would look like a slow one.
+  const week = (): PaceWeek | null => {
+    const from = today, to = iso(ms(today) + 6 * DAY), all = within('all', from, to)
+    if (all.length !== 7) return null
+    const a = sum(all), priced = all.reduce((n, d) => n + Math.max(0, d.rns - (d.unpriced || 0)), 0)
+    const airbnb = Math.round(sum(within('botanica', from, to)).rev), garden = Math.round(sum(within('garden', from, to)).rev)
+    return { from, to, revenue: airbnb + garden, occ: a.occ, rate: priced > 0 ? Math.round(a.rev / priced) : null, airbnb, garden }
+  }
   const cur = monthSpan(today), prev = monthSpan(today, -1)
   const lastRows = within('all', prev.from, prev.to), last = sum(lastRows)
   return {
+    week: week(),
     month: month(0), next: month(1),
     earned: Math.round(sum(within('all', cur.from, cur.to).filter(d => d.date < today)).rev),
     nightsLeft: Math.round((ms(cur.to) - ms(today)) / DAY) + 1,
