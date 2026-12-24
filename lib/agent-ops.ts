@@ -633,13 +633,14 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
         const ph: any[] = Array.isArray((prev as any)?.[0]?.args?.photos) ? (prev as any)[0].args.photos : []
         return sameAsImport(live.pictures, ph.map((p: any) => noCodes(cleanText(String(p?.caption || '')) || '')))
       })()
-      if (!ours || liveN !== have) return { status: 'refused', result: { error: `replace only swaps photos a Lighthouse import loaded (mirror ${have}, live ${liveN}, ours: ${ours}); fix by hand`, nickname: P.txt(u.row.nickname, 60) } }
+      // replaceAny (Jon 12-24, Bunkhouse) skips "ours" but never the live-count check, and a live run is still pinned by expectSet.
+      if ((!ours && !a.replaceAny) || liveN !== have) return { status: 'refused', result: { error: `replace only swaps photos a Lighthouse import loaded (mirror ${have}, live ${liveN}, ours: ${ours}); fix by hand, or a Jon-approved replaceAny row`, nickname: P.txt(u.row.nickname, 60) } }
       const liveSet = await pictureSetKey(live.pictures)
       if (!row.dry && a.expectSet !== liveSet) return { status: 'refused', result: { error: a.expectSet ? 'the live photo set changed since the dry run; dry-run again and check it' : 'a live replace needs expectSet = the liveSet from its dry run', liveSet } }
       const removed = (live.pictures as any[]).map((p: any) => String(p?.original || p?.thumbnail || '').replace(/^https:\/\/[^/]+/, '').slice(-70))
       if (row.dry) return { status: 'done', result: { dry: true, nickname: P.txt(u.row.nickname, 60), wouldRemove: liveN, liveSet, wouldPush: a.photos.length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80) })) } }
       const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: a.photos.map(p => p.url), captions: a.photos.map(p => noCodes(cleanText(p.caption) || '')), amenity: [], who: 'agent-ops:' + by, longEdge: REPLACE_LONG_EDGE, strict: true })
-      await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-replace', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, removed } }).catch(() => {})
+      await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-replace', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, removed, replaceAny: !!a.replaceAny } }).catch(() => {})
       if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [], removed: 0 } }
       const after: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
       const pics: any[] = Array.isArray(after?.pictures) ? after.pictures : []

@@ -39,7 +39,8 @@ export type CleanArgs =
   | { op: 'photo_import_push'; listingId: string; deliveryUrl: string; max: number
       /** replace (Ray 12-23, Gale 2008): swap a set an earlier import loaded for these Aryeo originals, in this order */
       replace: boolean; photos: { url: string; caption: string }[]
-      /** the dry run's liveSet; a live replace refuses without it or when the live set changed */ expectSet: string }
+      /** the dry run's liveSet; a live replace refuses without it or when the live set changed */ expectSet: string
+      /** replace whatever is live, not only an earlier import's set (Jon 12-24, Bunkhouse); still pinned by expectSet */ replaceAny?: boolean }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
 
@@ -800,9 +801,14 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         }
       }
       if (replace && !photos.length) return { ok: false, error: 'replace:true needs photos (the Aryeo originals, in order)' }
+      // REPLACE ANY (Ray/Jon 12-24, Bunkhouse: the live photos were added by hand in Guesty, so no import "owns" them).
+      // Swaps whatever is live; the dry run's liveSet hash (expectSet) is what pins exactly which set goes.
+      if (o.replaceAny !== undefined && typeof o.replaceAny !== 'boolean') return { ok: false, error: 'replaceAny must be true or false' }
+      const replaceAny = o.replaceAny === true
+      if (replaceAny && !replace) return { ok: false, error: 'replaceAny needs replace:true' }
       const expectSet = o.expectSet === undefined || o.expectSet === null ? '' : s(o.expectSet)
       if (expectSet && (!replace || !/^[0-9a-f]{16}$/.test(expectSet))) return { ok: false, error: 'expectSet is the 16-hex liveSet from the replace dry run' }
-      return { ok: true, args: { op, listingId, deliveryUrl, max, replace, photos, expectSet } }
+      return { ok: true, args: { op, listingId, deliveryUrl, max, replace, photos, expectSet, ...(replaceAny ? { replaceAny } : {}) } }
     }
     case 'guesty_rooms_set': {
       // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
