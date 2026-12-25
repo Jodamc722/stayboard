@@ -464,6 +464,28 @@ export function isOwnSystemMail(title: unknown, sender: unknown): boolean {
   if (/\b(field run|(?:maintenance|inspection|cleaning|supervisor|crew) run|daily digest|digest|daily route|housekeeping brief|bills watch|booking audit|game plan|morning brief|ops brief|nightly|recap|daily report|work[- ]activity report|time card approval|reservation audit)\b/i.test(t) && /stay-hospitality\.com|lighthouse|eve@|noreply|no-reply/i.test(str(sender))) return true
   return false
 }
+/** The key a sent subject is matched by: no Re:/Fwd:, lowercase, single spaces. */
+export function sentKey(subject: unknown): string {
+  return str(subject).replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+/** email_log sources that are Lighthouse's own reports (routes, runs, digests, briefs, audits). Mail from other
+ *  sources (owner onboarding, invoices, booking links, handoffs, unlabeled) is real business and is sorted as usual. */
+export const OWN_REPORT_SOURCES: ReadonlySet<string> = new Set(['ops-brief', 'timecard-review', 'salato-daily', 'jon-bundle', 'booking-audit', 'projects-today', 'botanica-pacer', 'eod-recap', 'eve-weekly-recs', 'owner-onboarding-copy'])
+export const SENT_MATCH_MS = 10 * 60_000
+/** A thread Lighthouse itself sent as one of its own reports: every message is from one of our senders, and each was
+ *  sent within 10 minutes of an email_log row with the same subject from a report source. Filed before any model call
+ *  (12-25: 131 of 4 days' items were our own routes, runs, digests and briefs). A reply from anyone else, or mail Jon
+ *  wrote by hand under the same subject at another time, still goes through the normal sort. */
+export function isOurSentThread(msgs: { from: unknown; at: number }[], subject: unknown, ourFroms: ReadonlySet<string>, sent: ReadonlyMap<string, readonly number[]>, priv?: PrivateList): boolean {
+  // Private always wins: a pay, benefits or HR subject sent through Lighthouse stays "Private email" (Vic, PR 633).
+  if (priv && msgs.some(m => isPrivateMail(m.from, subject, priv))) return false
+  const times = sent.get(sentKey(subject))
+  if (!times || !times.length || !msgs.length) return false
+  return msgs.every(m => {
+    const a = addressesIn(m.from)
+    return a.length > 0 && a.every(x => ourFroms.has(x)) && times.some(t => Math.abs(t - m.at) <= SENT_MATCH_MS)
+  })
+}
 /** Our automations write from our own addresses (Jon's, Customer Care): reports, runs, digests, forms, notices.
  *  Only used outside Needs you, so a real ask from our own address still shows. */
 export function isOwnAutomation(title: unknown, sender: unknown): boolean {
