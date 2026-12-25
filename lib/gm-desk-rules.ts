@@ -655,7 +655,7 @@ export function recheckTriedToday(tried: unknown, today: string): Record<string,
 
 /** Which open items to recheck this run, oldest first: due or drafted on an earlier day (or a person who just wrote),
  *  not read already this run, not tried already today, within the per-run and per-day caps. */
-export function recheckPick(items: Pick<Item, 'status' | 'private' | 'kind' | 'draft' | 'due' | 'updated_at' | 'source_key' | 'sender'>[], today: string,
+export function recheckPick(items: (Parameters<typeof needsRecheck>[0] & Pick<Item, 'source_key' | 'sender'>)[], today: string,
   x: { people: Set<string>; done: Set<string>; tried: Record<string, string>; senderAddrs: (s: string) => string[] }): string[] {
   const room = Math.max(0, Math.min(RECHECK_PER_RUN, RECHECK_PER_DAY - Object.keys(x.tried).length))
   if (!room) return []
