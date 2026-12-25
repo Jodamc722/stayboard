@@ -366,6 +366,34 @@ export function needsRecheck(it: Pick<Item, 'status' | 'private' | 'kind' | 'dra
   return day < today
 }
 
+// RECHECK LIMITS (12-25 hotfix): a recheck that failed to save re-ran every 15 minutes and spent the whole $5 daily AI cap.
+// Each thread is rechecked at most once a day (success or not), at most RECHECK_PER_RUN per run and RECHECK_PER_DAY a day.
+export const RECHECK_PER_RUN = 10
+export const RECHECK_PER_DAY = 40
+
+/** Today's recheck attempts only (thread id -> ET day); older days are dropped. */
+export function recheckTriedToday(tried: unknown, today: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (tried && typeof tried === 'object' && !Array.isArray(tried)) for (const [k, v] of Object.entries(tried as Record<string, unknown>)) if (v === today && k) out[k] = today
+  return out
+}
+
+/** Which open items to recheck this run, oldest first: due or drafted on an earlier day (or a person who just wrote),
+ *  not read already this run, not tried already today, within the per-run and per-day caps. */
+export function recheckPick(items: Pick<Item, 'status' | 'private' | 'kind' | 'draft' | 'due' | 'updated_at' | 'source_key' | 'sender'>[], today: string,
+  x: { people: Set<string>; done: Set<string>; tried: Record<string, string>; senderAddrs: (s: string) => string[] }): string[] {
+  const room = Math.max(0, Math.min(RECHECK_PER_RUN, RECHECK_PER_DAY - Object.keys(x.tried).length))
+  if (!room) return []
+  return items.filter(it => it.source_key.startsWith('gmail:') && (needsRecheck(it, today) || (it.status === 'open' && !it.private && x.senderAddrs(it.sender).some(a => x.people.has(a)))))
+    .map(it => it.source_key.slice(6)).filter(id => id && !x.done.has(id) && x.tried[id] !== today).slice(0, room)
+}
+
+/** How a sorted thread is saved: an item that exists is updated; a new thread is inserted; a recheck of a thread the
+ *  desk has no row for writes nothing (a recheck only ever updates). */
+export function deskWrite(hasRow: boolean, recheck: boolean): 'update' | 'insert' | 'skip' {
+  return hasRow ? 'update' : recheck ? 'skip' : 'insert'
+}
+
 /** Gmail's own categories that are noise without asking the model (saves a call a thread). */
 export function noiseByLabel(labelIds: unknown): boolean {
   const l = Array.isArray(labelIds) ? labelIds.map(str) : []
