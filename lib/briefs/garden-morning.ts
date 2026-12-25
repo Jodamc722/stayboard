@@ -8,10 +8,11 @@ import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { hkPlan } from '@/lib/garden/hk-plan'
 import { linkSettings } from '@/lib/garden/calendar-link'
-import { APP_URL, T, esc, masthead, headline, section, block, footer, fit, pill, type Line } from './ui'
+import { APP_URL } from './ui'
+import { gardenMailHtml } from './garden-mail'
+import { paceModel, monthSpan, type Pace, type PaceBooked } from './garden-pace'
 import { gardenModel, gardenSubject, mdy, type GRow, type GardenModel } from './garden-morning-rules'
 
-const A = { bar: '#0A175F', soft: '#F3EADB', ink: '#142143' }
 const s = (v: any) => (v == null ? '' : String(v))
 const addDays = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 const niceDay = (ymd: string) => new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(ymd + 'T12:00:00Z'))
@@ -48,71 +49,32 @@ export async function loadGardenModel(): Promise<{ model: GardenModel; syncAt: s
   return { model, syncAt: plan.syncAt }
 }
 
-/** The email from a model. Exported for the preview render. */
-export function renderGarden(model: GardenModel, syncAt: string | null = null): { subject: string; html: string } {
-  const c = model.counts
-  const n = (x: number, one: string, many: string) => `<b>${x}</b> ${x === 1 ? one : many}`
-  // TWO LINES (Team Briefs, PR 254): counts, then the flags as coloured words.
-  const counts = [n(c.arrivals, 'arrival', 'arrivals'), n(c.departures, 'departure', 'departures'), n(c.stayovers, 'stayover', 'stayovers')].join(' · ')
-  const flags = [
-    c.turns ? `<b style="${T.red}">${c.turns} same-day ${c.turns === 1 ? 'turn' : 'turns'}</b>` : '',
-    c.noRoom ? `<b style="${T.red}">${c.noRoom} ${c.noRoom === 1 ? 'arrival' : 'arrivals'} with no room</b>` : `<span style="${T.green}">every arrival has a room</span>`,
-    c.oos ? `<b style="${T.amber}">${c.oos} out of service</b>` : '',
-  ].filter(Boolean).join(' · ')
-  const head = counts + (flags ? `<br><span style="font-size:15px">${flags}</span>` : '')
-
-  const fix: Line[] = model.fixFirst.map((f, i) => ({
-    tone: f.kind === 'oos' || f.kind === 'vacant' ? 'amber' : 'red',
-    html: `<span style="display:inline-block;min-width:18px;font-weight:700">${i + 1}</span> ${pill(f.kind === 'noroom' ? 'NO ROOM' : f.kind === 'double' ? 'DOUBLE BOOKED' : f.kind === 'vacant' ? 'CHECK ROOM' : 'OUT OF SERVICE', f.kind === 'oos' || f.kind === 'vacant' ? 'amber' : 'red')} ${f.room ? `<b>${esc(f.room)}</b> — ` : ''}${esc(f.fact)}`,
-    sub: esc(f.next),
-  }))
-
-  // Turns by floor: same-day turns first, then checkouts.
-  // Mia (12-11): "not out yet" is the silent default; chips only where the crew acts.
-  const stateWord = (st: string) => st === 'todo' ? pill('OUT · clean now', 'green') : st === 'cleaning' ? pill('cleaning', 'amber') : st === 'inspect' ? pill('to inspect', 'amber') : ''
-  const floorName = (a: string) => a === 'Other' ? 'OTHER' : 'FLOOR ' + a.toUpperCase()
-  const turnRows = () => {
-    const list = model.turns.filter(t => t.kind === 'turn')
-    const areas = Array.from(new Set(list.map(t => t.area)))
-    return areas.map(a => `<tr><td colspan="3" style="padding:8px 0 2px;font-size:11px;font-weight:700;letter-spacing:.08em;color:#6D7480">${esc(floorName(a))}</td></tr>` + list.filter(t => t.area === a).map(t => `<tr>
-      <td style="padding:4px 6px 4px 0;font-size:13px;border-top:1px solid #E6E1D6;vertical-align:top;white-space:nowrap"><b>${esc(t.room)}</b></td>
-      <td style="padding:4px 6px;font-size:12.5px;border-top:1px solid #E6E1D6;vertical-align:top">${esc(t.out || 'Guest')} out → ${esc(t.in || 'Guest')} in${t.party ? ` <span style="${T.muted}">· ${esc(t.party)}</span>` : ''}${t.who ? ` <span style="${T.muted}">· ${esc(t.who)}</span>` : ''}</td>
-      <td style="padding:4px 0 4px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;text-align:right;white-space:nowrap">${stateWord(t.state)}</td></tr>`).join('')).join('')
-  }
-  // Checkouts with no arrival: one line per floor, room numbers only (Mia, 12-11).
-  const checkoutLines = () => {
-    const list = model.turns.filter(t => t.kind === 'checkout')
-    const areas = Array.from(new Set(list.map(t => t.area)))
-    return areas.map(a => `<p style="margin:4px 0 0;font-size:12.5px"><span style="${T.muted}">${esc(a === 'Other' ? 'Other' : a)}</span> · ${list.filter(t => t.area === a).map(t => `<b>${esc(t.room)}</b>`).join(' · ')}</p>`).join('')
-  }
-  const turnsHtml = (c.turns ? `<p style="margin:4px 0 0;font-size:12.5px;${T.red}">Same-day turns · ${c.turns}</p><table width="100%" cellspacing="0" cellpadding="0">${turnRows()}</table>` : '')
-    + (c.checkouts ? `<p style="margin:12px 0 0;font-size:12.5px;font-weight:700">Checkouts, no arrival · ${c.checkouts}</p>${checkoutLines()}` : '')
-    + (c.virtualOut ? `<p style="margin:12px 0 0;font-size:12.5px"><b style="${T.amber}">Checkouts on a virtual room · ${c.virtualOut}</b> <span style="${T.muted}">— Cloudbeds doesn't say which room; find it before the crew goes up</span>${model.virtualOut.length ? ` · ${model.virtualOut.map(esc).join(', ')}` : ''}</p>` : '')
-    + `<p style="margin:10px 0 0;font-size:12.5px;${T.muted}"><b>${c.stayovers}</b> ${c.stayovers === 1 ? 'stayover' : 'stayovers'} in house${c.stayoversSkipped ? ` · ${c.stayoversSkipped} of them skip service today (DND or no HK)` : ''}.</p>`
-
-  const oosLines: Line[] = model.oos.map(o => ({ tone: 'none', html: `<b>${esc(o.room)}</b> · ${esc(o.reason)} · <span style="${T.muted}">${o.until === 'no end date' ? 'no end date' : 'until ' + esc(o.until)}</span>` }))
-  // Held for a guest (Adam 12-12): not broken rooms, one line, no names. A note under the section, never a line in it,
-  // so the section's count matches the header's "N out of service" (Bree 12-13: header 4, section 5).
-  const heldNote = model.held.length ? `Held for a guest, not out of service · ${model.held.map(h => `${esc(h.room)} (until ${esc(h.until)})`).join(', ')}` : ''
-  const tom = model.tomorrow
-  const tomHtml = `<p style="margin:6px 0 0;font-size:13px"><b>${tom.arrivals}</b> ${tom.arrivals === 1 ? 'arrival' : 'arrivals'}${tom.rooms.length ? `: ${tom.rooms.map(esc).join(', ')}` : ''}${tom.more ? ` <span style="${T.muted}">+${tom.more} on the board</span>` : ''}</p>`
-
-  const parts = [
-    { html: masthead(A, 'Garden Hotel morning', 'Front desk and housekeeping', niceDay(model.date)) },
-    { html: headline(A, head, [{ label: 'Garden board', href: `${APP_URL}/garden` }]) },
-    { html: fix.length ? section('Fix first', fix, { cap: 10, accent: A }) : '', optional: true },
-    { html: block('Turns today', turnsHtml, A, c.turns + c.checkouts + c.virtualOut) },
-    { html: oosLines.length ? section('Out of service', oosLines, { cap: 12, accent: A, more: 'on the board', note: heldNote || undefined })
-      : heldNote ? `<p style="margin:12px 0 0;font-size:12.5px;${T.muted}">${heldNote}</p>` : '', optional: true },
-    { html: block(`Tomorrow · ${mdy(addDays(model.date, 1))}`, tomHtml, A) },
-    { html: footer(`From Cloudbeds${syncAt ? `, synced ${esc(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(new Date(syncAt)))} ET` : ''}. Confirm access before entering any room.<br>Garden Hotel morning · every day at 7 · Lighthouse`) },
-  ]
-  const { html } = fit(parts, 80_000)
+/** The email from a model. The look is lib/briefs/garden-mail.ts (2026-12-23). */
+export function renderGarden(model: GardenModel, syncAt: string | null = null, pace: Pace | null = null): { subject: string; html: string } {
+  const html = gardenMailHtml(model, {
+    dayLabel: niceDay(model.date), tomorrowLabel: mdy(addDays(model.date, 1)),
+    synced: syncAt ? new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).format(new Date(syncAt)) : undefined,
+    boardUrl: `${APP_URL}/garden`, leafUrl: `${APP_URL}/garden-leaf-white.png`, pace,
+  })
   return { subject: gardenSubject(model, niceDay(model.date)), html }
 }
 
-export async function buildGardenMorning(): Promise<{ subject: string; html: string; counts: { checkouts: number; arrivals: number } }> {
-  const { model, syncAt } = await loadGardenModel()
+/** Revenue and pace from the nightly report's own reader. null when a read was cut short or failed: no figure beats a wrong one. */
+export async function loadGardenPace(): Promise<Pace | null> {
+  try {
+    const [{ gardenNightly }, { loadBooked, narrow }, { channelName }] = await Promise.all([import('@/lib/garden/nightly'), import('@/lib/garden/segments'), import('@/lib/garden/revenue')])
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    const [nightly, week] = await Promise.all([gardenNightly({ from: monthSpan(today, -1).from, to: monthSpan(today, 1).to }), loadBooked(addDays(today, -7), today)])
+    if (nightly.partial || week.partial) return null
+    const booked: PaceBooked[] = (['garden', 'botanica'] as const).flatMap(side => narrow({ rooms: [], stays: week.stays }, side, null, channelName).stays.map(x => ({ side, status: x.status, checkIn: x.checkIn, checkOut: x.checkOut, nights: x.nights, total: x.total })))
+    return paceModel({ today, days: nightly.days as any, booked })
+  } catch { return null }
+}
+
+/** `htmlWithRevenue` is the same email with Revenue and pace at the end, for the people allowed to see it. A slow
+ *  read gives up after a minute, so the hotel's email is never held back by it. */
+export async function buildGardenMorning(opts: { revenue?: boolean } = {}): Promise<{ subject: string; html: string; htmlWithRevenue?: string; counts: { checkouts: number; arrivals: number } }> {
+  const [{ model, syncAt }, pace] = await Promise.all([loadGardenModel(), opts.revenue ? Promise.race([loadGardenPace(), new Promise<null>(r => setTimeout(() => r(null), 60_000))]) : Promise.resolve(null)])
   const r = renderGarden(model, syncAt)
-  return { ...r, counts: { checkouts: model.counts.departures, arrivals: model.counts.arrivals } }
+  return { ...r, ...(pace ? { htmlWithRevenue: renderGarden(model, syncAt, pace).html } : {}), counts: { checkouts: model.counts.departures, arrivals: model.counts.arrivals } }
 }

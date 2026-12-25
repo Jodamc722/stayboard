@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
     title ? sb.from('guesty_listings').select('id').eq('title', title).neq('id', id).limit(1).then((r: any) => !!(r.data || []).length, () => false) : Promise.resolve(false),
     priceLabsMark(id).catch(() => null),
   ])
-  const block = pushBlock({ channels: u.channels, liveDate, today: todayET(), listed: typeof u.raw.isListed === 'boolean' ? u.raw.isListed : null })
+  const block = await blockFor(id, u)
   return NextResponse.json({
     ok: true, listing: { id, nickname: txt(u.row.nickname, 60), building: txt(u.row.building, 40), photos: Array.isArray(u.raw.pictures) ? u.raw.pictures.length : 0 },
     liveDate, channels: u.channels, block, amenity: sib, pricelabs: pl ? { at: pl.at, by: pl.by.split('@')[0] } : null,
