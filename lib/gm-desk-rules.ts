@@ -464,6 +464,18 @@ export function isOwnSystemMail(title: unknown, sender: unknown): boolean {
   if (/\b(field run|(?:maintenance|inspection|cleaning|supervisor|crew) run|daily digest|digest|daily route|housekeeping brief|bills watch|booking audit|game plan|morning brief|ops brief|nightly|recap|daily report|work[- ]activity report|time card approval|reservation audit)\b/i.test(t) && /stay-hospitality\.com|lighthouse|eve@|noreply|no-reply/i.test(str(sender))) return true
   return false
 }
+/** The key a sent subject is matched by: no Re:/Fwd:, lowercase, single spaces. */
+export function sentKey(subject: unknown): string {
+  return str(subject).replace(/^\s*((re|fwd?|fw)\s*:\s*)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+/** A thread Lighthouse itself sent (email_log has its subject) with no one else writing in it: filed before any model
+ *  call (12-25: 131 of 4 days' items were our own routes, runs, digests and briefs). A reply from anyone else, or mail
+ *  Jon wrote by hand (its subject is not in email_log), still goes through the normal sort. */
+export function isOurSentThread(froms: unknown[], subject: unknown, ourFroms: ReadonlySet<string>, sentKeys: ReadonlySet<string>): boolean {
+  const k = sentKey(subject)
+  if (!k || !sentKeys.has(k) || !froms.length) return false
+  return froms.every(f => { const a = addressesIn(f); return a.length > 0 && a.every(x => ourFroms.has(x)) })
+}
 /** Our automations write from our own addresses (Jon's, Customer Care): reports, runs, digests, forms, notices.
  *  Only used outside Needs you, so a real ask from our own address still shows. */
 export function isOwnAutomation(title: unknown, sender: unknown): boolean {
