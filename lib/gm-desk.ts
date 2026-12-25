@@ -462,8 +462,10 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     if (deskWrite(!!cur, force) === 'skip') { out.skipped++; return }
     // Our own sent mail with nobody else in the thread: filed, no model. Runs before the unchanged check so rows
     // sorted before this rule are cleared too. Private still wins.
-    if (!cur?.private && isOurSentThread(msgs.map(m => ({ from: hdr(m, 'From'), at: Number(m.internalDate) || 0 })), cleanSubject(hdr(msgs[0], 'Subject')), ourFroms, sentAt)) {
+    if (!cur?.private && isOurSentThread(msgs.map(m => ({ from: hdr(m, 'From'), at: Number(m.internalDate) || 0 })), cleanSubject(hdr(msgs[0], 'Subject')), ourFroms, sentAt, priv)) {
       if (cur && cur.bucket === 'notification' && cur.status === 'done') { out.skipped++; return }
+      // A row Jon acted on (approved, edited, or moved to a pile) keeps his choice.
+      if (cur && (cur.status === 'ready' || (await hasEdits(cur.id)) || (await jonChose(cur.id, 'bucket')))) { out.skipped++; return }
       const subj = maskSecrets(cleanSubject(hdr(msgs[0], 'Subject'))).slice(0, 200)
       const row = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(hdr(last, 'From')).slice(0, 200), link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso(), bucket: 'notification', title: subj, what: 'Sent by Lighthouse.', todo: '', plan: '', draft: null, private: false, audit: null, status: 'done' }
       const r = cur
