@@ -24,8 +24,9 @@ import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
-  ARCHIVED_NOTE, archivedNoReply, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, type Lesson,
+  ARCHIVED_NOTE, archivedNoReply, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
+  CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 
@@ -41,6 +42,7 @@ const check = <T extends { error: any }>(r: T): T => {
   if (r.error) {
     const m = str(r.error?.message)
     if (/gm_desk_(items|versions)/.test(m) && /does not exist|schema cache|relation/i.test(m)) throw new DeskNotReady('The GM desk tables are not set up yet (migration 257).')
+    if (/gm_desk_log|questions|follow_every|workdays|kind_check/.test(m) && /does not exist|schema cache|relation|column|violates/i.test(m)) throw new DeskNotReady('The chat box, trackers and Completed need migration 258.')
     throw new Error(m || 'The desk could not be read.')
   }
   return r
@@ -84,7 +86,37 @@ async function save(it: Item, next: Item, changes: Change[], by: string): Promis
   const r = check(await sb.from('gm_desk_items').update({ ...rowPatch(next, changes), receipt, updated_at: at }).eq('id', it.id).eq('updated_at', it.updated_at).select('*'))
   if (!(r.data || []).length) return { ok: false, why: 'This item changed while you were editing. It has been reloaded.' }
   check(await sb.from('gm_desk_versions').insert({ item_id: it.id, by, changes }))
-  return { ok: true, item: itemFromRow((r.data as any[])[0]) }
+  const saved = itemFromRow((r.data as any[])[0])
+  await logFinish(it, saved, by)
+  return { ok: true, item: saved }
+}
+
+/**
+ * The Completed log, written here at the moment the status changes (never from the page). Finishing adds a line;
+ * bringing it back marks the line undone and keeps it.
+ */
+async function logFinish(before: Item, after: Item, by: string) {
+  if (before.status === after.status) return
+  const sb = supabaseAdmin()
+  if (FINISHED.has(before.status)) check(await sb.from('gm_desk_log').update({ undone_at: nowIso() }).eq('item_id', after.id).is('undone_at', null))
+  if (after.kind === 'tracker' && FINISHED.has(after.status)) await dropChaseDrafts(after.id, after.status === 'done' && after.questions.every(q => !!q.answer.trim()) ? 'Every question was answered.' : 'The tracker was closed.')
+  if (FINISHED.has(after.status)) {
+    check(await sb.from('gm_desk_log').insert({
+      item_id: after.id, kind: after.kind, title: after.private ? 'Private email' : after.title.slice(0, 200), outcome: finishLine(after, after.status),
+      by: by.replace(/ \(undo\)$/, ''), receipt: after.private ? [] : after.receipt.slice(-5),
+    }))
+  }
+}
+
+/** A tracker that closes drops its follow-up drafts still waiting (each keeps a version, so it can be brought back). */
+async function dropChaseDrafts(trackerId: string, why: string) {
+  const sb = supabaseAdmin()
+  const { data } = check(await sb.from('gm_desk_items').select('id,status,reason,receipt').like('source_key', 'chase:' + trackerId + ':%').in('status', ['open', 'snoozed', 'failed', 'ready']))
+  for (const r of (data || []) as any[]) {
+    const receipt = [...(Array.isArray(r.receipt) ? r.receipt : []), { at: nowIso(), by: 'Claude', what: 'dropped: ' + why }].slice(-50)
+    const u = check(await sb.from('gm_desk_items').update({ status: 'no', reason: why, receipt, updated_at: nowIso() }).eq('id', r.id).eq('status', r.status).select('id'))
+    if ((u.data || []).length) check(await sb.from('gm_desk_versions').insert({ item_id: r.id, by: 'Claude', changes: [{ field: 'status', before: r.status, after: 'no' }, { field: 'reason', before: str(r.reason), after: why }] }))
+  }
 }
 
 export async function patchItem(id: string, patch: Record<string, unknown>, actor: 'jon' | 'model', by: string, expect?: string) {
@@ -176,6 +208,145 @@ export async function newAsk(text: string, by: string) {
   return { ok: true as const, item: itemFromRow((ins.data as any[])[0]) }
 }
 
+/**
+ * The chat box. Jon's words are saved FIRST, as a reminder for tomorrow, so nothing is lost if the model fails or the
+ * budget brake is on. Then the model decides: a reminder (with its day), a tracker (with its questions), or a draft.
+ * A day that has passed, or no day, becomes tomorrow and the line back says so.
+ */
+export async function chatAsk(text: string, by: string): Promise<{ ok: true; item: Item; line: string } | { ok: false; why: string }> {
+  const ask = str(text).replace(/\s+/g, ' ').trim().slice(0, 1500)
+  if (!ask) return { ok: false, why: 'Type what you need.' }
+  const sb = supabaseAdmin()
+  const today = etDay()
+  const first = clampDue(null, today)
+  const ins = check(await sb.from('gm_desk_items').insert({
+    kind: 'reminder', source_key: 'chat:' + crypto.randomUUID(), bucket: 'needs_you', title: maskSecrets(ask).slice(0, 200), sender: 'Your ask',
+    what: '', todo: '', plan: '', draft: null, contacts: [], owner: 'Jon', due: first.due, status: 'open',
+    receipt: [{ at: nowIso(), by, what: 'asked: ' + maskSecrets(ask).slice(0, 200) }], last_msg_at: nowIso(),
+  }).select('*'))
+  const saved = itemFromRow((ins.data as any[])[0])
+  const kept = (why: string) => ({ ok: true as const, item: saved, line: why + ' I kept it as a reminder for tomorrow: ' + saved.title })
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return kept('Claude is not set up.')
+  const brake = await budgetBlock('gm-desk-edit')
+  if (brake) return kept('Claude is paused for now.')
+  const { model, fallback } = await modelPairFor('gm-desk-edit')
+  const r = await anthropicMessages(key, { model, max_tokens: 1500, system: CHAT_PROMPT, messages: [{ role: 'user', content: nowLineET() + '\nToday: ' + today + '\nJon: ' + maskSecrets(ask) }] }, fallback, 'gm-desk-edit')
+  const a = r.ok ? readChat(textOf(r.data)) : null
+  if (!a) return kept(r.ok ? 'I could not tell what that was.' : 'Claude did not answer.')
+  let kind: Kind, row: Record<string, unknown>, due: string, defaulted: boolean
+  if (a.type === 'draft') {
+    const c = clampDue(a.ask.due, today); kind = a.ask.kind; due = c.due; defaulted = c.defaulted
+    row = { kind, title: a.ask.title, what: a.ask.what, plan: a.ask.plan, draft: { to: [], cc: [], subject: a.ask.subject, body: a.ask.body }, owner: kind === 'task' ? null : 'Jon', due: a.ask.due ? due : null }
+  } else if (a.type === 'tracker') {
+    const c = clampDue(a.due, today); kind = 'tracker'; due = c.due; defaulted = c.defaulted
+    const q = cleanQuestions(a.questions, [])
+    row = { kind, title: a.title, what: a.what, due, questions: q.ok ? q.list : [] }
+  } else {
+    const c = clampDue(a.due, today); kind = 'reminder'; due = c.due; defaulted = c.defaulted
+    row = { kind, title: a.title, due }
+  }
+  const up = check(await sb.from('gm_desk_items').update({ ...row, updated_at: nowIso() }).eq('id', saved.id).eq('updated_at', saved.updated_at).select('*'))
+  if (!(up.data || []).length) return kept('It changed while I was reading it.')
+  const item = itemFromRow((up.data as any[])[0])
+  check(await sb.from('gm_desk_versions').insert({ item_id: item.id, by: 'Claude', changes: [{ field: 'title', before: saved.title, after: item.title }, { field: 'due', before: saved.due, after: item.due }] }))
+  return { ok: true, item, line: chatLine(kind, item.title, item.due || due, defaulted && kind !== 'email' && kind !== 'task') }
+}
+
+/**
+ * "Draft follow-up" on a tracker: one draft per person with only their open questions, skipping anyone already drafted
+ * today. Drafts are ordinary desk items Jon edits and says yes to; sending stays off, so they go no further. The
+ * tracker's next follow-up moves on by its every-N-days (working days only when set).
+ */
+export async function chaseTracker(id: string, by: string): Promise<{ ok: true; item: Item; drafts: Item[]; kept?: Item[] } | { ok: false; why: string; item?: Item }> {
+  const it = await itemById(id)
+  if (!it || it.kind !== 'tracker') return { ok: false, why: 'That tracker is gone.' }
+  if (it.status !== 'open') return { ok: false, why: 'This tracker is closed.' }
+  const today = etDay()
+  const groups = chaseGroups(it.questions, today)
+  if (!groups.length) return { ok: false, why: it.questions.some(q => !q.answer.trim()) ? 'Everyone with an open question already has a draft from today.' : 'Every question is answered.' }
+  const sb = supabaseAdmin()
+  const drafts: Item[] = []
+  const kept: Item[] = []
+  for (const g of groups) {
+    const d = chaseDraft(it.title, g.who, g.questions)
+    // One waiting draft per person: if one is still open, refresh it (unless Jon edited it) instead of making a twin.
+    const { data: waiting } = check(await sb.from('gm_desk_items').select('*').like('source_key', chaseKey(it.id, g.who) + '%').in('status', [...CHASE_WAITING]).order('created_at', { ascending: false }).limit(1))
+    const old = (waiting || [])[0] ? itemFromRow((waiting as any[])[0]) : null
+    if (old) {
+      const { count } = check(await sb.from('gm_desk_versions').select('id', { count: 'exact', head: true }).eq('item_id', old.id).eq('by', 'Jon'))
+      // Approved (waiting to send) or edited by Jon: keep it as it is, and make no second one.
+      if (!chaseRefreshable(old.status, count || 0)) { kept.push(old); continue }
+      const draft = { ...(old.draft || { to: [], cc: [] }), subject: d.subject, body: d.body, at: nowIso() }
+      const u = check(await sb.from('gm_desk_items').update({ draft, status: 'open', due: today, what: 'From your tracker "' + it.title.slice(0, 120) + '": ' + g.questions.length + ' open.', updated_at: nowIso() }).eq('id', old.id).eq('updated_at', old.updated_at).select('*'))
+      if ((u.data || []).length) {
+        check(await sb.from('gm_desk_versions').insert({ item_id: old.id, by: 'Claude', changes: [{ field: 'draft.body', before: old.draft?.body || '', after: d.body }] }))
+        drafts.push(itemFromRow((u.data as any[])[0]))
+      }
+      continue
+    }
+    const r = await sb.from('gm_desk_items').insert({
+      kind: 'email', source_key: chaseKey(it.id, g.who) + today, bucket: 'needs_you',
+      title: 'Follow up with ' + g.who + ': ' + it.title.slice(0, 120), sender: 'Your ask', what: 'From your tracker "' + it.title.slice(0, 120) + '": ' + g.questions.length + ' open.',
+      todo: 'Pick who it goes to, check it, then Yes.', plan: '', draft: { to: [], cc: [], subject: d.subject, body: d.body }, contacts: [], owner: 'Jon', due: today, status: 'open',
+      receipt: [{ at: nowIso(), by, what: 'drafted from the tracker' }], last_msg_at: nowIso(),
+    }).select('*')
+    if (r.error && /duplicate|unique/i.test(str(r.error.message))) continue
+    check(r)
+    drafts.push(itemFromRow((r.data as any[])[0]))
+  }
+  const at = nowIso()
+  const ids = new Set(groups.flatMap(g => g.questions.map(q => q.id)))
+  const p = applyPatch('jon', it, { questions: it.questions.map(q => (ids.has(q.id) ? { ...q, drafted_at: at } : q)), due: addDays(today, it.follow_every, it.workdays) })
+  if (!p.ok) return { ok: false, why: p.why, item: it }
+  const s = await save(it, p.next, p.changes, by)
+  return s.ok ? { ok: true, item: s.item, drafts, kept } : { ok: false, why: s.why, item: it }
+}
+
+/**
+ * The scheduled run's part: every open tracker whose follow-up day has come gets its drafts made (or refreshed) and
+ * lands in Needs you. Drafts only: sending stays off. At most 20 trackers a run.
+ */
+export async function chaseDue(by = 'Scheduled run'): Promise<{ trackers: number; drafts: number }> {
+  const today = etDay()
+  const { data } = check(await supabaseAdmin().from('gm_desk_items').select('*').eq('kind', 'tracker').eq('status', 'open').lte('due', today).limit(20))
+  let n = 0, d = 0
+  for (const it of ((data || []) as any[]).map(itemFromRow).filter(x => chaseDueNow(x, today))) {
+    const x = await chaseTracker(it.id, by).catch(() => null)
+    if (x && x.ok) { n++; d += x.drafts.length }
+  }
+  return { trackers: n, drafts: d }
+}
+
+export type DoneLine = { key: string; at: string; title: string; outcome: string; by: string; itemId: string | null; source: 'desk' | 'agent' | 'board' }
+/** Completed: the desk's own log, plus agent jobs that ran live and board tasks marked done. Newest first. */
+export async function completedList(search = ''): Promise<DoneLine[]> {
+  const sb = supabaseAdmin()
+  const q = str(search).replace(/[%_,()]/g, ' ').trim().slice(0, 80)
+  let a = sb.from('gm_desk_log').select('id,at,item_id,title,outcome,by').is('undone_at', null).order('at', { ascending: false }).limit(200)
+  // args are read on the server only to name the unit and the fields changed (opLine); no message text leaves here.
+  const b = sb.from('agent_ops').select('id,op,args,requested_by,ran_at,created_at').eq('status', 'done').eq('dry', false).order('id', { ascending: false }).limit(300)
+  let c = sb.from('agent_desk_tasks').select('id,title,agent,done_at,updated_at').eq('state', 'done').order('done_at', { ascending: false, nullsFirst: false }).limit(100)
+  if (q) { a = a.ilike('title', '%' + q + '%'); c = c.ilike('title', '%' + q + '%') }
+  const [ra, rb, rc, rl] = await Promise.all([a, b, c, sb.from('guesty_listings').select('id,nickname').limit(2000)])
+  const nick = new Map(((rl.error ? [] : rl.data) || []).map((x: any) => [str(x.id), str(x.nickname)]))
+  check(ra)
+  const out: DoneLine[] = []
+  for (const r of (ra.data || []) as any[]) out.push({ key: 'd' + r.id, at: str(r.at), title: str(r.title), outcome: str(r.outcome), by: str(r.by), itemId: r.item_id ? str(r.item_id) : null, source: 'desk' })
+  // The other two are read only if they answer; the desk's own log never waits on them.
+  const ql = q.toLowerCase()
+  for (const r of (rb.error ? [] : rb.data || []) as any[]) {
+    const a0 = r.args || {}
+    const unit = nick.get(str(a0.listingId)) || str(a0.unit || a0.nickname || '')
+    const l = opLine(str(r.op), a0, unit)
+    const line: DoneLine = { key: 'o' + r.id, at: str(r.ran_at || r.created_at), title: l.title, outcome: l.outcome + 'Ran live, job ' + r.id + '.', by: str(r.requested_by || 'agent').slice(0, 60), itemId: null, source: 'agent' }
+    if (ql && !(line.title + ' ' + line.outcome + ' ' + line.by).toLowerCase().includes(ql)) continue
+    out.push(line)
+  }
+  for (const r of (rc.error ? [] : rc.data || []) as any[]) out.push({ key: 't' + r.id, at: str(r.done_at || r.updated_at), title: maskSecrets(str(r.title)).slice(0, 200), outcome: 'Marked done on the agent board.', by: str(r.agent || 'agent').slice(0, 60), itemId: null, source: 'board' })
+  return out.filter(x => x.at).sort((x, y) => y.at.localeCompare(x.at)).slice(0, 300)
+}
+
 /** "The email it answers": the thread's last few messages, read from Gmail when Jon opens the item, masked, never stored. */
 export async function threadFor(id: string): Promise<{ ok: true; mails: { from: string; at: string; body: string }[] } | { ok: false; why: string }> {
   const it = await itemById(id)
@@ -229,8 +400,10 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   if (st?.runningSince && Date.now() - Date.parse(st.runningSince) < 290_000) return { ok: false, why: 'A refresh is already running. It will show here when it finishes.' }
   await setSetting(DESK_KEY, { ...(st || {}), runningSince: nowIso() }, opts.by)
   const days = Math.max(1, Math.min(14, Math.floor(Number(opts.days) || 0)))
-  const since = opts.days ? Math.floor(Date.now() / 1000) - days * 86400
-    : st?.lastRunAt ? Math.floor(Date.parse(st.lastRunAt) / 1000) - 600 : Math.floor(Date.now() / 1000) - 7 * 86400
+  // A run that did not finish (the hourly AI limit, a read error) leaves a backfill mark, so later runs reach back to it.
+  const back = st?.backfillSince ? Math.floor(Date.parse(st.backfillSince) / 1000) : 0
+  const fromLast = st?.lastRunAt ? Math.floor(Date.parse(st.lastRunAt) / 1000) - 600 : Math.floor(Date.now() / 1000) - 7 * 86400
+  const since = opts.days ? Math.floor(Date.now() / 1000) - days * 86400 : (back && back < fromLast ? back : fromLast)
   const startedAt = nowIso()
   // All received mail, not only the inbox: an archived thread with no reply is still open business.
   const q = '-in:chats -in:drafts -in:spam -in:trash -category:promotions -category:social after:' + since
@@ -257,6 +430,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const lessons = await learned().catch(() => '')
   const done = new Set<string>()
   const people = new Set<string>()
+  let aiStopped = false
   const one = async (id: string, force = false) => {
     done.add(id)
     out.looked++
@@ -280,14 +454,28 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const archived = archivedNoReply(last?.labelIds, from, mailbox)
     const base = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(from).slice(0, 200), contacts, link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso() }
     let row: Record<string, unknown>
+    let closeIt = false
     // Once private, always private: a sender later dropping off the list never re-opens an item to the model.
     // Every From line counts, so a private sender anywhere in the thread keeps it from the model.
     if (cur?.private || froms.some(f => isPrivateMail(f, subject, priv))) {
       row = { ...base, bucket: 'needs_you', title: 'Private email', what: '', todo: 'Open it in Gmail.', plan: '', draft: null, private: true, audit: null, due: null }
+      // Jon answered last: nothing for him to do (headers only).
+      if (addressesIn(from).includes(mailbox.toLowerCase())) closeIt = true
       out.private++
+    } else if (isCodeMail(subject)) {
+      // One-time codes and sign-in links: never shown, and the subject (which can hold the code) is not stored.
+      row = { ...base, bucket: 'noise', title: CODE_TITLE, what: '', todo: '', plan: '', draft: null, private: false, audit: null }
+      out.noise++
+    } else if (cur && addressesIn(from).includes(mailbox.toLowerCase()) && cur.bucket === 'needs_you') {
+      // Jon answered from his mail app and nobody has written since: it waits on them now. No model call.
+      row = { ...base, bucket: 'waiting', todo: 'You replied. Waiting on them.', draft: cur.draft && !(await hasEdits(cur.id)) ? null : cur.draft }
     } else if (noiseByLabel(labels)) {
       row = { ...base, bucket: 'noise', title: maskSecrets(subject).slice(0, 200), what: '', todo: '', plan: '', private: false, audit: null }
       out.noise++
+    } else if (froms.every(f => isMachineMail(f)) && isAccessAlert(subject, from)) {
+      // Access and security alerts always show, with no model.
+      row = { ...base, bucket: 'look_into', title: maskSecrets(subject).slice(0, 200), what: 'An access or security alert.', todo: 'Check it was you or someone you expect.', plan: '', private: false, audit: null }
+      out.machine++
     } else if (froms.every(f => isMachineMail(f)) && !machineNeedsRead(subject)) {
       // System mail, by sender, no model. A long run of alerts in one thread is one item to look into.
       const bucket = machineBucket(msgs.length)
@@ -327,7 +515,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
       const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + lessons, 1200), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
       const s = a ? readSort(a, subject) : null
-      if (!s) { out.stopped = out.stopped || 'model'; return fail(id) }
+      if (!s) { out.stopped = out.stopped || 'model'; aiStopped = true; return fail(id) }
       const set = settle(s.bucket, b ? readAudit(b) : null)
       const draft = s.draft ? { to: replyTarget(froms, mailbox), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() } : null
       row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo: s.todo, plan: s.plan, private: false }
@@ -341,12 +529,13 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       // A pile Jon chose stays on a recheck; a NEWER message may move it again.
       if (force && (await jonChose(cur.id, 'bucket'))) delete row.bucket
       // A newer message reopens anything closed (Done, Later, Approved, No, Given); a recheck never reopens.
-      const reopen = !force && (cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready' || cur.status === 'no' || cur.status === 'given')
+      // ...but only when the newest message is from a PERSON: a machine mail or Jon's own reply never reopens it.
+      const reopen = !force && reopensOn(from, mailbox) && (cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready' || cur.status === 'no' || cur.status === 'given')
       const note = force ? 'checked again against today\'s date' : cur.status === 'ready' ? 'a new reply came in after you approved; approval taken back, check the draft' : 'new message, sorted again'
-      const r = await sb.from('gm_desk_items').update({ ...row, status: reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: note }].slice(-50) }).eq('id', cur.id)
+      const r = await sb.from('gm_desk_items').update({ ...row, status: closeIt ? 'done' : reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: note }].slice(-50) }).eq('id', cur.id)
       if (!r.error) out.updated++; else fail(id)
     } else {
-      const r = await sb.from('gm_desk_items').insert({ ...row, status: 'open', receipt: [{ at: nowIso(), by: 'Sorter', what: 'sorted' }] })
+      const r = await sb.from('gm_desk_items').insert({ ...row, status: closeIt ? 'done' : 'open', receipt: [{ at: nowIso(), by: 'Sorter', what: 'sorted' }] })
       if (!r.error) out.made++; else fail(id)
     }
   }
@@ -355,6 +544,8 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const worker = async () => {
     while (next < ids.length) {
       if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
+      // The AI limit stopped answering: stop here rather than mark every remaining thread failed; the rest wait.
+      if (aiStopped) return
       const id = ids[next++]
       try { await one(id) } catch { fail(id) }
     }
@@ -376,7 +567,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     let k = 0
     const reworker = async () => {
       while (k < again.length) {
-        if (Date.now() - started > 240_000) return
+        if (Date.now() - started > 240_000 || aiStopped) return
         const id = again[k++]
         tried[id] = today
         try { await one(id, true) } catch { fail(id) }
@@ -391,7 +582,9 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   if (page) out.stopped = out.stopped || 'more'
   // Only move the mark when every thread was read, so a stopped or failed run picks up the rest next time.
   const clean = !out.stopped && out.failed === 0
-  await setSetting(DESK_KEY, { ...(st || {}), runningSince: null, recheckTried: tried, ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { rechecked: out.rechecked, recheckFailed: out.recheckFailed, failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
+  const sinceIso = new Date(since * 1000).toISOString()
+  const st2 = await getSettingFresh<any>(DESK_KEY, {})   // re-read: Jon may have turned the schedule on during the run
+  await setSetting(DESK_KEY, { ...(st2 || st || {}), runningSince: null, recheckTried: tried, backfillSince: clean ? null : (st?.backfillSince && Date.parse(st.backfillSince) < since * 1000 ? st.backfillSince : sinceIso), ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { rechecked: out.rechecked, recheckFailed: out.recheckFailed, failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
   return out
 }
 
@@ -402,8 +595,8 @@ async function learned(): Promise<string> {
   const mine = ((vs || []) as any[]).filter(v => !/^Claude|^Sorter/.test(str(v.by)))
   if (!mine.length) return ''
   const ids = Array.from(new Set(mine.map(v => str(v.item_id)))).slice(0, 100)
-  const { data: its } = await sb.from('gm_desk_items').select('id,sender,title,private,reason').in('id', ids)
-  const byId = new Map(((its || []) as any[]).filter(i => !i.private).map(i => [str(i.id), i]))
+  const { data: its } = await sb.from('gm_desk_items').select('id,sender,title,private,reason,draft').in('id', ids)
+  const byId = new Map(((its || []) as any[]).filter(i => !i.private).map(i => [str(i.id), { ...i, had_draft: !!i.draft }]))
   const out: Lesson[] = []
   let wording = 0
   for (const v of mine) {
@@ -411,6 +604,7 @@ async function learned(): Promise<string> {
     if (!it) continue
     for (const c of (v.changes || []) as any[]) {
       if (c.field === 'bucket') out.push({ kind: 'pile', sender: str(it.sender), title: str(it.title), from: str(c.before), to: str(c.after) })
+      else if (c.field === 'status' && c.after === 'done' && it.had_draft) out.push({ kind: 'done', sender: str(it.sender), title: str(it.title) })
       else if (c.field === 'status' && c.after === 'no' && str(it.reason).trim()) out.push({ kind: 'no', sender: str(it.sender), title: str(it.title), text: str(it.reason) })
       else if (c.field === 'draft.body' && wording < 3 && str(c.after).trim()) { wording++; out.push({ kind: 'wording', sender: str(it.sender), title: str(it.title), text: str(c.after) }) }
     }
