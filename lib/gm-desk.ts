@@ -369,7 +369,7 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
 
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
+type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; deferred: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
 
 async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit', system: string, content: string, max: number): Promise<string | null> {
   const key = process.env.ANTHROPIC_API_KEY
@@ -422,7 +422,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys))
     for (const r of (have || []) as any[]) byKey.set(str(r.source_key), itemFromRow(r))
   }
-  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
+  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, deferred: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
   const started = Date.now()
   const nowLine = nowLineET()
   const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
@@ -481,6 +481,11 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       const bucket = machineBucket(msgs.length)
       row = { ...base, bucket, title: maskSecrets(subject).slice(0, 200), what: msgs.length > 1 ? msgs.length + ' automated messages in this thread.' : 'An automated message.', todo: bucket === 'look_into' ? 'See why this keeps alerting.' : '', plan: '', private: false, audit: null }
       out.machine++
+    } else if (aiStopped) {
+      // The AI limit stopped answering earlier in this run: leave this thread for the next run (not a failure), and
+      // keep going through the threads that need no AI (12-25: one stop used to throw away the rest of a 1,000 scan).
+      out.deferred++
+      return
     } else {
       // Only the newest messages, one by one: a 98-message thread in one read was too big and was skipped silently.
       const tail = msgs.slice(-MSGS_TO_MODEL)
@@ -515,7 +520,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
       const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + lessons, 1200), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
       const s = a ? readSort(a, subject) : null
-      if (!s) { out.stopped = out.stopped || 'model'; aiStopped = true; return fail(id) }
+      if (!s) { out.stopped = out.stopped || 'model'; aiStopped = true; out.deferred++; return }
       const set = settle(s.bucket, b ? readAudit(b) : null)
       const draft = s.draft ? { to: replyTarget(froms, mailbox), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() } : null
       row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo: s.todo, plan: s.plan, private: false }
@@ -544,8 +549,8 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const worker = async () => {
     while (next < ids.length) {
       if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
-      // The AI limit stopped answering: stop here rather than mark every remaining thread failed; the rest wait.
-      if (aiStopped) return
+      // After an AI stop the scan goes on: unchanged threads are skipped and no-AI threads are still sorted; the rest
+      // are deferred to the next run (the backfill mark stays because the run was not clean).
       const id = ids[next++]
       try { await one(id) } catch { fail(id) }
     }
@@ -584,7 +589,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const clean = !out.stopped && out.failed === 0
   const sinceIso = new Date(since * 1000).toISOString()
   const st2 = await getSettingFresh<any>(DESK_KEY, {})   // re-read: Jon may have turned the schedule on during the run
-  await setSetting(DESK_KEY, { ...(st2 || st || {}), runningSince: null, recheckTried: tried, backfillSince: clean ? null : (st?.backfillSince && Date.parse(st.backfillSince) < since * 1000 ? st.backfillSince : sinceIso), ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { rechecked: out.rechecked, recheckFailed: out.recheckFailed, failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
+  await setSetting(DESK_KEY, { ...(st2 || st || {}), runningSince: null, recheckTried: tried, backfillSince: clean ? null : (st?.backfillSince && Date.parse(st.backfillSince) < since * 1000 ? st.backfillSince : sinceIso), ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { rechecked: out.rechecked, recheckFailed: out.recheckFailed, failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, deferred: out.deferred, stopped: out.stopped || null } }, opts.by)
   return out
 }
 

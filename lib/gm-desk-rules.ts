@@ -472,7 +472,7 @@ export function isOwnAutomation(title: unknown, sender: unknown): boolean {
 /** Kinds Jon said must not show (sec. 4): ads and the routine ops copies other desks own. */
 export function isNeverShow(title: unknown, what: unknown = ''): boolean {
   const t = str(title) + ' ' + str(what)
-  return /\b(webinar|newsletter|unsubscribe|% off|sale ends|limited time|promo|job alert|jobs? (?:for|matching) you|now hiring|building event|community event|market (?:report|dashboard|update)|delivered|out for delivery|shipped|your order|neighbou?rhood|nextdoor|cleaning (?:finished|completed|done)|late (?:to|for) (?:shift|work)|clocked in late|overtime (?:alert|notice)|guest message|new message from (?:a )?guest|guest registration|registration form|booking notice|daily arrivals|front desk acknowledged)\b/i.test(t)
+  return /\b(webinar|newsletter|unsubscribe|% off|sale ends|limited time|promo|job alert|jobs? (?:for|matching) you|now hiring|building event|community event|market (?:report|dashboard|update)|delivered|out for delivery|shipped|your order|neighbou?rhood|nextdoor|cleaning (?:finished|completed|done)|late (?:to|for) (?:shift|work)|clocked in late|overtime (?:alert|notice)|guest message|new message from (?:a )?guest|guest registration|registration form|booking notice|daily arrivals|front desk acknowledged|reservation (?:is )?confirmed|booking (?:is )?confirmed|reservation confirmation|booking confirmation|confirmation of your (?:reservation|booking)|new (?:reservation|booking) (?:confirmed|received))\b/i.test(t)
 }
 
 /** Where an item shows on the desk (display only; the stored pile is kept for the sorter and its checks). */
