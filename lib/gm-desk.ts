@@ -24,7 +24,7 @@ import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
-  ARCHIVED_NOTE, archivedNoReply, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, needsRecheck, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
+  ARCHIVED_NOTE, archivedNoReply, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
   type Item, type Version, type Change,
@@ -369,7 +369,7 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
 
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; rechecked: number; stopped?: string } | { ok: false; why: string }
+type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
 
 async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit', system: string, content: string, max: number): Promise<string | null> {
   const key = process.env.ANTHROPIC_API_KEY
@@ -422,7 +422,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys))
     for (const r of (have || []) as any[]) byKey.set(str(r.source_key), itemFromRow(r))
   }
-  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, rechecked: 0, stopped: undefined as string | undefined }
+  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
   const started = Date.now()
   const nowLine = nowLineET()
   const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
@@ -441,6 +441,8 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const last = msgs[msgs.length - 1]
     const lastAt = new Date(Number(last.internalDate) || Date.now()).toISOString()
     const cur = byKey.get('gmail:' + id)
+    // A recheck only updates a row that exists; it never inserts (12-25: the insert hit the unique key after both paid calls).
+    if (deskWrite(!!cur, force) === 'skip') { out.skipped++; return }
     // Unchanged since we sorted it: nothing to do.
     if (!force && cur && cur.last_msg_at && Date.parse(cur.last_msg_at) >= Date.parse(lastAt)) { out.skipped++; return }
     const subject = cleanSubject(hdr(msgs[0], 'Subject'))
@@ -551,28 +553,38 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   await Promise.all(Array.from({ length: WORKERS }, worker))
   out.left = Math.max(0, ids.length - next)
   // Then the daily recheck: open drafts and due dates sorted on an earlier day are read again against today.
+  // Its rows are loaded into byKey first (they are usually not in today's Gmail list), each thread is tried at most
+  // once a day, and a recheck failure never holds back lastRunAt (12-25 hotfix).
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  const tried = recheckTriedToday(st?.recheckTried, today)
   if (!out.stopped) {
-    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
     const { data: open } = await sb.from('gm_desk_items').select('*').eq('status', 'open').eq('private', false).like('source_key', 'gmail:%').order('updated_at', { ascending: true }).limit(200)
-    const again = ((open || []) as any[]).map(itemFromRow)
-      .filter(it => needsRecheck(it, today) || addressesIn(it.sender).some(a => people.has(a)))
-      .map(it => it.source_key.slice(6)).filter(id => !done.has(id)).slice(0, 30)
+    const rows = ((open || []) as any[]).map(itemFromRow)
+    const again = recheckPick(rows, today, { people, done, tried, senderAddrs: addressesIn })
+    for (const it of rows) if (again.includes(it.source_key.slice(6))) byKey.set(it.source_key, it)
+    // Every failure in this phase is a recheck's (the first pass has finished), so it is moved off out.failed after.
+    const f0 = out.failed, u0 = out.updated, s0 = out.stopped
     let k = 0
     const reworker = async () => {
       while (k < again.length) {
-        if (Date.now() - started > 240_000) { out.stopped = out.stopped || 'time'; return }
+        if (Date.now() - started > 240_000 || aiStopped) return
         const id = again[k++]
-        try { await one(id, true); out.rechecked++ } catch { fail(id) }
+        tried[id] = today
+        try { await one(id, true) } catch { fail(id) }
       }
     }
     await Promise.all(Array.from({ length: WORKERS }, reworker))
+    out.rechecked = out.updated - u0
+    out.recheckFailed = out.failed - f0
+    out.failed = f0
+    out.stopped = s0
   }
   if (page) out.stopped = out.stopped || 'more'
   // Only move the mark when every thread was read, so a stopped or failed run picks up the rest next time.
   const clean = !out.stopped && out.failed === 0
   const sinceIso = new Date(since * 1000).toISOString()
   const st2 = await getSettingFresh<any>(DESK_KEY, {})   // re-read: Jon may have turned the schedule on during the run
-  await setSetting(DESK_KEY, { ...(st2 || st || {}), runningSince: null, backfillSince: clean ? null : (st?.backfillSince && Date.parse(st.backfillSince) < since * 1000 ? st.backfillSince : sinceIso), ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
+  await setSetting(DESK_KEY, { ...(st2 || st || {}), runningSince: null, recheckTried: tried, backfillSince: clean ? null : (st?.backfillSince && Date.parse(st.backfillSince) < since * 1000 ? st.backfillSince : sinceIso), ...(clean ? { lastRunAt: startedAt } : {}), lastRun: { rechecked: out.rechecked, recheckFailed: out.recheckFailed, failedIds: out.failedIds, at: startedAt, by: opts.by, looked: out.looked, made: out.made, updated: out.updated, failed: out.failed, left: out.left, stopped: out.stopped || null } }, opts.by)
   return out
 }
 
