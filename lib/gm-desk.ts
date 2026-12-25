@@ -17,7 +17,8 @@ import { supabaseAdmin } from './supabase-admin'
 import { accessTokenFor } from './gmail-send'
 import { anthropicMessages, textOf } from './anthropic-call'
 import { modelPairFor } from './ai-models'
-import { budgetBlock } from './ai-budget'
+import { budgetBlock, spendNow, bustBudgetCache } from './ai-budget'
+import { hourLimit } from './ai-budget-rules'
 import { getSetting, getSettingFresh, setSetting } from './app-settings'
 import { getGoogleReadGrant } from './google-read'
 import { gmailGet, hdr, bodyOf } from './boards'
@@ -431,6 +432,11 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const done = new Set<string>()
   const people = new Set<string>()
   let aiStopped = false
+  // The run's own count of model reads left this hour, taken fresh at the start. The shared spend check is cached for
+  // 60 s, so five workers could pass it together (12-25: 70 reads went through against a limit of 40).
+  const sp = await spendNow(true).catch(() => null)
+  let aiLeft = sp ? Math.max(0, hourLimit('gm-desk-sort', sp.budget) - (sp.hour['gm-desk-sort'] || 0)) : 0
+  let aiReads = 0
   const one = async (id: string, force = false) => {
     done.add(id)
     out.looked++
@@ -486,7 +492,14 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       // keep going through the threads that need no AI (12-25: one stop used to throw away the rest of a 1,000 scan).
       out.deferred++
       return
+    } else if (aiLeft <= 0) {
+      out.stopped = out.stopped || 'model'; aiStopped = true; out.deferred++
+      return
     } else {
+      // Taken before any await, so two workers can never both use the last read.
+      aiLeft--
+      // Every 10 reads the spend check is read fresh, so the daily automatic cap stops the run on time too.
+      if (++aiReads % 10 === 0) bustBudgetCache()
       // Only the newest messages, one by one: a 98-message thread in one read was too big and was skipped silently.
       const tail = msgs.slice(-MSGS_TO_MODEL)
       const full = await Promise.all(tail.map(m => gmailGet(token, '/messages/' + encodeURIComponent(str(m.id)) + '?format=full')))
