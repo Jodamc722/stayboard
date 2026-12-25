@@ -7,7 +7,7 @@
 // failure.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  STATUS_LABEL, fieldWord, sortItems, draftTimePassed, deskView, deskTab, deskTitle, deskSentence, mainLabel, readLine, groupKey, WORTH_MAX,
+  STATUS_LABEL, fieldWord, sortItems, draftTimePassed, deskView, deskTab, deskTitle, deskSentence, mainLabel, readLine, groupKey, groupTitle, WORTH_MAX,
   isOwnKind, trackerLine, type Item, type Version, type Question,
 } from '@/lib/gm-desk-rules'
 
@@ -59,6 +59,7 @@ export function GmDesk() {
   const [openId, setOpenId] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const [look, setLook] = useState(false)
+  const autoOpened = useRef(false)
   const [side, setSide] = useState<'filed' | 'private' | null>(null)
   const [undoIds, setUndoIds] = useState<string[] | null>(null)
   const [sorting, setSorting] = useState(false)
@@ -84,15 +85,21 @@ export function GmDesk() {
     for (const it of (items || []).filter(x => OPEN.has(x.status))) { out[deskTab(it)].push(it); const d = deskView(it); if (d.why) why[it.id] = d.why }
     // Time card mails are one item; Done on it lists every email it closes.
     const group: Record<string, Item[]> = {}, firstOf: Record<string, string> = {}
-    out.you = sortItems(out.you).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')).filter(it => {
-      const k = groupKey(it.title); if (!k) return true
-      if (!firstOf[k]) { firstOf[k] = it.id; group[it.id] = [it]; return true }
-      group[firstOf[k]].push(it); return false
+    const fold = (list: Item[], pre: string) => list.filter(it => {
+      const k = groupKey(it); if (!k) return true
+      const key = pre + k
+      if (!firstOf[key]) { firstOf[key] = it.id; group[it.id] = [it]; gkey[it.id] = k; return true }
+      group[firstOf[key]].push(it); return false
     })
-    out.worth = [...out.worth].sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || ''))
+    const gkey: Record<string, string> = {}
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+    // Today and later first; a date already past goes below them.
+    const dueSort = (a: Item, b: Item) => { const pa = a.due && a.due < today ? 1 : 0, pb = b.due && b.due < today ? 1 : 0; return pa - pb || (a.due || '9999').localeCompare(b.due || '9999') }
+    out.you = fold(sortItems(out.you).sort(dueSort), 'you:')
+    out.worth = fold([...out.worth].sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || '')), 'worth:')
     out.filed = [...out.filed, ...out.worth.slice(WORTH_MAX)]; out.worth = out.worth.slice(0, WORTH_MAX)
     out.agents = [...out.agents].sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'))
-    return { ...out, why, group }
+    return { ...out, why, group, gkey }
   }, [items])
   const replace = (it: Item) => setItems(list => { const l = list || []; return l.some(x => x.id === it.id) ? l.map(x => (x.id === it.id ? it : x)) : [it, ...l] })
   // After an item closes, the next one in the same list opens.
@@ -131,9 +138,11 @@ export function GmDesk() {
   const read = readLine(state?.lastRunAt || null)
   const unread = (state?.lastRun?.failed || 0) + (state?.lastRun?.left || 0)
   const you = lists.you, shownYou = all ? you : you.slice(0, FIRST)
+  // The top item opens when the page first loads.
+  useEffect(() => { if (!autoOpened.current && lists.you.length) { autoOpened.current = true; setOpenId(lists.you[0].id) } }, [lists.you])
   const go = (t: Tab) => { setTab(t); setOpenId(null); setSide(null) }
   const card = (it: Item, from: Item[]) => (
-    <Card key={it.id} it={it} why={lists.why[it.id] || ''} on={openId === it.id} members={lists.group[it.id]}
+    <Card key={it.id} it={it} why={lists.why[it.id] || ''} on={openId === it.id} members={lists.group[it.id]} groupOf={lists.gkey[it.id]}
       onOpen={() => setOpenId(openId === it.id ? null : it.id)} onChange={replace} say={say}
       onClosed={(msg) => { setOpenId(nextAfter(it.id, from)); if (msg) say(msg, 6000) }}
       onDone={list => closeMany(list, from)} />
@@ -149,7 +158,7 @@ export function GmDesk() {
         </div>
         <nav aria-label="Desk">
           <button type="button" aria-current={tab === 'you' ? 'page' : undefined} onClick={() => go('you')}>For you {you.length || ''}</button>
-          <button type="button" aria-current={tab === 'agents' ? 'page' : undefined} onClick={() => go('agents')}>Agents {lists.agents.length || ''}</button>
+          <button type="button" aria-current={tab === 'agents' ? 'page' : undefined} onClick={() => go('agents')}>In progress {lists.agents.length || ''}</button>
           <button type="button" aria-current={tab === 'done' ? 'page' : undefined} onClick={() => go('done')}>Done</button>
         </nav>
       </header>
@@ -157,7 +166,7 @@ export function GmDesk() {
       <main className="gs-main"><div className="gs-page">
         {tab === 'you' && !side ? <>
           {!items ? <p className="gs-empty">Loading…</p> : you.length ? <h2>{you.length === 1 ? '1 thing needs you' : `${you.length} things need you`}</h2>
-            : <div className="gs-empty"><h2>Nothing needs you</h2><p>{lists.agents.length ? `${lists.agents.length} with others or coming back later. They return here when they need you.` : 'New mail lands here when it needs you.'}</p></div>}
+            : <div className="gs-empty"><h2>Nothing needs you</h2><p>{lists.agents.length ? `${lists.agents.length} in progress. They return here when they need you.` : 'New mail lands here when it needs you.'}</p></div>}
           {shownYou.map(it => card(it, you))}
           {!all && you.length > FIRST ? <button type="button" className="gs-fold" onClick={() => setAll(true)}><span>Show {you.length - FIRST} more</span></button> : null}
           {lists.worth.length ? <>
@@ -178,7 +187,7 @@ export function GmDesk() {
           </> : lists.filed.length ? lists.filed.map(it => card(it, lists.filed)) : <p className="gs-empty">Nothing filed.</p>}
         </> : null}
         {tab === 'agents' ? <>
-          <h2>{lists.agents.length ? (lists.agents.length === 1 ? '1 thing with others or coming back' : `${lists.agents.length} things with others or coming back`) : 'Nothing is out with others'}</h2>
+          <h2>{lists.agents.length ? `${lists.agents.length} in progress` : 'Nothing in progress'}</h2>
           {lists.agents.map(it => <AgentCard key={it.id} it={it} on={openId === it.id} onOpen={() => setOpenId(openId === it.id ? null : it.id)} onChange={replace} say={say}
             onTake={async () => { const done = await patchOne(it, isOwnKind(it.kind) ? { due: todayET() } : { bucket: 'needs_you' }); if (done) { setOpenId(null); say('Moved to For you.') } }}
             onDone={() => closeMany([it], lists.agents)} />)}
@@ -192,13 +201,13 @@ export function GmDesk() {
 }
 
 /** One item: closed it is one line; open it shows one sentence, the real reply, one main button and Done / Later. */
-function Card({ it, why, on, members, onOpen, onChange, say, onClosed, onDone }: { it: Item; why: string; on: boolean; members?: Item[]; onOpen: () => void; onChange: (it: Item) => void; say: (m: string, ms?: number) => void; onClosed: (msg?: string) => void; onDone: (list: Item[]) => void }) {
+function Card({ it, why, on, members, groupOf, onOpen, onChange, say, onClosed, onDone }: { it: Item; why: string; on: boolean; members?: Item[]; groupOf?: string; onOpen: () => void; onChange: (it: Item) => void; say: (m: string, ms?: number) => void; onClosed: (msg?: string) => void; onDone: (list: Item[]) => void }) {
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState(false)
   const [listing, setListing] = useState(false)
   const [keep, setKeep] = useState<Set<string>>(new Set())
   const many = (members?.length || 0) > 1
-  const title = many ? `Review ${members!.length} time card emails` : deskTitle(it)
+  const title = many ? groupTitle(groupOf || 'Time cards', members!.length, it.sender) : deskTitle(it)
   const due = it.due ? dayWord(it.due) : when(it.last_msg_at)
   const now = !!it.due && it.due <= todayET()
   const post = async (p: Record<string, unknown>): Promise<Item | null> => {
@@ -278,15 +287,15 @@ function History({ it, onChange, say }: { it: Item; onChange: (it: Item) => void
 function AgentCard({ it, on, onOpen, onChange, say, onTake, onDone }: { it: Item; on: boolean; onOpen: () => void; onChange: (it: Item) => void; say: (m: string, ms?: number) => void; onTake: () => void; onDone: () => void }) {
   const who = it.kind === 'tracker' ? 'Follow-ups' : it.kind === 'reminder' ? 'Reminder' : 'Waiting on ' + (senderName(it.sender) || 'a reply')
   const last = it.kind === 'tracker' ? deskSentence('', trackerLine(it)) : it.receipt.length ? it.receipt[it.receipt.length - 1].what : deskSentence('', it.what)
-  const next = it.due ? (isOwnKind(it.kind) ? (it.kind === 'tracker' ? 'Follows up again ' : 'Comes back to you ') : 'Due ') + dayWord(it.due) : it.kind === 'tracker' ? 'Follows up until every question has an answer' : 'Comes back when they answer'
+  const next = it.due ? (isOwnKind(it.kind) ? (it.kind === 'tracker' ? 'Follows up again ' : 'Comes back to you ') : 'Due ') + dayWord(it.due) : it.kind === 'tracker' ? 'Follows up until every question has an answer' : ''
   if (on && isOwnKind(it.kind)) return <div className="gs-card gs-on gs-own"><OwnPane item={it} onChange={onChange} onClose={onOpen} say={say} onDone={onDone} /></div>
   return (
     <div className="gs-card">
       <div className="gs-who"><div className="gs-ava" aria-hidden="true">{(it.kind === 'email' || it.kind === 'bill' ? senderName(it.sender) : who).slice(0, 1).toUpperCase()}</div><div>
         <b>{deskTitle(it)}</b>
         <p className="gs-soft">{who}</p>
-        {last ? <p className="gs-step">{last}</p> : null}
-        <p className="gs-step"><b>Next:</b> {next}</p>
+        {last ? <p className="gs-step gs-one">{last}</p> : null}
+        {next ? <p className="gs-step"><b>Next:</b> {next}</p> : null}
         <div className="gs-links">
           {isOwnKind(it.kind) ? <button type="button" className="gd-text" onClick={onOpen}>Open</button> : it.link ? <a className="gd-text" href={it.link} target="_blank" rel="noopener noreferrer">See the email</a> : null}
           <button type="button" className="gd-text" onClick={onTake}>Take it back</button>
@@ -624,6 +633,10 @@ function SimpleStyle() {
 .gs h1,.gs h2,.gs p{margin:0}
 .gs button{font:inherit}
 .gs-top{background:var(--navy);color:#fff;position:sticky;top:0;z-index:5}
+.gs-hin>span{font-size:13px;opacity:.8}
+.gs-one{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.gs .gd-toast{bottom:96px}
+.gs .gs-page{padding-bottom:72px}
 .gs-hin,.gs-page,.gs-dock form{width:100%;max-width:720px;margin:0 auto;padding:0 16px}
 .gs-hin{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-top:14px;flex-wrap:wrap}
 .gs-hin h1{font:400 24px/1.2 "Julius Sans One",Montserrat,sans-serif}

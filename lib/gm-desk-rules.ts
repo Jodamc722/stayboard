@@ -453,7 +453,7 @@ export function mustSee(text: unknown): string {
   if (isCodeMail(t)) return ''
   if (isAccessAlert(t)) return 'Access or security'
   if (/\b(time[- ]off|pto request|leave request|approve (?:\w+ ){0,2}time ?cards?|time ?cards? (?:to approve|need)|missing punch|purchase (?:request|approval)|approval (?:needed|required|request|waiting)|awaiting (?:your )?approval|needs your approval)/i.test(t)) return 'Approval waiting'
-  if (/\b(payment (?:failed|declined|unsuccessful)|card (?:was )?declined|declined (?:payment|charge)|past due|service (?:will be )?(?:suspended|interrupted|cut off|disconnected)|final notice|disconnection)/i.test(t)) return 'Payment problem'
+  if (!/\b(training|course|module|lesson|certification)\b/i.test(t) && /\b(payment (?:failed|declined|unsuccessful)|card (?:was )?declined|declined (?:payment|charge)|past due|service (?:will be )?(?:suspended|interrupted|cut off|disconnected)|final notice|disconnection)/i.test(t)) return 'Payment problem'
   if (/\b(licen[cs]e|insurance|policy|permit|legal|court|lawsuit|subpoena|registration).{0,40}\b(expir|renew|deadline|due|lapse|cancel)|\boverdue (?:required )?training\b|\brequired training\b.{0,20}\boverdue/i.test(t)) return 'Deadline'
   return ''
 }
@@ -461,7 +461,7 @@ export function mustSee(text: unknown): string {
 export function isOwnSystemMail(title: unknown, sender: unknown): boolean {
   const t = str(title)
   if (/\[test\]/i.test(t)) return true
-  if (/\b(field run|daily digest|digest|daily route|housekeeping brief|bills watch|booking audit|game plan|morning brief|ops brief|nightly|recap|daily report|work[- ]activity report|time card approval|reservation audit)\b/i.test(t) && /stay-hospitality\.com|lighthouse|eve@|noreply|no-reply/i.test(str(sender))) return true
+  if (/\b(field run|(?:maintenance|inspection|cleaning|supervisor|crew) run|daily digest|digest|daily route|housekeeping brief|bills watch|booking audit|game plan|morning brief|ops brief|nightly|recap|daily report|work[- ]activity report|time card approval|reservation audit)\b/i.test(t) && /stay-hospitality\.com|lighthouse|eve@|noreply|no-reply/i.test(str(sender))) return true
   return false
 }
 /** Our automations write from our own addresses (Jon's, Customer Care): reports, runs, digests, forms, notices.
@@ -492,12 +492,16 @@ export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' |
   // Ready to close stays closed-looking, even for an alert (a failed payment Jon already paid).
   if (it.bucket === 'close') return { view: 'filed', why: '' }
   const must = mustSee(it.title + ' ' + it.what)
-  if (must) return { view: 'needs_you', why: must }
+  if (must && !(must === 'Deadline' && it.bucket === 'waiting')) return { view: 'needs_you', why: must }
   if (isNeverShow(it.title, it.what) && it.bucket !== 'needs_you') return { view: 'filed', why: '' }
   // Needs you with nothing to do and nothing drafted is worth a look, not an action.
-  if (it.bucket === 'needs_you') return !str(it.todo).trim() && !it.draft && it.kind === 'email' ? { view: 'worth', why: it.what } : { view: 'needs_you', why: '' }
+  if (it.bucket === 'needs_you') {
+    if (!str(it.todo).trim() && !it.draft && it.kind === 'email') return it.due && it.due < etDay(now) ? { view: 'filed', why: '' } : { view: 'worth', why: it.what }
+    return { view: 'needs_you', why: '' }
+  }
   if (it.bucket === 'waiting') return { view: 'waiting', why: '' }
   if (it.bucket === 'look_into') {
+    if (it.due && it.due < etDay(now)) return { view: 'filed', why: '' }
     const age = now.getTime() - Date.parse(it.last_msg_at || '') 
     if (Number.isFinite(age) && age > WORTH_DAYS * 86400_000) return { view: 'filed', why: '' }
     return { view: 'worth', why: it.what }
@@ -509,15 +513,21 @@ export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' |
 export function deskTitle(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount' | 'private'>): string {
   if (it.private) return 'Private email'
   const act = actLine(it).replace(/\.00\b/, ''), about = str(it.title).replace(/^(re|fwd?):\s*/i, '').trim()
+  const who = act.match(/^(?:Reply to|Email|Create a task for) (\S+)/)?.[1] || ''
+  // The sorter's title alone when it already says the act or names the person; never "someone".
+  const selfSays = !!about && (TITLE_VERB.test(about) || (!!who && low(about).startsWith(low(who.replace(/@.*/, '')))) || /\bsomeone\b/.test(act))
   const line = it.kind === 'reminder' ? about || 'Reminder'
+    : selfSays && it.kind !== 'tracker' ? (it.kind === 'bill' && /^\$/.test(act.replace(/^Approve /, '')) && !/\$\d/.test(about) ? act + ': ' + about : about)
     : !about || act === it.title || it.kind === 'tracker' ? act
     : act + ': ' + (/^[A-Z][a-z]/.test(about) && !/^(Unit|Building|Suite|Apt)\b/.test(about) && !/^[A-Z][a-z]+ [A-Z]/.test(about) ? about.charAt(0).toLowerCase() + about.slice(1) : about)
   return line.length <= 60 ? line : line.slice(0, 57).replace(/\s+\S*$/, '') + '…'
 }
+const TITLE_VERB = /^(approve|reply|respond|answer|email|send|pay|review|sign|confirm|call|schedule|book|follow up|chase|check|decide|renew|update|fix|order|submit|complete|accept|choose|pick|set up)\b/i
 /** One sentence: why it matters or what changed. */
 export function deskSentence(why: string, what: string): string {
-  const t = str(why || what).replace(/\s+/g, ' ').trim()
-  const m = t.match(/^.*?[.!?](?=\s|$)/)
+  const t = str(why || what).replace(/\s+/g, ' ').trim().replace(new RegExp('^' + ARCHIVED_NOTE.replace(/[.]/g, '\\.') + '\\s*'), '')
+  // A sentence ends at . ! ? but not after a short title or abbreviation (Dr., Mr., St., Inc., e.g.).
+  const m = t.match(/^.*?(?<!\b(?:Dr|Mr|Mrs|Ms|St|Ave|Inc|Ltd|Co|No|vs|Jr|Sr|Apt|Ste|e\.g|i\.e))[.!?](?=\s|$)/)
   const one = (m ? m[0] : t)
   return one.length <= 180 ? one : one.slice(0, 177).replace(/\s+\S*$/, '') + '…'
 }
@@ -549,10 +559,22 @@ export function deskTab(it: Parameters<typeof deskView>[0], now: Date = new Date
   return 'filed'
 }
 /** Rows about the same thing show as one (Jon's time card reviews come as several mails). '' = no group. */
-export function groupKey(title: unknown): string {
-  const t = str(title)
+export function groupKey(x: unknown): string {
+  const o = (x && typeof x === 'object' ? x : { title: x }) as { title?: unknown; sender?: unknown; kind?: unknown; what?: unknown }
+  const t = str(o.title)
   if (/\btime ?cards?\b|\btimecards\b|missing punch/i.test(t)) return 'Time cards'
+  if (/\b(time[- ]off|pto|leave) requests?\b|\brequested time off\b/i.test(t)) return 'Time-off requests'
+  if (isAccessAlert(t)) return 'Security alerts'
+  if (/\btraining\b|\bcourse\b/i.test(t) && /\b(reminder|due|overdue|past due|complete|assigned)\b/i.test(t)) return 'Training reminders'
+  if (/\bescalat/i.test(t)) return 'Escalation alerts'
+  if (o.kind === 'bill') { const d = addressesIn(o.sender)[0]?.split('@')[1]; if (d) return 'Bills from ' + d }
   return ''
+}
+/** The row title of a group of several. */
+export function groupTitle(key: string, n: number, sender: unknown = ''): string {
+  if (key === 'Time cards') return `Review ${n} time card emails`
+  if (key.startsWith('Bills from ')) { const name = str(sender).replace(/<[^>]*>/, '').replace(/"/g, '').trim() || key.slice(11); return `Review ${n} bills from ${name}`.slice(0, 60) }
+  return `Review ${n} ${key.charAt(0).toLowerCase() + key.slice(1)}`
 }
 
 /** Reopen a closed item only when the newest message is from a person, not a machine and not Jon himself. */
@@ -866,7 +888,11 @@ export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | '
   if (it.kind === 'reminder') return 'Reminder'
   if (it.kind === 'tracker') return 'Follow up: ' + it.title
   if (it.kind === 'task') return 'Create a task for ' + (it.owner || 'someone')
-  if (it.kind === 'bill') return it.amount != null ? 'Approve $' + it.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'Approve a bill'
+  if (it.kind === 'bill') {
+    if (it.amount != null) return 'Approve $' + it.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    const amts = Array.from(new Set((str(it.title).match(/\$\s?\d[\d,]*(?:\.\d{2})?/g) || []).map(a => a.replace(/\s/g, ''))))
+    return amts.length === 1 ? 'Approve ' + amts[0] : 'Review the bill'
+  }
   if (it.kind === 'email' && it.draft) {
     const to = it.draft.to[0] || ''
     // The sender's own name when the reply goes back to them ("Reply to Sam"), else the address.
