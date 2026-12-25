@@ -504,6 +504,50 @@ export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' |
   }
   return { view: 'filed', why: '' }
 }
+// ── The simple desk (Jon 12-24 "cleaner and easier to understand"; gm-desk/simple-spec.md) ─────────────────────────
+/** The row title: what Jon does, with the amount, then what it is about. Under 60 characters. */
+export function deskTitle(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount' | 'private'>): string {
+  if (it.private) return 'Private email'
+  const act = actLine(it).replace(/\.00\b/, ''), about = str(it.title).replace(/^(re|fwd?):\s*/i, '').trim()
+  const line = it.kind === 'reminder' ? about || 'Reminder'
+    : !about || act === it.title || it.kind === 'tracker' ? act
+    : act + ': ' + (/^[A-Z][a-z]/.test(about) && !/^(Unit|Building|Suite|Apt)\b/.test(about) && !/^[A-Z][a-z]+ [A-Z]/.test(about) ? about.charAt(0).toLowerCase() + about.slice(1) : about)
+  return line.length <= 60 ? line : line.slice(0, 57).replace(/\s+\S*$/, '') + '…'
+}
+/** One sentence: why it matters or what changed. */
+export function deskSentence(why: string, what: string): string {
+  const t = str(why || what).replace(/\s+/g, ' ').trim()
+  const m = t.match(/^.*?[.!?](?=\s|$)/)
+  const one = (m ? m[0] : t)
+  return one.length <= 180 ? one : one.slice(0, 177).replace(/\s+\S*$/, '') + '…'
+}
+/** The one main button. While sending is off it never says "Send". '' = no approve button (Mark done is the main one). */
+export function mainLabel(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount' | 'private'>, sendingOn = false): string {
+  if (it.private) return ''
+  if (it.kind === 'bill') return actLine(it)
+  if (it.draft && (it.kind === 'email' || it.kind === 'task')) return it.kind === 'task' ? 'Approve the task' : sendingOn ? 'Send reply' : 'Approve reply'
+  return ''
+}
+/** The header line: never "just now" when the last clean read is over an hour old. */
+export function readLine(lastRunAt: string | null, now: Date = new Date()): { text: string; stale: boolean } {
+  const t = lastRunAt ? Date.parse(lastRunAt) : NaN
+  if (!Number.isFinite(t)) return { text: 'Mail not read yet', stale: true }
+  const at = new Date(t)
+  const sameDay = etDay(at) === etDay(now)
+  const clock = at.toLocaleString('en-US', sameDay ? { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' } : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })
+  const stale = now.getTime() - t > 3600_000
+  return { text: (stale ? 'Mail not read since ' : 'Mail read at ') + clock, stale }
+}
+/** Which tab an open item lives on: For you (Jon acts), Agents (someone else has it, or it comes back later), or hidden lists. */
+export function deskTab(it: Parameters<typeof deskView>[0], now: Date = new Date()): 'you' | 'agents' | 'worth' | 'filed' | 'private' {
+  const v = deskView(it, now).view
+  if (v === 'private') return 'private'
+  if (it.kind === 'tracker') return 'agents'
+  if (v === 'waiting' || v === 'coming') return 'agents'
+  if (v === 'needs_you') return 'you'
+  if (v === 'worth') return 'worth'
+  return 'filed'
+}
 /** Rows about the same thing show as one (Jon's time card reviews come as several mails). '' = no group. */
 export function groupKey(title: unknown): string {
   const t = str(title)
