@@ -517,6 +517,8 @@ export function deskTitle(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' |
   // The sorter's title alone when it already says the act or names the person; never "someone".
   const selfSays = !!about && (TITLE_VERB.test(about) || (!!who && low(about).startsWith(low(who.replace(/@.*/, '')))) || /\bsomeone\b/.test(act))
   const line = it.kind === 'reminder' ? about || 'Reminder'
+    // Mail: the sorter's title as it is; the main button already says Approve reply (GM thread 12-25).
+    : it.kind === 'email' && about ? about
     : selfSays && it.kind !== 'tracker' ? (it.kind === 'bill' && /^\$/.test(act.replace(/^Approve /, '')) && !/\$\d/.test(about) ? act + ': ' + about : about)
     : !about || act === it.title || it.kind === 'tracker' ? act
     : act + ': ' + (/^[A-Z][a-z]/.test(about) && !/^(Unit|Building|Suite|Apt)\b/.test(about) && !/^[A-Z][a-z]+ [A-Z]/.test(about) ? about.charAt(0).toLowerCase() + about.slice(1) : about)
@@ -884,11 +886,13 @@ export function yesLine(it: Pick<Item, 'kind' | 'draft' | 'owner'>): string {
   return 'Yes sends this to ' + (to || 'no one yet') + ' from your email. Sending is off for now, so Yes marks it approved.'
 }
 /** The list row's lead: what Yes does, in a few words. */
-export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount'>): string {
+export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount'> & { todo?: string | null }): string {
   if (it.kind === 'reminder') return 'Reminder'
   if (it.kind === 'tracker') return 'Follow up: ' + it.title
   if (it.kind === 'task') return 'Create a task for ' + (it.owner || 'someone')
   if (it.kind === 'bill') {
+    // A money approval is never the default on a bill in doubt or one that covers several invoices.
+    if (/\b(dispute|disputed|check|question|compare|wrong|incorrect|duplicate|invoices)\b/i.test(str(it.title) + ' ' + str(it.todo))) return 'Review the bill'
     if (it.amount != null) return 'Approve $' + it.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const amts = Array.from(new Set((str(it.title).match(/\$\s?\d[\d,]*(?:\.\d{2})?/g) || []).map(a => a.replace(/\s/g, ''))))
     return amts.length === 1 ? 'Approve ' + amts[0] : 'Review the bill'

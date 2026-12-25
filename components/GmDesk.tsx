@@ -92,9 +92,8 @@ export function GmDesk() {
       group[firstOf[key]].push(it); return false
     })
     const gkey: Record<string, string> = {}
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
-    // Today and later first; a date already past goes below them.
-    const dueSort = (a: Item, b: Item) => { const pa = a.due && a.due < today ? 1 : 0, pb = b.due && b.due < today ? 1 : 0; return pa - pb || (a.due || '9999').localeCompare(b.due || '9999') }
+    // Overdue first (oldest first), then today, then later, then no date.
+    const dueSort = (a: Item, b: Item) => (a.due || '9999').localeCompare(b.due || '9999')
     out.you = fold(sortItems(out.you).sort(dueSort), 'you:')
     out.worth = fold([...out.worth].sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || '')), 'worth:')
     out.filed = [...out.filed, ...out.worth.slice(WORTH_MAX)]; out.worth = out.worth.slice(0, WORTH_MAX)
