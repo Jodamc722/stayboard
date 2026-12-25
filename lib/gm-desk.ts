@@ -25,7 +25,7 @@ import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
-  ARCHIVED_NOTE, archivedNoReply, sentKey, isOurSentThread, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
+  ARCHIVED_NOTE, archivedNoReply, sentKey, isOurSentThread, OWN_REPORT_SOURCES, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
   type Item, type Version, type Change,
@@ -429,10 +429,15 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
 
   // What Lighthouse itself sent in the window (email_log), so our own routes, runs and digests are filed with no model.
-  const ourFroms = new Set<string>(), sentKeys = new Set<string>()
+  // Only Lighthouse's own report sources count; owner onboarding, invoices and the like are real business.
+  const ourFroms = new Set<string>(), sentAt = new Map<string, number[]>()
   {
-    const { data: sent } = await sb.from('email_log').select('from_email,subject').eq('ok', true).gte('sent_at', new Date((since - 2 * 86400) * 1000).toISOString()).limit(5000)
-    for (const r of (sent || []) as any[]) { const f = String(r.from_email || "").trim().toLowerCase(); if (f) ourFroms.add(f); const k = sentKey(cleanSubject(str(r.subject))); if (k) sentKeys.add(k) }
+    const { data: sent } = await sb.from('email_log').select('source,from_email,subject,sent_at').eq('ok', true).in('source', Array.from(OWN_REPORT_SOURCES)).gte('sent_at', new Date((since - 2 * 86400) * 1000).toISOString()).limit(5000)
+    for (const r of (sent || []) as any[]) {
+      const f = str(r.from_email).trim().toLowerCase(), k = sentKey(cleanSubject(str(r.subject))), t = Date.parse(str(r.sent_at))
+      if (!f || !k || !Number.isFinite(t)) continue
+      ourFroms.add(f); const l = sentAt.get(k) || []; l.push(t); sentAt.set(k, l)
+    }
   }
   const lessons = await learned().catch(() => '')
   const done = new Set<string>()
@@ -457,7 +462,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     if (deskWrite(!!cur, force) === 'skip') { out.skipped++; return }
     // Our own sent mail with nobody else in the thread: filed, no model. Runs before the unchanged check so rows
     // sorted before this rule are cleared too. Private still wins.
-    if (!cur?.private && isOurSentThread(msgs.map(m => hdr(m, 'From')), cleanSubject(hdr(msgs[0], 'Subject')), ourFroms, sentKeys)) {
+    if (!cur?.private && isOurSentThread(msgs.map(m => ({ from: hdr(m, 'From'), at: Number(m.internalDate) || 0 })), cleanSubject(hdr(msgs[0], 'Subject')), ourFroms, sentAt)) {
       if (cur && cur.bucket === 'notification' && cur.status === 'done') { out.skipped++; return }
       const subj = maskSecrets(cleanSubject(hdr(msgs[0], 'Subject'))).slice(0, 200)
       const row = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(hdr(last, 'From')).slice(0, 200), link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso(), bucket: 'notification', title: subj, what: 'Sent by Lighthouse.', todo: '', plan: '', draft: null, private: false, audit: null, status: 'done' }
