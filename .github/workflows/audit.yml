@@ -10,8 +10,8 @@
 name: Audit
 
 on:
-  push:
-    branches: [main]
+  # No run on push to main: squash merges already passed these checks on the pull request, and the twice-daily
+  # schedule below still builds main, catching any skew from stacked merges within 12 hours.
   # Draft pull requests skip both jobs (they report as skipped); marking a PR ready runs them.
   # This keeps Actions minutes low enough for a private repo on a personal account.
   pull_request:
