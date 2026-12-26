@@ -422,9 +422,33 @@ export function isPrivateMail(from: unknown, subject: unknown, list: PrivateList
     if (s.startsWith('@') ? addrs.some(a => a.endsWith(s) || a.endsWith('.' + s.slice(1))) : (addrs.includes(s) || (!s.includes('@') && f.includes(s)))) return true
   }
   const subj = ' ' + low(subject) + ' '
-  if ([...DEFAULT_PRIVATE_WORDS, ...DEFAULT_LEGAL_WORDS, ...list.words].some(w => w && subj.includes(w))) return true
-  // Legal matters stay private from the first message (GM thread 12-26): a law firm's address, or legal words above.
-  return addrs.some(isLawAddress)
+  if ([...DEFAULT_PRIVATE_WORDS, ...list.words].some(w => w && subj.includes(w))) return true
+  // Legal mail is private too (never to a model, never in shared readers or other drafts); the sorter shows it as a
+  // legal row so it never goes quiet.
+  return isLegalMail(from, subject)
+}
+/** Legal mail (GM thread 12-26): legal words in the subject, or a law firm's address. Checked on headers only. */
+export function isLegalMail(from: unknown, subject: unknown): boolean {
+  const subj = ' ' + low(subject) + ' '
+  return DEFAULT_LEGAL_WORDS.some(w => subj.includes(w)) || addressesIn(from).some(isLawAddress)
+}
+/** The board row for legal mail: Urgent, neutral title, the Gmail link and Done. No model reads it. */
+export const LEGAL_PREFIX = 'Legal email from '
+export function legalTitle(from: unknown): string {
+  const f = str(from)
+  const name = f.includes('<') ? f.split('<')[0].replace(/["']/g, '').trim() : ''
+  const who = (name || (addressesIn(f)[0] || '').split('@')[1] || 'an unknown sender').replace(/\d{3,}/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
+  return LEGAL_PREFIX + (who || 'an unknown sender')
+}
+export function isLegalRow(it: { private?: boolean; title?: string }): boolean {
+  return !!it.private && str(it.title).startsWith(LEGAL_PREFIX)
+}
+/** Rows Jon marked legal by hand (setting gm_desk_legal_ids, not the repo): shown to him as they are, skipped by every
+ *  lookup, lesson, other draft and model read. */
+export const LEGAL_IDS_KEY = 'gm_desk_legal_ids'
+export function legalIds(v: unknown): Set<string> {
+  const a = Array.isArray(v) ? v : (v && typeof v === 'object' && Array.isArray((v as any).ids) ? (v as any).ids : [])
+  return new Set(a.map((x: unknown) => str(x).trim().toLowerCase()).filter((x: string) => /^[0-9a-f-]{36}$/.test(x)))
 }
 /** Legal words in a subject: the thread is private (never to the model, never in shared readers or other drafts). */
 export const DEFAULT_LEGAL_WORDS = ['lawsuit', 'litigation', 'subpoena', 'attorney', 'lawyer', 'legal hold', 'legal notice', 'cease and desist', 'demand letter', 'deposition', 'summons', 'notice of claim', 'personal injury', 'small claims', 'settlement agreement', 'counsel', 'court date', 'complaint filed', 'injury claim', 'liability claim']
@@ -565,6 +589,7 @@ export function mainButton(it: Parameters<typeof mainLabel>[0], sendingOn = fals
   return mainLabel(it, sendingOn) || 'Mark done'
 }
 export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' | 'private' | 'last_msg_at' | 'kind'> & Partial<Pick<Item, 'todo' | 'draft' | 'due' | 'questions'>>, now: Date = new Date(), mailbox = ''): { view: DeskView; why: string } {
+  if (isLegalRow(it)) return { view: 'needs_you', why: 'Legal mail: nothing here read it. Open it in Gmail.' }
   if (it.private) return { view: 'private', why: '' }
   // Jon's own reminders and trackers: For you on their date, Coming up before it.
   if (isOwnKind(it.kind)) {
@@ -601,6 +626,7 @@ export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' |
 // ── The simple desk (Jon 12-24 "cleaner and easier to understand"; gm-desk/simple-spec.md) ─────────────────────────
 /** The row title: what Jon does, with the amount, then what it is about. Under 60 characters. */
 export function deskTitle(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount' | 'private'>): string {
+  if (isLegalRow(it)) return str(it.title)
   if (it.private) return 'Private email'
   const act = actLine(it).replace(/\.00\b/, ''), about = str(it.title).replace(/^(re|fwd?):\s*/i, '').trim()
   const who = act.match(/^(?:Reply to|Email|Create a task for) (\S+)/)?.[1] || ''
