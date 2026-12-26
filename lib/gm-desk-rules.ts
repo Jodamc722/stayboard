@@ -844,6 +844,8 @@ DRAFTS ARRIVE FINISHED (Jon 12-26: "everything you have should be drafted ... wo
 - Never write a blank, a placeholder or square brackets in the draft.
 - If the reply needs a choice only Jon can make (a yes or no, a price, an exception), write the draft with your recommended answer and put the question in "decide". Recommend what Jon's earlier mail, the facts and common sense point to.
 - If a needed fact is in neither the thread nor the facts, do not guess: address the draft to the teammate who would know (from "Team" below, if listed) asking for exactly that fact, and say so in "todo".
+- Offer or accept a time ONLY if "Jon's calendar" lists his busy times and that time is free. If the calendar was not read, do not offer a time; ask them for theirs.
+- Never state a fact about the team (who did what, a schedule, a repair, a payment) unless it is in the thread or the facts.
 - "to" is whoever needs the answer, not just the last sender; "cc" is anyone on the thread who must stay in the loop (a co-owner, the teammate handling it). Use only addresses listed under "Addresses you may use".
 - No reply when the thread, later mail or the facts show it is already done or answered: use close or waiting.
 Never invent facts, amounts, dates, opinions, decisions or promises that are not in the thread, the facts or Jon's own messages.`
@@ -901,7 +903,8 @@ export const DRAFT_CHECK_PROMPT = `You check one reply draft before Jon (who run
 Fail the draft if ANY of these is true:
 - a fact in it (a unit, date, time, amount, code, name, link, address, policy) is not in the thread, the facts or Jon's earlier mail;
 - it promises, agrees to or offers something Jon did not say and the facts do not support (a refund, a credit, a discount, a date, a repair);
-- it accepts or offers a time that has passed (the first line says what time it is now) or that clashes with a time already set in the thread;
+- it accepts or offers a time that has passed (the first line says what time it is now), that clashes with a time already set in the thread, or that falls in Jon's busy times; or it offers a time when Jon's calendar was not read;
+- it states a team fact (who did what, a schedule, a repair, a payment) that is not in the thread or the facts;
 - it contains a blank, a placeholder or square brackets;
 - it answers something later mail shows is already handled.
 Return ONLY a JSON object: {"ok": true or false, "problems": up to 3 short lines on what failed}`
@@ -910,6 +913,13 @@ export function readDraftCheck(text: unknown): { ok: boolean; problems: string[]
   if (!j || typeof j.ok !== 'boolean') return null
   const problems = (Array.isArray(j.problems) ? j.problems : []).map((x: unknown) => maskSecrets(str(x).replace(/\s+/g, ' ').trim()).slice(0, 200)).filter(Boolean).slice(0, 3)
   return { ok: j.ok, problems }
+}
+/** The to-do when a draft did not pass: one plain sentence on why, then what Jon can do (GM thread 12-26). */
+export function heldLine(check: { ok: boolean; problems: string[] } | null, ask: string): string {
+  const why = check ? (check.problems[0] || 'Part of it could not be checked against the mail or Lighthouse.') : 'The check on it could not run, so it is not shown.'
+  const w = why.replace(/\s+/g, ' ').trim().replace(/[.!?]*$/, '.')
+  const next = str(ask).replace(/\s+/g, ' ').trim()
+  return ('No draft yet. ' + w + (next ? ' ' + next : ' Open it in Gmail to answer.')).slice(0, 400)
 }
 /** Whether a draft may show: the check must have run and passed, and the body must hold no blank. Fails closed. */
 export function draftPasses(body: string, check: { ok: boolean } | null): boolean {
@@ -1037,4 +1047,29 @@ export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | '
     return (/^re:/i.test(it.draft.subject) ? 'Reply to ' : 'Email ') + who
   }
   return it.title
+}
+
+// ── Look up first (gm-desk-facts uses these; pure, so they are tested here) ──────────────────────────────────────────
+export type TeamEntry = { name: string; email: string; covers: string }
+/** The team list Jon keeps in app_settings gm_desk_team: [{name, email, covers}], stay-hospitality.com only. */
+export function cleanTeam(v: unknown): TeamEntry[] {
+  return (Array.isArray(v) ? v : []).map((x: any) => ({ name: str(x?.name).trim().slice(0, 60), email: low(x?.email), covers: str(x?.covers).trim().slice(0, 120) }))
+    .filter(t => t.name && /^[^@\s]+@stay-hospitality\.com$/.test(t.email)).slice(0, 30)
+}
+
+/** Confirmation codes as Airbnb / Guesty / Booking write them: 8-12 capitals and digits with at least one of each. */
+export function codesIn(text: string): string[] {
+  return Array.from(new Set((text.match(/\b[A-Z0-9]{8,12}\b/g) || []).filter(c => /[A-Z]/.test(c) && /\d/.test(c)))).slice(0, 5)
+}
+
+/** Words that mean the thread is about a day or a time (then Jon's free/busy is read). */
+export const TIMEY = /\b(today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|wed|thu|fri|next week|this week|meet(?:ing)?|call|schedule|available|availability|walkthrough|walk-through|visit|tour|appointment|\d{1,2}(?::\d{2})?\s?(?:am|pm))\b/i
+/** Jon's busy blocks in ET, merged, short: "Mon Dec 28 3:00-4:00 PM; …". Free/busy only, never titles. */
+export function busyLine(busy: { s: number; e: number }[]): string {
+  const f = (t: number, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', ...o }).format(new Date(t))
+  const list = [...busy].filter(b => Number.isFinite(b.s) && b.e > b.s).sort((a, b) => a.s - b.s)
+  const merged: { s: number; e: number }[] = []
+  for (const b of list) { const l = merged[merged.length - 1]; if (l && b.s <= l.e) l.e = Math.max(l.e, b.e); else merged.push({ ...b }) }
+  const parts = merged.slice(0, 30).map(b => f(b.s, { weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + f(b.s, { hour: 'numeric', minute: '2-digit' }) + '-' + f(b.e, { hour: 'numeric', minute: '2-digit' }))
+  return parts.length ? parts.join('; ') : 'no busy times in the next 10 days'
 }

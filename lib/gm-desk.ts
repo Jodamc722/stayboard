@@ -28,7 +28,7 @@ import {
   ARCHIVED_NOTE, archivedNoReply, sentKey, isOurSentThread, OWN_REPORT_SOURCES, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
-  DRAFT_CHECK_PROMPT, readDraftCheck, draftPasses, coveredDrafts,
+  DRAFT_CHECK_PROMPT, readDraftCheck, draftPasses, coveredDrafts, heldLine,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 import { gatherFacts } from './gm-desk-facts'
@@ -38,6 +38,7 @@ const nowIso = () => new Date().toISOString()
 export const DESK_KEY = 'gm_desk'                 // { on: boolean, lastRunAt: string | null }
 export const PRIVATE_KEY = 'gm_desk_private'      // { senders: string[], words: string[] } — kept out of the repo
 const MAX_THREADS = 25                            // per run
+const PREVIEW_MAX = 10                            // rows per preview run (each one is a paid sort + check)
 const MSGS_TO_MODEL = 4                           // newest messages of a thread the model reads
 
 export class DeskNotReady extends Error { needsMigration = true }
@@ -372,7 +373,7 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
 
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-type RunResult = { ok: true; drafted: number; held: number; covered: number; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; deferred: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
+type RunResult = { ok: true; preview: PreviewRow[]; drafted: number; held: number; covered: number; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; deferred: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
 
 async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit' | 'gm-desk-draftcheck', system: string, content: string, max: number): Promise<string | null> {
   const key = process.env.ANTHROPIC_API_KEY
@@ -388,7 +389,11 @@ const WORKERS = 5                                 // threads read at once
 const LIST_CAP = 1000                             // thread ids listed per run (all received mail, not just the inbox)
 
 /** Read Jon's received mail (inbox AND archived; threads changed since the last run, or the last `days`) and sort it. */
-export async function sortMail(opts: { by: string; days?: number } = { by: 'cron' }): Promise<RunResult> {
+export type PreviewRow = { id: string; title: string; todo: string; draft: Item['draft']; held: boolean; facts: number; calendar: boolean }
+export async function sortMail(opts: { by: string; days?: number; preview?: string[] } = { by: 'cron' }): Promise<RunResult> {
+  // PREVIEW (GM thread 12-26): sort the named desk rows again and RETURN what the sorter would write, saving nothing to
+  // the desk, so Jon can see real draft quality first. Owner only, at most PREVIEW_MAX rows, non-private only.
+  const dry = Array.isArray(opts.preview)
   const grant = await getGoogleReadGrant()
   const mailbox = grant.email
   if (!mailbox || !grant.granted) return { ok: false, why: 'Jon\'s Google read permission is not on.' }
@@ -412,7 +417,10 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
   const q = '-in:chats -in:drafts -in:spam -in:trash -category:promotions -category:social after:' + since
   const ids: string[] = []
   let page = ''
-  do {
+  if (dry) {
+    const { data: pr } = await supabaseAdmin().from('gm_desk_items').select('source_key,private').in('id', (opts.preview || []).slice(0, PREVIEW_MAX))
+    for (const r of (pr || []) as any[]) if (!r.private && str(r.source_key).startsWith('gmail:')) ids.push(str(r.source_key).slice(6))
+  } else do {
     const list = await gmailGet(token, '/threads?maxResults=500&q=' + encodeURIComponent(q) + (page ? '&pageToken=' + encodeURIComponent(page) : ''))
     if (!list.ok) { await setSetting(DESK_KEY, { ...(st || {}), runningSince: null }, opts.by); return { ok: false, why: list.status === 403 ? 'Gmail read permission is missing.' : 'Gmail answered ' + list.status + '.' } }
     for (const x of (list.data?.threads || []) as any[]) if (str(x.id)) ids.push(str(x.id))
@@ -425,7 +433,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys))
     for (const r of (have || []) as any[]) byKey.set(str(r.source_key), itemFromRow(r))
   }
-  const out = { ok: true as const, drafted: 0, held: 0, covered: 0, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, deferred: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
+  const out = { ok: true as const, preview: [] as PreviewRow[], drafted: 0, held: 0, covered: 0, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, deferred: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
   const started = Date.now()
   const nowLine = nowLineET()
   const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
@@ -464,8 +472,9 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     if (deskWrite(!!cur, force) === 'skip') { out.skipped++; return }
     // Our own sent mail with nobody else in the thread: filed, no model. Runs before the unchanged check so rows
     // sorted before this rule are cleared too. Private still wins.
+    if (dry && !cur) { out.skipped++; return }
     if (!cur?.private && isOurSentThread(msgs.map(m => ({ from: hdr(m, 'From'), at: Number(m.internalDate) || 0 })), cleanSubject(hdr(msgs[0], 'Subject')), ourFroms, sentAt, priv)) {
-      if (cur && cur.bucket === 'notification' && cur.status === 'done') { out.skipped++; return }
+      if (dry || (cur && cur.bucket === 'notification' && cur.status === 'done')) { out.skipped++; return }
       // A row Jon acted on (approved, edited, or moved to a pile) keeps his choice.
       if (cur && (cur.status === 'ready' || (await hasEdits(cur.id)) || (await jonChose(cur.id, 'bucket')))) { out.skipped++; return }
       const subj = maskSecrets(cleanSubject(hdr(msgs[0], 'Subject'))).slice(0, 200)
@@ -489,6 +498,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const base = { kind: 'email', source_key: 'gmail:' + id, sender: maskSecrets(from).slice(0, 200), contacts, link: threadLink(id), last_msg_at: lastAt, updated_at: nowIso() }
     let row: Record<string, unknown>
     let closeIt = false
+    let factCount = 0, calRead = false
     // Once private, always private: a sender later dropping off the list never re-opens an item to the model.
     // Every From line counts, so a private sender anywhere in the thread keeps it from the model.
     if (cur?.private || froms.some(f => isPrivateMail(f, subject, priv))) {
@@ -560,7 +570,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       const content = maskSecrets(nowLine + '\nMailbox owner: ' + mailbox + '\nSubject: ' + subject + '\nGmail labels: ' + labels.join(', ') + (archived ? '\nThis thread was archived and Jon has not replied.' : '') + '\nMessages in thread: ' + msgs.length + '\n\nThread (newest last):\n' + thread + related)
       // LOOK UP FIRST (Jon 12-26): what Lighthouse already knows about these people, and Jon's own earlier mail with
       // them, so the draft arrives finished. Private threads never got this far; earlier mail is private-checked too.
-      const { facts, team } = await gatherFacts({ contacts, text: subject + '\n' + thread, mailbox, skipItem: cur?.id })
+      const { facts, team, calendar } = await gatherFacts({ contacts, text: subject + '\n' + thread, mailbox, skipItem: cur?.id })
       let earlier = ''
       if (person) {
         const el = await gmailGet(token, '/threads?maxResults=4&q=' + encodeURIComponent('from:me to:' + person + ' -in:chats -in:drafts before:' + Math.floor(Date.parse(lastAt) / 1000)))
@@ -579,8 +589,10 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
         if (ml.length) earlier = '\n\nJon\'s earlier mail with this person (his own words; match his tone and anything he already decided):\n' + maskSecrets(ml.join('\n'))
       }
       const allowed = Array.from(new Set([...contacts, ...team.map(t => t.email)]))
+      factCount = facts ? facts.split('\n').length : 0; calRead = !!calendar
       const extra = (facts ? '\n\nFacts from Lighthouse (tag them in "sources"):\n' + facts : '\n\nFacts from Lighthouse: none found.') + earlier
-        + (team.length ? '\n\nTeam (ask the right one when a fact is missing):\n' + team.map(t => '- ' + t.name + ' <' + t.email + '>: ' + t.covers).join('\n') : '')
+        + '\n\n' + (calendar ? "Jon's calendar, busy times (ET), next 10 days: " + calendar : "Jon's calendar: not read. Do not offer or accept a time.")
+        + (team.length ? '\n\nTeam (ask the right one when a fact is missing; Stay addresses only):\n' + team.map(t => '- ' + t.name + ' <' + t.email + '>' + (t.covers ? ': ' + t.covers : '')).join('\n') : '')
         + '\n\nAddresses you may use: ' + allowed.join(', ')
       // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
       const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + extra + lessons, 1600), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
@@ -596,15 +608,22 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
           const to = s.to.length ? s.to : replyTarget(froms, mailbox)
           draft = { to, cc: s.cc.filter(x => !to.includes(x)), subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() }
           out.drafted++
-        } else { held = chk ? (chk.problems[0] || 'it did not pass the check') : 'the check could not run'; out.held++ }
+        } else { held = heldLine(chk, s.decide || s.todo); out.held++ }
       }
-      const todo = s.decide || s.todo
-      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo, plan: held ? (s.plan ? s.plan + '\n' : '') + 'No draft yet: ' + held : s.plan, private: false }
+      const todo = held || s.decide || s.todo
+      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo, plan: s.plan, private: false }
       if (s.due && !(cur && (await jonChose(cur.id, 'due')))) row.due = s.due
       // A draft Jon (or an edit he asked for) already changed is his: a new message updates the summary, not his words.
-      if (!cur || !cur.draft || !(await hasEdits(cur.id))) row.draft = draft
-      else if (!force) row.todo = 'New reply since you edited this. ' + todo
+      if (dry || !cur || !cur.draft || !(await hasEdits(cur.id))) row.draft = draft
+      // Jon's own draft stays, so the to-do is the ask, never "No draft yet".
+      else row.todo = (force ? '' : 'New reply since you edited this. ') + (s.decide || s.todo)
       if (!force && person) people.add(person)
+    }
+    if (dry) {
+      // Preview: report what would be written, write nothing. Private rows report only that they stay private.
+      if (cur && out.preview.length < PREVIEW_MAX) out.preview.push(row.private ? { id: cur.id, title: 'Private email', todo: '', draft: null, held: false, facts: 0, calendar: false }
+        : { id: cur.id, title: str(row.title || cur.title), todo: str(row.todo ?? cur.todo), draft: (row.draft as Item['draft']) ?? null, held: /^No draft yet/.test(str(row.todo)), facts: factCount, calendar: calRead })
+      return
     }
     if (cur) {
       // A pile Jon chose stays on a recheck; a NEWER message may move it again.
@@ -628,11 +647,17 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
       // After an AI stop the scan goes on: unchanged threads are skipped and no-AI threads are still sorted; the rest
       // are deferred to the next run (the backfill mark stays because the run was not clean).
       const id = ids[next++]
-      try { await one(id) } catch { fail(id) }
+      try { await one(id, dry) } catch { fail(id) }
     }
   }
   await Promise.all(Array.from({ length: WORKERS }, worker))
   out.left = Math.max(0, ids.length - next)
+  if (dry) {
+    // Release the lock only; no recheck, no tidy-up, and lastRunAt / backfill marks stay as they were.
+    const st3 = await getSettingFresh<any>(DESK_KEY, {})
+    await setSetting(DESK_KEY, { ...(st3 || st || {}), runningSince: null }, opts.by)
+    return out
+  }
   // Then the daily recheck: open drafts and due dates sorted on an earlier day are read again against today.
   // Its rows are loaded into byKey first (they are usually not in today's Gmail list), each thread is tried at most
   // once a day, and a recheck failure never holds back lastRunAt (12-25 hotfix).

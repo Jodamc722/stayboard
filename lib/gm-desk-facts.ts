@@ -5,13 +5,17 @@
 //   - guests: guesty_reservations by the guest's email or a confirmation code written in the thread
 //   - listings: nickname, building, address, bedrooms, status for every listing named above
 //   - other open desk items with the same person (so one reply can cover them)
-//   - the team list in app_settings gm_desk_team (who to ask when a fact is missing)
+//   - public channel links for those listings (Guesty's own externalUrl)
+//   - Jon's busy times on his calendar (free/busy only, never event titles) when the thread talks about a time
+//   - the team: app_settings gm_desk_team (name, email, what they cover), else active Stay users (name + email only)
 // Read-only. Never phones, never door or Wi-Fi codes (maskSecrets), never private desk rows. Short: the model reads it
 // on every drafted thread, so it is capped.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh } from './app-settings'
-import { maskSecrets, isMachineMail, addressesIn } from './gm-desk-rules'
+import { maskSecrets, isMachineMail, addressesIn, cleanTeam, codesIn, busyLine, TIMEY, type TeamEntry } from './gm-desk-rules'
+import { otaLinksFrom } from './ota-links'
+import { busyBlocks } from './booking'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const low = (v: unknown) => str(v).trim().toLowerCase()
@@ -19,19 +23,9 @@ const day = (v: unknown) => str(v).slice(0, 10)
 const MAX_LINES = 24
 const MAX_CHARS = 3500
 
-export type TeamEntry = { name: string; email: string; covers: string }
-/** The team list Jon keeps in app_settings gm_desk_team: [{name, email, covers}], stay-hospitality.com only. */
-export function cleanTeam(v: unknown): TeamEntry[] {
-  return (Array.isArray(v) ? v : []).map((x: any) => ({ name: str(x?.name).trim().slice(0, 60), email: low(x?.email), covers: str(x?.covers).trim().slice(0, 120) }))
-    .filter(t => t.name && /^[^@\s]+@stay-hospitality\.com$/.test(t.email)).slice(0, 30)
-}
+const nameFromAddr = (a: unknown) => str(a).split('@')[0].split(/[._-]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
 
-/** Confirmation codes as Airbnb / Guesty / Booking write them: 8-12 capitals and digits with at least one of each. */
-export function codesIn(text: string): string[] {
-  return Array.from(new Set((text.match(/\b[A-Z0-9]{8,12}\b/g) || []).filter(c => /[A-Z]/.test(c) && /\d/.test(c)))).slice(0, 5)
-}
-
-export async function gatherFacts(x: { contacts: string[]; text: string; mailbox: string; skipItem?: string }): Promise<{ facts: string; team: TeamEntry[] }> {
+export async function gatherFacts(x: { contacts: string[]; text: string; mailbox: string; skipItem?: string }): Promise<{ facts: string; team: TeamEntry[]; calendar: string }> {
   const sb = supabaseAdmin()
   const people = Array.from(new Set(x.contacts.flatMap(c => addressesIn(c)).map(low).filter(a => a && a !== low(x.mailbox) && !a.endsWith('@stay-hospitality.com') && !isMachineMail(a)))).slice(0, 10)
   const lines: string[] = []
@@ -69,8 +63,11 @@ export async function gatherFacts(x: { contacts: string[]; text: string; mailbox
       }
     }
     if (listingIds.size) {
-      const { data } = await sb.from('guesty_listings').select('id,nickname,title,building,address_full,bedrooms,bathrooms,max_occupancy,status').in('id', Array.from(listingIds).slice(0, 10))
-      for (const l of (data || []) as any[]) add(`Listing ${str(l.nickname) || str(l.title)}: ${str(l.address_full)}, ${str(l.bedrooms)} BR / ${str(l.bathrooms)} BA, sleeps ${str(l.max_occupancy)}, status ${str(l.status)} (guesty_listings).`)
+      const { data } = await sb.from('guesty_listings').select('id,nickname,title,building,address_full,bedrooms,bathrooms,max_occupancy,status,integrations:raw->integrations').in('id', Array.from(listingIds).slice(0, 10))
+      for (const l of (data || []) as any[]) {
+        const links = otaLinksFrom({ integrations: l.integrations }).slice(0, 3).map(o => o.name + ' ' + o.url).join(', ')
+        add(`Listing ${str(l.nickname) || str(l.title)}: ${str(l.address_full)}, ${str(l.bedrooms)} BR / ${str(l.bathrooms)} BA, sleeps ${str(l.max_occupancy)}, status ${str(l.status)}${links ? '; public links: ' + links : ''} (guesty_listings).`)
+      }
     }
     if (people.length) {
       // Other open desk items with the same person, so one reply can cover them all. Never a private row.
@@ -78,8 +75,21 @@ export async function gatherFacts(x: { contacts: string[]; text: string; mailbox
       for (const d of (data || []) as any[]) if (str(d.id) !== x.skipItem) add(`Also open on Jon's desk with this person: "${str(d.title)}". To do: ${str(d.todo)} (gm_desk_items).`)
     }
   } catch { /* facts are a help, not a gate: a failed read drafts with what it has */ }
-  const team = cleanTeam(await getSettingFresh<any>('gm_desk_team', []).catch(() => []))
+  // Jon's calendar, free/busy only: read when the thread talks about a day or a time, so a draft never offers a time he
+  // is not free. No calendar read = the draft must not offer a time (the prompt and the check both say so).
+  let calendar = ''
+  if (TIMEY.test(x.text)) {
+    const from = new Date(), to = new Date(from.getTime() + 10 * 86400_000)
+    const b = await busyBlocks(x.mailbox, from, to).catch(() => null)
+    if (b?.ok) calendar = busyLine(b.busy)
+  }
+  let team = cleanTeam(await getSettingFresh<any>('gm_desk_team', []).catch(() => []))
+  if (!team.length) {
+    // No team list yet: active Stay users, name and address only (no titles), so a draft can ask the right person.
+    const { data } = await sb.from('app_users').select('email,profile').eq('status', 'active').ilike('email', '%@stay-hospitality.com').limit(40)
+    team = cleanTeam(((data || []) as any[]).filter(u => low(u.email) !== low(x.mailbox)).map(u => ({ name: str(u.profile?.name || u.profile?.full_name) || nameFromAddr(u.email), email: u.email, covers: '' })))
+  }
   let facts = lines.join('\n')
   if (facts.length > MAX_CHARS) facts = facts.slice(0, MAX_CHARS)
-  return { facts, team }
+  return { facts, team, calendar }
 }
