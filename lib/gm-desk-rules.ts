@@ -446,6 +446,17 @@ export function isLegalRow(it: { private?: boolean; title?: string }): boolean {
 /** Rows Jon marked legal by hand (setting gm_desk_legal_ids, not the repo): shown to him as they are, skipped by every
  *  lookup, lesson, other draft and model read. */
 export const LEGAL_IDS_KEY = 'gm_desk_legal_ids'
+/** Read the legal-ids setting. A missing key is an empty list; a read error (error, throw, bad JSON) is null, and every
+ *  caller then stops or refuses (Vic, PR 640: same rule as the private list, fail closed). */
+export async function readLegalIds(read: () => PromiseLike<{ data: any; error: any }>): Promise<Set<string> | null> {
+  try {
+    const { data, error } = await read()
+    if (error || !Array.isArray(data)) return null
+    if (!data[0]) return new Set()
+    const raw = data[0].value
+    return legalIds(typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : []) : raw)
+  } catch { return null }
+}
 export function legalIds(v: unknown): Set<string> {
   const a = Array.isArray(v) ? v : (v && typeof v === 'object' && Array.isArray((v as any).ids) ? (v as any).ids : [])
   return new Set(a.map((x: unknown) => str(x).trim().toLowerCase()).filter((x: string) => /^[0-9a-f-]{36}$/.test(x)))

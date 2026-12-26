@@ -25,7 +25,7 @@ import { gmailGet, hdr, bodyOf } from './boards'
 import { threadLink, cleanSubject } from './boards-rules'
 import {
   AUDIT_PROMPT, EDIT_PROMPT, SORT_PROMPT, NEW_PROMPT, readNewAsk, addressesIn, applyPatch, cleanPrivateList, isPrivateMail, itemFromRow, maskSecrets, noiseByLabel,
-  ARCHIVED_NOTE, archivedNoReply, sentKey, isOurSentThread, OWN_REPORT_SOURCES, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, isLegalMail, isLegalRow, legalTitle, legalIds, LEGAL_IDS_KEY, type Lesson,
+  ARCHIVED_NOTE, archivedNoReply, sentKey, isOurSentThread, OWN_REPORT_SOURCES, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, isLegalMail, isLegalRow, legalTitle, readLegalIds, LEGAL_IDS_KEY, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
   DRAFT_CHECK_PROMPT, readDraftCheck, draftPasses, coveredDrafts, heldLine,
@@ -105,9 +105,10 @@ async function logFinish(before: Item, after: Item, by: string) {
   if (FINISHED.has(before.status)) check(await sb.from('gm_desk_log').update({ undone_at: nowIso() }).eq('item_id', after.id).is('undone_at', null))
   if (after.kind === 'tracker' && FINISHED.has(after.status)) await dropChaseDrafts(after.id, after.status === 'done' && after.questions.every(q => !!q.answer.trim()) ? 'Every question was answered.' : 'The tracker was closed.')
   if (FINISHED.has(after.status)) {
+    const lg = !after.private && (await maybeLegal(after.id))
     check(await sb.from('gm_desk_log').insert({
-      item_id: after.id, kind: after.kind, title: after.private ? 'Private email' : (await legalSet()).has(after.id) ? 'Legal email' : after.title.slice(0, 200), outcome: finishLine(after, after.status),
-      by: by.replace(/ \(undo\)$/, ''), receipt: after.private || (await legalSet()).has(after.id) ? [] : after.receipt.slice(-5),
+      item_id: after.id, kind: after.kind, title: after.private ? 'Private email' : lg ? 'Legal email' : after.title.slice(0, 200), outcome: finishLine(after, after.status),
+      by: by.replace(/ \(undo\)$/, ''), receipt: after.private || lg ? [] : after.receipt.slice(-5),
     }))
   }
 }
@@ -130,7 +131,7 @@ export async function patchItem(id: string, patch: Record<string, unknown>, acto
   if (actor === 'jon' && patch.status === 'ready' && it.status === 'ready' && Object.keys(patch).length === 1) return { ok: true as const, item: it }
   // Two devices: a change carries the version it was made on. If the item moved since, refuse and show the new one.
   if (expect && expect !== it.updated_at) return { ok: false as const, why: 'This changed on another screen. Here is the latest; check it and try again.', item: it }
-  if ((it.private || (await legalSet()).has(it.id)) && actor === 'model') return { ok: false as const, why: 'Private and legal items are never sent to a model.' }
+  if (actor === 'model' && (it.private || (await maybeLegal(it.id)))) return { ok: false as const, why: 'Private and legal items are never sent to a model.' }
   const r = applyPatch(actor, it, patch)
   if (!r.ok) return r
   // The last check at the moment of Yes: To, blanks, a time that has passed, and a newer message on the thread.
@@ -162,7 +163,7 @@ export async function undoVersion(versionId: number, by: string) {
 export async function askEdit(id: string, request: string, by: string) {
   const it = await itemById(id)
   if (!it) return { ok: false as const, why: 'That item is gone.' }
-  if (it.private || (await legalSet()).has(it.id)) return { ok: false as const, why: 'Private and legal items are never sent to a model. Edit it by hand.' }
+  if (it.private || (await maybeLegal(it.id))) return { ok: false as const, why: 'Private and legal items are never sent to a model. Edit it by hand.' }
   const ask = str(request).trim().slice(0, 1500)
   if (!ask) return { ok: false as const, why: 'Say what to change.' }
   const key = process.env.ANTHROPIC_API_KEY
@@ -400,7 +401,10 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
   const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}))
   // Never sort without the private list: HR mail must be matched before any model sees it.
   if (!privateListReady(priv)) return { ok: false, why: 'The private-mail list is missing, so nothing was read.' }
-  const legal = await legalSet(true)
+  const legalRead = await legalSet()
+  // Never sort without the legal list either: a hand-marked legal row must not reach the model (PR 621 pattern).
+  if (!legalRead) return { ok: false, why: 'The legal list could not be read, so nothing was read.' }
+  const legal = legalRead
   const t = await accessTokenFor(mailbox)
   if (!t.token) return { ok: false, why: 'Google is not connected for ' + mailbox + '.' }
   const token = t.token
@@ -748,6 +752,7 @@ async function learned(): Promise<string> {
   const ids = Array.from(new Set(mine.map(v => str(v.item_id)))).slice(0, 100)
   const { data: its } = await sb.from('gm_desk_items').select('id,sender,title,private,reason,draft').in('id', ids)
   const legal = await legalSet()
+  if (!legal) return ''
   const byId = new Map(((its || []) as any[]).filter(i => !i.private && !legal.has(str(i.id))).map(i => [str(i.id), { ...i, had_draft: !!i.draft }]))
   const out: Lesson[] = []
   let wording = 0
@@ -783,9 +788,14 @@ async function hasEdits(itemId: string): Promise<boolean> {
   const { data } = await supabaseAdmin().from('gm_desk_versions').select('changes').eq('item_id', itemId).is('undone_at', null).limit(50)
   return ((data || []) as any[]).some(v => (v.changes || []).some((c: any) => str(c.field).startsWith('draft.')))
 }
-/** Rows marked legal by hand (setting, never the repo). Fresh in a run; a read error counts as none set. */
-async function legalSet(fresh = false): Promise<Set<string>> {
-  return legalIds(await (fresh ? getSettingFresh<any>(LEGAL_IDS_KEY, []) : getSetting<any>(LEGAL_IDS_KEY, [])).catch(() => []))
+/** Rows marked legal by hand (setting, never the repo). Read fresh every time; null = the read failed (fail closed). */
+async function legalSet(): Promise<Set<string> | null> {
+  return readLegalIds(() => supabaseAdmin().from('app_settings').select('value').eq('key', LEGAL_IDS_KEY).limit(1))
+}
+/** True when the row may be legal: on the list, or the list could not be read. */
+async function maybeLegal(id: string): Promise<boolean> {
+  const l = await legalSet()
+  return !l || l.has(id)
 }
 /** A draft edit Jon typed himself (not Claude, not the Sorter). */
 async function jonTyped(itemId: string): Promise<boolean> {
