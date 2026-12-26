@@ -155,7 +155,9 @@ function minText(u: PacerUnit): string {
   const others = Array.from(new Set(u.comps.map(c => c.minNights || 0).filter(n => n > 1)))
   return 'None set yet, please recommend one' + (others.length === 1 ? `. Our other units here run ${others[0]} nights.` : '')
 }
-export function unitRows(u: PacerUnit): [string, string][] {
+/** A planned date that has gone by is not a go-live date any more: say so instead of printing it as one. */
+const goLive = (u: PacerUnit, today: string) => (!isDay(u.liveDate) ? 'To be confirmed' : u.liveDate < today ? `To be confirmed. It was planned for ${day(u.liveDate)}.` : day(u.liveDate))
+export function unitRows(u: PacerUnit, today: string): [string, string][] {
   const rows: [string, string][] = [
     ['Address', [u.street, u.city].filter(Boolean).join(', ')],
     ['Layout', [u.bedrooms === 0 ? 'Studio' : `${u.bedrooms} bedroom${u.bedrooms === 1 ? '' : 's'}`, `${u.bathrooms} bath${u.bathrooms === 1 ? '' : 's'}`].join(', ') + ` · ${u.beds} · sleeps ${u.accommodates}` + (u.sqft ? ` · ${u.sqft.toLocaleString('en-US')} sq ft` : '')],
@@ -163,14 +165,14 @@ export function unitRows(u: PacerUnit): [string, string][] {
     ['Minimum stay', minText(u)],
     ['Comp', compText(u)],
     ['Base rate', u.basePrice ? 'Placeholder only in Guesty, not a real rate' : 'None in Guesty yet'],
-    ['Go-live', isDay(u.liveDate) ? day(u.liveDate) : 'To be confirmed'],
+    ['Go-live', goLive(u, today)],
     ['Guesty ID', u.id],
   ]
   return rows.filter(([, v]) => v)
 }
 
-export function pacerSubject(units: PacerUnit[]): string {
-  const first = units.map(u => u.liveDate).filter(isDay).sort()[0]
+export function pacerSubject(units: PacerUnit[], today: string): string {
+  const first = units.map(u => u.liveDate).filter(d => isDay(d) && d >= today).sort()[0]
   const names = units.length === 1 ? `New listing to price: ${units[0].name}` : `New listings to price: ${listOf(units.map(u => u.name))}`
   return names + (first ? `, live ${units.length > 1 ? 'from ' : ''}${day(first).replace(/, \d{4}$/, '')}` : '')
 }
@@ -186,16 +188,16 @@ export function pacerHtml(units: PacerUnit[], today: string, origin: string): st
   const soon = (u: PacerUnit) => { const d = daysTo(u.liveDate, today); return d !== null && d <= 7 }
   const intro = many
     ? `We have ${word(units.length)} new listings ready for pricing at <strong>${esc(propertyName(units))}</strong>${u0.city ? ' in ' + esc(u0.city) : ''}. Each one has its own link and details below.`
-    : `We have a new listing ready for pricing: <strong>${esc(u0.name)}</strong>, a ${size(u0)}${u0.city ? ' in ' + esc(u0.city) : ''}${isDay(u0.liveDate) ? `, going live <strong>${esc(day(u0.liveDate))}</strong>` : ''}.`
+    : `We have a new listing ready for pricing: <strong>${esc(u0.name)}</strong>, a ${size(u0)}${u0.city ? ' in ' + esc(u0.city) : ''}${isDay(u0.liveDate) && u0.liveDate >= today ? `, going live <strong>${esc(day(u0.liveDate))}</strong>` : ''}.`
   const tag = (u: PacerUnit) => (soon(u) ? ` <span style="font-size:12px;font-weight:bold;letter-spacing:.5px;color:#a3341f">URGENT, PLEASE PRICE FIRST</span>` : '')
   const block = (u: PacerUnit) => (many ? `<div style="margin:6px 0 14px 0;border-top:2px solid #0a175f;padding-top:16px;${F}font-size:19px;line-height:26px;font-weight:bold;color:#0a175f">${esc(u.name)}${tag(u)}</div>` : '')
-    + button('Open the listing in Guesty', 'https://app.guesty.com/properties/' + u.id) + details(unitRows(u))
+    + button('Open the listing in Guesty', 'https://app.guesty.com/properties/' + u.id) + details(unitRows(u, today))
   const owners = ownerLine(units)
   const line = `${F}font-size:13px;line-height:20px`
   return `<table width="100%" cellpadding="0" cellspacing="0" bgcolor="#FBF7F4"><tr><td align="center" bgcolor="#FBF7F4" style="padding:24px 12px"><table width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width:600px;border-radius:10px;overflow:hidden;border:1px solid #e6e1d6">`
     + `<tr><td bgcolor="#0A175F" style="padding:28px 32px 24px 32px"><img src="${esc(site)}/stay-logo-white.png" width="150" height="63" alt="STAY HOSPITALITY" style="display:block;width:150px;height:auto;border:0;color:#ffffff;${F}font-size:14px;letter-spacing:3px;font-weight:bold"><table cellpadding="0" cellspacing="0" style="margin-top:18px"><tr><td width="48" height="2" bgcolor="#F3EADB" style="width:48px;height:2px;font-size:0;line-height:0">&nbsp;</td></tr></table></td></tr>`
     + `<tr><td bgcolor="#ffffff" style="padding:30px 32px 28px 32px">${para('Hi Kyle and Justin,')}${para(intro)}${owners ? para(esc(owners)) : ''}${!many && soon(u0) ? para('<strong>This one is urgent, so please price it first.</strong>') : ''}${units.map(block).join('')}`
-    + para(`Please set the pricing in PriceLabs, and reply here once it's saved and synced. Our team opens the calendar${many ? 's' : ''} on the go-live date, so please don't open or change availability.`) + para('Thanks,', 4)
+    + para(`Please set the pricing in PriceLabs, and reply here once it's saved and synced. Our team manages the calendar${many ? 's' : ''}, so please don't open or change availability.`) + para('Thanks,', 4)
     + `<table cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:14px 0 4px 0;border-top:1px solid #e6e1d6"><tr><td style="padding-top:20px"><table cellpadding="0" cellspacing="0" border="0"><tr><td valign="top" width="68" style="padding:2px 14px 0 0"><img src="${esc(site)}/sig-jon-mcgill.png" width="68" height="68" alt="Jon McGill" style="display:block;width:68px;height:68px;border:0;border-radius:50%"></td><td valign="top" style="padding:0 0 0 14px;border-left:2px solid #0a175f"><div style="${F}font-size:17px;line-height:22px;font-weight:bold;color:#142143">Jon McGill</div><div style="${F}font-size:13px;line-height:18px;color:#6d7480">General Manager</div><div style="${line};padding-top:6px"><a href="tel:+19543912116" style="color:#142143;text-decoration:none">(954) 391-2116</a></div><div style="${line}"><a href="mailto:jon@stay-hospitality.com" style="color:#142143;text-decoration:none">jon@stay-hospitality.com</a></div><div style="${line}"><a href="https://www.stay-hospitality.com/" style="color:#142143;text-decoration:none;font-weight:bold">stay-hospitality.com</a></div></td></tr></table></td></tr></table></td></tr>`
     + `<tr><td bgcolor="#0A175F" align="center" style="padding:22px 32px"><div style="${F}font-size:11px;letter-spacing:3px;font-weight:bold;color:#ffffff">STAY HOSPITALITY</div><div style="${F}font-size:12px;line-height:18px;padding-top:6px"><a href="https://www.stay-hospitality.com/" style="color:#c9cfe6;text-decoration:none">stay-hospitality.com</a></div></td></tr></table></td></tr></table>`
 }

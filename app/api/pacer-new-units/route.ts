@@ -4,10 +4,11 @@
 //   POST { op:'on' | 'off' } → Jon only. Turning it on starts from now: listings created before are never sent. To include
 //                            some, pass since (ISO); alreadySent (ids) are ones Pacer has been told about another way.
 //   POST { op:'send', ids }  → Jon only. Send those listings to Pacer now, one email per property.
+//   POST { op:'test', ids }  → Jon only. The same email to Jon alone, marked [TEST]; nothing is written down as sent.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
 import { setSetting } from '@/lib/app-settings'
-import { getPacerCfg, buildPacerUnits, planTonight, pacerEmail, sendPacerNow, ymdET, PACER_KEY } from '@/lib/pacer-new-units'
+import { getPacerCfg, buildPacerUnits, planTonight, pacerEmail, sendPacerNow, sendPacerTest, ymdET, PACER_KEY } from '@/lib/pacer-new-units'
 import { planPacer } from '@/lib/pacer-new-units-rules'
 
 export const dynamic = 'force-dynamic'
@@ -33,10 +34,10 @@ export async function POST(req: NextRequest) {
   const g = await requireLevel('listings', 'edit'); if (!g.ok) return g.res
   if (!isSuperadmin(g.access.email)) return NextResponse.json({ ok: false, error: 'Only Jon turns this on or off.' }, { status: 403 })
   const b = await req.json().catch(() => ({} as any))
-  if (b.op === 'send') {
+  if (b.op === 'send' || b.op === 'test') {
     const ids = (Array.isArray(b.ids) ? b.ids : []).map((s: any) => String(s)).filter(isId)
     if (!ids.length) return NextResponse.json({ ok: false, error: 'Which listings?' }, { status: 400 })
-    const r = await sendPacerNow(ids)
+    const r = b.op === 'test' ? await sendPacerTest(ids) : await sendPacerNow(ids)
     return NextResponse.json({ ok: r.sent > 0 && !r.error, ...r }, { status: r.sent > 0 ? 200 : 502 })
   }
   if (b.op !== 'on' && b.op !== 'off') return NextResponse.json({ ok: false, error: 'Nothing to do.' }, { status: 400 })
