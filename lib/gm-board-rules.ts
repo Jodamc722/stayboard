@@ -12,7 +12,7 @@
 //
 // Every button carries a `will` line saying exactly what the code does today. A button that only saves says so.
 // Pure, so the page, the server and plain node (lib/__tests__/gm-board-rules.test.mjs) read one copy.
-import { deskTab, deskTitle, deskSentence, deskView, isArchivedRow, isAccessAlert, mainLabel, mustSee, groupKey, groupTitle, personKey, personTitle, type Item as DeskItem } from './gm-desk-rules'
+import { deskTab, deskTitle, deskSentence, deskView, isArchivedRow, isAccessAlert, mainLabel, mustSee, groupKey, groupTitle, personKey, type Item as DeskItem } from './gm-desk-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
@@ -31,7 +31,7 @@ export type Area = typeof AREAS[number]
 
 /** One button: its label, what it does (said to Jon before he presses), and the action the page runs. */
 export type Act = { id: ActId; label: string; will: string }
-export type ActId = 'copy_open' | 'open_gmail' | 'group_done' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply'
+export type ActId = 'copy_open' | 'fill_blanks' | 'open_gmail' | 'group_done' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply'
 
 export type Member = { source: Source; id: string; title: string; link: string | null; updated_at: string }
 export type BoardItem = {
@@ -155,13 +155,32 @@ export function sectionOf(x: { text: string; due: string | null; priority?: stri
 
 // ── Buttons and what they do (only what the code does TODAY) ──────────────────────────────────────────────────────
 export const NOT_SENT = 'Nothing is sent from here.'
+/** The blanks a draft still holds, like "[Jon: amount]" (the desk's Yes check uses the same pattern). */
+export function draftBlanks(body: unknown): string[] {
+  return Array.from(new Set(str(body).match(/\[[^\]\n]{1,80}\]/g) || []))
+}
+/** The draft with each blank replaced by Jon's answer; null while any blank is still empty. */
+export function fillBlanks(body: unknown, answers: Record<string, string>): string | null {
+  const blanks = draftBlanks(body)
+  if (blanks.some(b => !str(answers[b]).trim())) return null
+  return blanks.reduce((t, b) => t.split(b).join(str(answers[b]).trim()), str(body))
+}
+/** Board title: the desk title, without saying the amount twice ("Approve $250: Photo Co invoice ($250)"). */
+export function boardDeskTitle(t: string): string {
+  return t.replace(/^(Approve (\$[\d,.]+)): (.*?)\s*\(\2(?:\.00)?\)$/, '$1: $3')
+}
 export function deskActs(it: Pick<DeskItem, 'kind' | 'draft' | 'sender' | 'title' | 'owner' | 'amount' | 'private' | 'link'>, alsoCount: number): { main: Act | null; more: Act[] } {
   const closesToo = alsoCount ? ` It also closes the ${alsoCount === 1 ? 'linked card or ask' : alsoCount + ' linked cards and asks'} here.` : ''
   const done: Act = { id: 'desk_done', label: 'Mark done', will: 'Closes this on your desk. Gmail is not touched and nothing is sent.' + closesToo }
   const later: Act = { id: 'desk_later', label: 'Tomorrow', will: 'Moves it to tomorrow. Nothing is sent.' }
   if (it.private) return { main: done, more: [later] }
   // A drafted reply: the button that does the work is copying it into Gmail (sending from here is off).
-  if (it.kind === 'email' && it.draft && it.link) return { main: { id: 'copy_open', label: 'Copy reply and open Gmail', will: 'Copies the reply below and opens the thread in Gmail, where you paste and send it. ' + NOT_SENT }, more: [done, later] }
+  if (it.kind === 'email' && it.draft && it.link) {
+    // A draft with a blank can't be copied yet: fill each blank first (GM thread 12-26; same rule as the desk's Yes).
+    const n = draftBlanks(it.draft.body + ' ' + it.draft.subject).length
+    if (n) return { main: { id: 'fill_blanks', label: `Fill in ${n} blank${n === 1 ? '' : 's'}`, will: 'Answer each blank below. Copy turns on when none are left. ' + NOT_SENT }, more: [done, later] }
+    return { main: { id: 'copy_open', label: 'Copy reply and open Gmail', will: 'Copies the reply and opens the thread in Gmail, where you paste and send it. ' + NOT_SENT }, more: [done, later] }
+  }
   // A bill: approving only marks it on the desk. It is never the main button, because it does not pay anything.
   if (it.kind === 'bill') return { main: done, more: [{ id: 'desk_ready', label: (mainLabel(it) || 'Approve') + ' (saves only)', will: 'Marks the bill approved on your desk only. Nothing is paid and nobody is told.' }, later] }
   // No draft but a thread to answer: opening Gmail is the work; Mark done comes second.
@@ -261,7 +280,7 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       const text = d.title + ' ' + d.what + ' ' + d.todo
       const waiting = deskWaiting || (!!task && taskWaiting && !!d && deskTabOf.get(d.id) !== 'you')
       item = {
-        key: list[0], source: 'desk', id: d.id, title: deskTitle(d), why: deskSentence(v.why, d.what) || d.todo, area: areaOf(task?.area || card?.area, d.title, d.kind, d.what + ' ' + d.todo),
+        key: list[0], source: 'desk', id: d.id, title: boardDeskTitle(deskTitle(d)), why: deskSentence(v.why, d.what) || d.todo, area: areaOf(task?.area || card?.area, d.title, d.kind, d.what + ' ' + d.todo),
         owner: ownerKey, ownerName: ownerKey === 'jon' ? 'Jon' : x.agentName(ownerKey) || ownerKey, due, section: 'week', overdue: false,
         waitingOn: waiting ? (task && taskWaiting ? x.agentName(str(task.agent)) || str(task.agent) : v.why === 'You wrote last.' ? 'them (you wrote last)' : 'others') : '', waitKind: '',
         main: acts.main, more: acts.more, draft: d.draft ? { to: d.draft.to, subject: d.draft.subject, body: d.draft.body } : null, link: d.link, also, updated_at: touched,
@@ -309,6 +328,15 @@ export function staleAlert(it: Pick<DeskItem, 'title' | 'sender' | 'what' | 'due
   return Number.isFinite(at) && now.getTime() - at > ALERT_HOURS * 3600_000
 }
 
+/** A person's name from a From line or an address: the display name, else the address's local part as words. */
+export function nameOf(from: unknown): string {
+  const raw = str(from)
+  const disp = raw.replace(/<[^>]*>/, '').replace(/"/g, '').trim()
+  if (disp && !disp.includes('@')) return disp
+  const a = (raw.match(/[^\s<>"]+@[^\s<>"]+/) || [''])[0]
+  const local = a.split('@')[0].replace(/[\d_]+/g, ' ').replace(/[.+-]+/g, ' ').trim()
+  return local ? local.split(/\s+/).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') : a || 'Someone'
+}
 const SECTION_ORDER = new Map(SECTIONS.map((s, i) => [s.id, i]))
 const sameTitle = (t: string) => str(t).toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim()
 /** Rows about one thing show as one (the desk's 634 grouping): time cards, alerts, bills from one sender, or one person's
@@ -321,9 +349,13 @@ export function groupRows(items: BoardItem[], desk: Map<string, DeskItem>, mailb
     if (it.source === 'desk' && !it.also.length && desk.has(it.id)) {
       const d = desk.get(it.id)!
       const gk = groupKey(d)
-      const pk = gk ? '' : personKey(d.sender, mailbox) || (/^reminder sent/i.test(d.title) ? personKey(d.draft?.to?.[0] || d.contacts?.[0] || '', mailbox) : '')
+      // Reminders Jon sent: one row per person they went to (contacts first; the sender is Jon himself).
+      const reminderTo = /reminder sent/i.test(d.title) ? str(d.contacts?.[0] || d.draft?.to?.[0] || '') : ''
+      const rk = reminderTo ? personKey(reminderTo, mailbox) : ''
+      const pk = gk || rk ? '' : personKey(d.sender, mailbox)
       if (gk) { key = 'g:' + gk; title = n => groupTitle(gk, n, d.sender) }
-      else if (pk) { key = pk; title = n => personTitle(d.sender, n) }
+      else if (rk) { key = 'r:' + rk; title = n => `Reminders to ${nameOf(reminderTo)}: ${n}`.slice(0, 60) }
+      else if (pk) { key = pk; title = n => `${nameOf(d.sender)}: ${n} emails`.slice(0, 60) }
     } else if (it.section === 'waiting' && it.source !== 'desk') {
       key = 'same:' + sameTitle(it.title); const t0 = it.title; title = n => `${t0} (${n})`.slice(0, 70)
     }
@@ -338,10 +370,13 @@ export function groupRows(items: BoardItem[], desk: Map<string, DeskItem>, mailb
     const section = kids.map(k => k.section).sort((a, b) => SECTION_ORDER.get(a)! - SECTION_ORDER.get(b)!)[0]
     const due = kids.map(k => k.due).filter(Boolean).sort()[0] || null
     const title = ((first as any)._title as (n: number) => string)(kids.length) || first.title
+    // Routine folds (time cards, time off, alerts, training) may close in one tap; a person's emails open first.
+    const routine = /^.\|g:(Time cards|Time-off requests|Security alerts|Training reminders|Escalation alerts)$/.test(bk)
+    const closeAll: Act = { id: 'group_done', label: `Mark all ${kids.length} done`, will: `Closes all ${kids.length} here. Gmail is not touched and nothing is sent.` }
     out.push({
       ...first, key: 'group:' + bk, title, why: kids.map(k => k.title).slice(0, 3).join(' · ') + (kids.length > 3 ? ` · and ${kids.length - 3} more` : ''),
       section, due, overdue: kids.some(k => k.overdue), also: [], draft: null, link: null,
-      main: { id: 'group_done', label: `Mark all ${kids.length} done`, will: `Closes all ${kids.length} here. Gmail is not touched and nothing is sent. Open one below to act on it alone.` }, more: [],
+      main: routine ? closeAll : null, more: routine ? [] : [closeAll],
       updated_at: kids.map(k => k.updated_at).sort().slice(-1)[0] || first.updated_at, kids,
     })
   })

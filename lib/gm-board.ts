@@ -8,6 +8,7 @@ import { myBoards, setCard } from './boards'
 import { replyToAgent } from './boards-agents'
 import { HANDOFF_AGENTS, handoffAgentName } from './boards-rules'
 import { buildBoard, cleanMerges, type BoardItem, type CardRow, type TaskRow } from './gm-board-rules'
+import { maskSecrets } from './gm-desk-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const nowIso = () => new Date().toISOString()
@@ -94,8 +95,16 @@ export async function ownerItem(email: string, members: { source: string; id: st
 
 /** Jon's reply to an agent: through the card when there is one (the board's own path), else straight onto the ask. */
 export async function replyItem(email: string, members: { source: string; id: string }[], text: unknown): Promise<Res> {
-  const body = str(text).trim().slice(0, 2000)
+  // agent_desk_events is readable beyond Jon (read_all), so a pasted code or sign-in link is masked first (Vic 12-26).
+  const body = maskSecrets(str(text).trim().slice(0, 2000))
   if (!body) return { ok: false, error: 'Write a reply first.' }
+  // Never put a reply on an item that touches a private desk email, even if the board rules change later.
+  const deskIds = members.filter(m => m.source === 'desk' && UUID.test(m.id)).map(m => m.id)
+  if (deskIds.length) {
+    const { data: priv, error: pe } = await supabaseAdmin().from('gm_desk_items').select('id').in('id', deskIds).eq('private', true)
+    if (pe) return { ok: false, error: 'Could not check the email. Try again.' }
+    if ((priv || []).length) return { ok: false, error: 'This is a private email. Replies to agents are off for it.', status: 403 }
+  }
   const card = members.find(m => m.source === 'card'), task = members.find(m => m.source === 'task')
   if (card && UUID.test(card.id)) {
     const b = await personal(email)
