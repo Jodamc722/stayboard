@@ -592,7 +592,7 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
       factCount = facts ? facts.split('\n').length : 0; calRead = !!calendar
       const extra = (facts ? '\n\nFacts from Lighthouse (tag them in "sources"):\n' + facts : '\n\nFacts from Lighthouse: none found.') + earlier
         + '\n\n' + (calendar ? "Jon's calendar, busy times (ET), next 10 days: " + calendar : "Jon's calendar: not read. Do not offer or accept a time.")
-        + (team.length ? '\n\nTeam (ask the right one when a fact is missing; Stay addresses only):\n' + team.map(t => '- ' + t.name + ' <' + t.email + '>' + (t.covers ? ': ' + t.covers : '')).join('\n') : '')
+        + (team.length ? '\n\nTeam (ask the right one when a fact is missing):\n' + team.map(t => '- ' + t.name + ' <' + t.email + '>' + (t.covers ? ': ' + t.covers : '')).join('\n') : '')
         + '\n\nAddresses you may use: ' + allowed.join(', ')
       // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
       const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + extra + lessons, 1600), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])

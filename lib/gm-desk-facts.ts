@@ -87,7 +87,7 @@ export async function gatherFacts(x: { contacts: string[]; text: string; mailbox
   if (!team.length) {
     // No team list yet: active Stay users, name and address only (no titles), so a draft can ask the right person.
     const { data } = await sb.from('app_users').select('email,profile').eq('status', 'active').ilike('email', '%@stay-hospitality.com').limit(40)
-    team = cleanTeam(((data || []) as any[]).filter(u => low(u.email) !== low(x.mailbox)).map(u => ({ name: str(u.profile?.name || u.profile?.full_name) || nameFromAddr(u.email), email: u.email, covers: '' })))
+    team = cleanTeam(((data || []) as any[]).filter(u => low(u.email) !== low(x.mailbox)).map(u => ({ name: str(u.profile?.name || u.profile?.full_name) || nameFromAddr(u.email), email: u.email, covers: '' })), true)
   }
   let facts = lines.join('\n')
   if (facts.length > MAX_CHARS) facts = facts.slice(0, MAX_CHARS)

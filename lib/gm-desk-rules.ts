@@ -1052,9 +1052,11 @@ export function actLine(it: Pick<Item, 'kind' | 'draft' | 'sender' | 'title' | '
 // ── Look up first (gm-desk-facts uses these; pure, so they are tested here) ──────────────────────────────────────────
 export type TeamEntry = { name: string; email: string; covers: string }
 /** The team list Jon keeps in app_settings gm_desk_team: [{name, email, covers}], stay-hospitality.com only. */
-export function cleanTeam(v: unknown): TeamEntry[] {
+export function cleanTeam(v: unknown, stayOnly = false): TeamEntry[] {
+  // Jon's own list may hold a teammate's personal address (he confirms it on a card); anything read from elsewhere
+  // (the fallback from app_users) must be a Stay address.
   return (Array.isArray(v) ? v : []).map((x: any) => ({ name: str(x?.name).trim().slice(0, 60), email: low(x?.email), covers: str(x?.covers).trim().slice(0, 120) }))
-    .filter(t => t.name && /^[^@\s]+@stay-hospitality\.com$/.test(t.email)).slice(0, 30)
+    .filter(t => t.name && (stayOnly ? /^[^@\s]+@stay-hospitality\.com$/ : /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/).test(t.email)).slice(0, 30)
 }
 
 /** Confirmation codes as Airbnb / Guesty / Booking write them: 8-12 capitals and digits with at least one of each. */
