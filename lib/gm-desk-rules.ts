@@ -506,16 +506,22 @@ export function jonWroteLast(sender: unknown, mailbox: unknown): boolean {
   const m = low(mailbox)
   return !!m && addressesIn(sender).includes(m)
 }
-const JON_STEP = /^(send|review|forward|work through|call|book|open|approve|pay|sign|decide|reply|answer|fill|submit|finish|complete|write|make|choose|pick|look at|get|tell)\b/i
-/** After Jon wrote last, he still has a step only when a reply is drafted or the to-do starts with his own act
- *  ("Send the Eden letter"); "Wait for...", "Check with..." or no to-do means the next move is someone else's. */
+/** After Jon wrote last, the next move is someone else's only when there is no draft and the to-do is empty or
+ *  starts with "Wait" (GM thread 12-26: "no follow-up since Dec 21..." and "promised an update... none has come" still need Jon). */
 export function jonStillActs(todo: unknown, hasDraft = false): boolean {
-  return hasDraft || JON_STEP.test(str(todo).trim())
+  const t = str(todo).trim()
+  return hasDraft || !(t === '' || /^wait\b/i.test(t))
 }
-/** A hotel or channel telling us a stay is booked ("Elser Hotel confirmed Pat Lee, unit 1615, Dec 25-28"). */
-export function isBookingConfirmation(title: unknown): boolean {
-  const t = str(title)
-  return /\b(confirm(?:s|ed)|confirmation)\b/i.test(t) && /\b(reservations?|bookings?|stay|check-?in|(?:unit|room|apt|suite) #?\d+)\b/i.test(t)
+/** A hotel or channel telling us a stay is booked ("Elser Hotel confirmed Pat Lee, unit 1615, Dec 25-28"). Needs
+ *  "confirmed/confirms" in the title AND a booking word, a stay date range, or a reservations desk sender; a unit number
+ *  alone is not enough ("George confirmed damage in unit 409" is not a booking). */
+export function isBookingConfirmation(title: unknown, what: unknown = '', sender: unknown = ''): boolean {
+  const t = str(title), tw = t + ' ' + str(what)
+  if (!/\b(confirm(?:s|ed)|confirmation)\b/i.test(t)) return false
+  const word = /\b(reservations?|bookings?|registrations?)\b/i.test(tw)
+  const dates = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}\s*[-–]\s*(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? )?\d{1,2}\b/i.test(t)
+  const desk = /\b(guestservices|reservations?|bookings?|frontdesk)@/i.test(str(sender))
+  return word || dates || desk
 }
 /** Routine course reminders from the training system (ADP and the like): filed, never on the desk. */
 export function isTrainingNotice(title: unknown, sender: unknown): boolean {
@@ -524,15 +530,16 @@ export function isTrainingNotice(title: unknown, sender: unknown): boolean {
 /** Mail Jon archived in Gmail with no reply seen: folded into one row at the bottom of For you (GM thread 12-26). */
 export const isArchivedRow = (it: Pick<Item, 'what'>) => str(it.what).startsWith(ARCHIVED_NOTE)
 const GENERIC_LOCAL = /^(info|support|help|hello|contact|admin|office|team|sales|billing|accounts?|payables|reservations?|guestservices|frontdesk|front-desk|bookings?|care|service|customercare|communications|updates|news|orders?)$/i
-/** One person writing in several threads shows as one row. The same address, or the same name before the @ with the
- *  trailing digits dropped (an owner who writes from two providers). Our own team, machine and shared inboxes never group. */
+/** One person writing in several threads shows as one row. The same address groups at any length; across providers
+ *  only when the name before the @ (trailing digits dropped) has 6+ letters, so two different mike@ never merge.
+ *  Our own team, machine and shared inboxes never group. Display only: never use it to send or route (Vic). */
 export function personKey(sender: unknown, mailbox: unknown = ''): string {
   const a = addressesIn(sender)[0]
   if (!a || a === low(mailbox) || isMachineMail(sender)) return ''
   const [local, dom] = a.split('@')
   if (!local || !dom || /(^|\.)stay-hospitality\.com$/.test(dom) || GENERIC_LOCAL.test(local)) return ''
   const base = local.replace(/[\d._+-]+$/, '')
-  return 'person:' + (base.length >= 4 ? base : a)
+  return 'person:' + (base.length >= 6 ? base : a)
 }
 /** The row title of one person's threads: "Pat Lee: 3 emails". */
 export function personTitle(sender: unknown, n: number): string {
@@ -556,10 +563,10 @@ export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' |
   // Ready to close stays closed-looking, even for an alert (a failed payment Jon already paid).
   if (it.bucket === 'close') return { view: 'filed', why: '' }
   if (isTrainingNotice(it.title, it.sender)) return { view: 'filed', why: '' }
-  // Booking confirmations with nothing to do are filed whatever pile the sorter chose (12-26: Elser "confirmed ...").
-  if (it.kind === 'email' && !it.draft && !str(it.todo).trim() && isBookingConfirmation(it.title)) return { view: 'filed', why: '' }
   const must = mustSee(it.title + ' ' + it.what)
   if (must && !(must === 'Deadline' && it.bucket === 'waiting')) return { view: 'needs_you', why: must }
+  // Booking confirmations with nothing to do are filed whatever pile the sorter chose (12-26: Elser "confirmed ...").
+  if (it.kind === 'email' && !it.draft && !str(it.todo).trim() && isBookingConfirmation(it.title, it.what, it.sender)) return { view: 'filed', why: '' }
   if (isNeverShow(it.title, it.what) && it.bucket !== 'needs_you') return { view: 'filed', why: '' }
   // Needs you with nothing to do and nothing drafted is worth a look, not an action.
   if (it.bucket === 'needs_you') {
