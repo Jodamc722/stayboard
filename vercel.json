@@ -5,6 +5,10 @@
   "installCommand": "npm install",
   "crons": [
     {
+      "path": "/api/cron/guidebook-refresh",
+      "schedule": "52 */2 * * *"
+    },
+    {
       "path": "/api/cron/mailchimp-sync",
       "schedule": "17 13 * * *"
     },

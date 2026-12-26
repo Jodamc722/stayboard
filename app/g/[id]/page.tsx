@@ -1,6 +1,6 @@
 // PUBLIC guest guidebook — read-only, no login. The unguessable UUID doubles as the share token;
 // robots are told not to index. Editing/deleting stays behind auth at /guidebooks/[id].
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { GuidebookView } from '@/components/GuidebookView'
 import { GuideMobile } from '@/components/GuideMobile'
@@ -63,6 +63,16 @@ export default async function PublicGuidebookPage({ params, searchParams }: { pa
   const { data } = await supabaseAdmin().from('guidebooks').select('*').eq('id', id).limit(1)
   const row = (data || [])[0]
   if (!row) notFound()
+  // A book replaced by a newer approved one forwards to it, so a link already sent to a guest shows
+  // today's book (app/api/guidebook/review supersedes on approve).
+  if (row.status === 'superseded' && row.listing_id) {
+    const { data: cur } = await supabaseAdmin().from('guidebooks').select('id').eq('listing_id', row.listing_id).eq('status', 'live').order('updated_at', { ascending: false }).limit(1)
+    const to = (cur || [])[0]?.id
+    if (to && to !== id) {
+      const qs = new URLSearchParams(Object.entries(searchParams || {}).filter(([, v]) => typeof v === 'string') as [string, string][]).toString()
+      redirect('/g/' + to + (qs ? '?' + qs : ''))
+    }
+  }
   // No door/gate/lock codes on the public page, whatever is stored (Vic + Lucy 12-11; lib/guidebook-codes).
   const gb = guestSafeBook(await withListing(row))
   // THREE VERSIONS (Jon, 2026-11-06: "guest digital view, magazine and 1-pager"):
