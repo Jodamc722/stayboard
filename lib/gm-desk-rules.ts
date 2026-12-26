@@ -501,7 +501,49 @@ export function isNeverShow(title: unknown, what: unknown = ''): boolean {
 export type DeskView = 'needs_you' | 'worth' | 'waiting' | 'filed' | 'private' | 'coming'
 export const WORTH_MAX = 7
 export const WORTH_DAYS = 3
-export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' | 'private' | 'last_msg_at' | 'kind'> & Partial<Pick<Item, 'todo' | 'draft' | 'due' | 'questions'>>, now: Date = new Date()): { view: DeskView; why: string } {
+/** Jon wrote the newest message in the thread (an email item's sender is the newest From line). */
+export function jonWroteLast(sender: unknown, mailbox: unknown): boolean {
+  const m = low(mailbox)
+  return !!m && addressesIn(sender).includes(m)
+}
+const JON_STEP = /^(send|review|forward|work through|call|book|open|approve|pay|sign|decide|reply|answer|fill|submit|finish|complete|write|make|choose|pick|look at|get|tell)\b/i
+/** After Jon wrote last, he still has a step only when a reply is drafted or the to-do starts with his own act
+ *  ("Send the Eden letter"); "Wait for...", "Check with..." or no to-do means the next move is someone else's. */
+export function jonStillActs(todo: unknown, hasDraft = false): boolean {
+  return hasDraft || JON_STEP.test(str(todo).trim())
+}
+/** A hotel or channel telling us a stay is booked ("Elser Hotel confirmed Pat Lee, unit 1615, Dec 25-28"). */
+export function isBookingConfirmation(title: unknown): boolean {
+  const t = str(title)
+  return /\b(confirm(?:s|ed)|confirmation)\b/i.test(t) && /\b(reservations?|bookings?|stay|check-?in|(?:unit|room|apt|suite) #?\d+)\b/i.test(t)
+}
+/** Routine course reminders from the training system (ADP and the like): filed, never on the desk. */
+export function isTrainingNotice(title: unknown, sender: unknown): boolean {
+  return /\b(training|course)\b/i.test(str(title)) && /\badp\.com\b|\blearning[_.-]?notifications?@/i.test(str(sender))
+}
+/** Mail Jon archived in Gmail with no reply seen: folded into one row at the bottom of For you (GM thread 12-26). */
+export const isArchivedRow = (it: Pick<Item, 'what'>) => str(it.what).startsWith(ARCHIVED_NOTE)
+const GENERIC_LOCAL = /^(info|support|help|hello|contact|admin|office|team|sales|billing|accounts?|payables|reservations?|guestservices|frontdesk|front-desk|bookings?|care|service|customercare|communications|updates|news|orders?)$/i
+/** One person writing in several threads shows as one row. The same address, or the same name before the @ with the
+ *  trailing digits dropped (an owner who writes from two providers). Our own team, machine and shared inboxes never group. */
+export function personKey(sender: unknown, mailbox: unknown = ''): string {
+  const a = addressesIn(sender)[0]
+  if (!a || a === low(mailbox) || isMachineMail(sender)) return ''
+  const [local, dom] = a.split('@')
+  if (!local || !dom || /(^|\.)stay-hospitality\.com$/.test(dom) || GENERIC_LOCAL.test(local)) return ''
+  const base = local.replace(/[\d._+-]+$/, '')
+  return 'person:' + (base.length >= 4 ? base : a)
+}
+/** The row title of one person's threads: "Pat Lee: 3 emails". */
+export function personTitle(sender: unknown, n: number): string {
+  const name = str(sender).replace(/<[^>]*>/, '').replace(/"/g, '').trim() || addressesIn(sender)[0] || 'Someone'
+  return (name + ': ' + n + ' emails').slice(0, 60)
+}
+/** The one main button, always there: the approve button when there is one, else Mark done (spec: every row has one). */
+export function mainButton(it: Parameters<typeof mainLabel>[0], sendingOn = false): string {
+  return mainLabel(it, sendingOn) || 'Mark done'
+}
+export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' | 'private' | 'last_msg_at' | 'kind'> & Partial<Pick<Item, 'todo' | 'draft' | 'due' | 'questions'>>, now: Date = new Date(), mailbox = ''): { view: DeskView; why: string } {
   if (it.private) return { view: 'private', why: '' }
   // Jon's own reminders and trackers: For you on their date, Coming up before it.
   if (isOwnKind(it.kind)) {
@@ -513,11 +555,16 @@ export function deskView(it: Pick<Item, 'bucket' | 'title' | 'sender' | 'what' |
   if (it.bucket !== 'needs_you' && isOwnAutomation(it.title, it.sender)) return { view: 'filed', why: '' }
   // Ready to close stays closed-looking, even for an alert (a failed payment Jon already paid).
   if (it.bucket === 'close') return { view: 'filed', why: '' }
+  if (isTrainingNotice(it.title, it.sender)) return { view: 'filed', why: '' }
+  // Booking confirmations with nothing to do are filed whatever pile the sorter chose (12-26: Elser "confirmed ...").
+  if (it.kind === 'email' && !it.draft && !str(it.todo).trim() && isBookingConfirmation(it.title)) return { view: 'filed', why: '' }
   const must = mustSee(it.title + ' ' + it.what)
   if (must && !(must === 'Deadline' && it.bucket === 'waiting')) return { view: 'needs_you', why: must }
   if (isNeverShow(it.title, it.what) && it.bucket !== 'needs_you') return { view: 'filed', why: '' }
   // Needs you with nothing to do and nothing drafted is worth a look, not an action.
   if (it.bucket === 'needs_you') {
+    // Jon wrote last and the next move is someone else's: In progress, not For you.
+    if (it.kind === 'email' && jonWroteLast(it.sender, mailbox) && !jonStillActs(it.todo, !!it.draft)) return { view: 'waiting', why: 'You wrote last.' }
     if (!str(it.todo).trim() && !it.draft && it.kind === 'email') return it.due && it.due < etDay(now) ? { view: 'filed', why: '' } : { view: 'worth', why: it.what }
     return { view: 'needs_you', why: '' }
   }
@@ -573,8 +620,8 @@ export function readLine(lastRunAt: string | null, now: Date = new Date()): { te
   return { text: (stale ? 'Mail not read since ' : 'Mail read at ') + clock, stale }
 }
 /** Which tab an open item lives on: For you (Jon acts), Agents (someone else has it, or it comes back later), or hidden lists. */
-export function deskTab(it: Parameters<typeof deskView>[0], now: Date = new Date()): 'you' | 'agents' | 'worth' | 'filed' | 'private' {
-  const v = deskView(it, now).view
+export function deskTab(it: Parameters<typeof deskView>[0], now: Date = new Date(), mailbox = ''): 'you' | 'agents' | 'worth' | 'filed' | 'private' {
+  const v = deskView(it, now, mailbox).view
   if (v === 'private') return 'private'
   if (it.kind === 'tracker') return 'agents'
   if (v === 'waiting' || v === 'coming') return 'agents'
