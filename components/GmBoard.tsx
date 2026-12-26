@@ -92,7 +92,11 @@ export function GmBoard() {
       return
     }
     if (a.id === 'open_gmail') { if (it.link) window.open(it.link, '_blank', 'noopener,noreferrer'); return }
-    if (a.id === 'group_done') { if (await post({ action: 'done', members: membersOf(it) })) afterClose(it, `Done, ${it.kids?.length || 0} closed. Nothing was sent.`); return }
+    if (a.id === 'group_done') {
+      // The server takes at most 6 members a call: close the group's rows one row at a time.
+      for (const k of it.kids || []) { if (!(await post({ action: 'done', members: membersOf(k) }))) { load(); return } }
+      afterClose(it, `Done, ${it.kids?.length || 0} closed. Nothing was sent.`); return
+    }
     if (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done') { if (await post({ action: 'done', members: membersOf(it) })) afterClose(it, 'Done. Nothing was sent.'); return }
     if (a.id === 'desk_ready') { if (await deskPatch(it.id, { status: 'ready' })) afterClose(it, 'Approved on your desk. Nothing was paid.'); return }
     if (a.id === 'desk_later') { if (await deskPatch(it.id, { status: 'snoozed', due: dueChoices(today)[1].day })) afterClose(it, 'Moved to tomorrow.'); return }

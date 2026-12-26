@@ -178,11 +178,15 @@ export function deskActs(it: Pick<DeskItem, 'kind' | 'draft' | 'sender' | 'title
   if (it.kind === 'email' && it.draft && it.link) {
     // A draft with a blank can't be copied yet: fill each blank first (GM thread 12-26; same rule as the desk's Yes).
     const n = draftBlanks(it.draft.body + ' ' + it.draft.subject).length
-    if (n) return { main: { id: 'fill_blanks', label: `Fill in ${n} blank${n === 1 ? '' : 's'}`, will: 'Answer each blank below. Copy turns on when none are left. ' + NOT_SENT }, more: [done, later] }
+    if (n) return { main: { id: 'fill_blanks', label: `Fill in ${n} blank${n === 1 ? '' : 's'}`, will: 'Fill in each blank above. Copy turns on when none are left. ' + NOT_SENT }, more: [done, later] }
     return { main: { id: 'copy_open', label: 'Copy reply and open Gmail', will: 'Copies the reply and opens the thread in Gmail, where you paste and send it. ' + NOT_SENT }, more: [done, later] }
   }
   // A bill: approving only marks it on the desk. It is never the main button, because it does not pay anything.
-  if (it.kind === 'bill') return { main: done, more: [{ id: 'desk_ready', label: (mainLabel(it) || 'Approve') + ' (saves only)', will: 'Marks the bill approved on your desk only. Nothing is paid and nobody is told.' }, later] }
+  if (it.kind === 'bill') {
+    // One line for both taps (Mia 12-26), worded to what the code does: Approve only sets the desk row to ready.
+    const both = 'Approve only saves your yes on this desk; nobody is told and nothing is paid from here. Mark done only closes it on your desk.'
+    return { main: { ...done, will: both + closesToo }, more: [{ id: 'desk_ready', label: (mainLabel(it) || 'Approve') + ' (saves only)', will: both }, later] }
+  }
   // No draft but a thread to answer: opening Gmail is the work; Mark done comes second.
   if (it.kind === 'email' && it.link) return { main: { id: 'open_gmail', label: 'Open in Gmail', will: 'Opens the thread in Gmail so you can answer there. ' + NOT_SENT }, more: [done, later] }
   return { main: done, more: [later] }
@@ -354,7 +358,7 @@ export function groupRows(items: BoardItem[], desk: Map<string, DeskItem>, mailb
       const rk = reminderTo ? personKey(reminderTo, mailbox) : ''
       const pk = gk || rk ? '' : personKey(d.sender, mailbox)
       if (gk) { key = 'g:' + gk; title = n => groupTitle(gk, n, d.sender) }
-      else if (rk) { key = 'r:' + rk; title = n => `Reminders to ${nameOf(reminderTo)}: ${n}`.slice(0, 60) }
+      else if (rk) { const who = d.title.match(/sent to\s+([^:;(\n]+?)\s*(?:[-–:;(]|$)/i)?.[1] || nameOf(reminderTo); key = 'r:' + rk; title = n => `Reminders to ${who}: ${n}`.slice(0, 60) }
       else if (pk) { key = pk; title = n => `${nameOf(d.sender)}: ${n} emails`.slice(0, 60) }
     } else if (it.section === 'waiting' && it.source !== 'desk') {
       key = 'same:' + sameTitle(it.title); const t0 = it.title; title = n => `${t0} (${n})`.slice(0, 70)
