@@ -12,7 +12,7 @@
 //
 // Every button carries a `will` line saying exactly what the code does today. A button that only saves says so.
 // Pure, so the page, the server and plain node (lib/__tests__/gm-board-rules.test.mjs) read one copy.
-import { deskTab, deskTitle, deskSentence, deskView, isArchivedRow, mainLabel, mustSee, type Item as DeskItem } from './gm-desk-rules'
+import { deskTab, deskTitle, deskSentence, deskView, isArchivedRow, isAccessAlert, mainLabel, mustSee, groupKey, groupTitle, personKey, personTitle, type Item as DeskItem } from './gm-desk-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
@@ -31,7 +31,7 @@ export type Area = typeof AREAS[number]
 
 /** One button: its label, what it does (said to Jon before he presses), and the action the page runs. */
 export type Act = { id: ActId; label: string; will: string }
-export type ActId = 'copy_open' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply'
+export type ActId = 'copy_open' | 'open_gmail' | 'group_done' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply'
 
 export type Member = { source: Source; id: string; title: string; link: string | null; updated_at: string }
 export type BoardItem = {
@@ -47,12 +47,14 @@ export type BoardItem = {
   section: Section
   overdue: boolean
   waitingOn: string          // who has it, when section is 'waiting'
+  waitKind: 'agents' | 'people' | ''   // Waiting is split: an agent has it, or a person outside does
   main: Act | null
   more: Act[]
   draft: { to: string[]; subject: string; body: string } | null
   link: string | null
   also: Member[]             // the same thing on the other sources
   updated_at: string
+  kids?: BoardItem[]         // a group row (same person, or time cards, alerts...): the rows inside it
 }
 
 // ── Raw rows (only the columns the board reads) ──────────────────────────────────────────────────────────────────
@@ -66,6 +68,10 @@ export function plusDays(day: string, n: number): string {
 }
 /** Items due more than this many days ago and untouched as long go into one "Old items to clear" fold. */
 export const OLD_DAYS = 6
+/** An open item with no date counts as old after this many days untouched (GM thread 12-26). */
+export const OLD_NODUE_DAYS = 10
+/** A sign-in or access alert with no date leaves Urgent after this many hours and goes to Worth a look. */
+export const ALERT_HOURS = 48
 
 // ── Keys that join sources ───────────────────────────────────────────────────────────────────────────────────────
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -92,23 +98,30 @@ export function cleanMerges(v: unknown): [string, string][] {
 // ── Area ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const TASK_AREA: Record<string, Area> = { revenue: 'Revenue', guests: 'Guests', ops: 'Ops', app: 'App', lighthouse: 'App', onboarding: 'Onboarding', statements: 'Money', billables: 'Money', marketing: 'Marketing', garden: 'Hotel', team: 'Team', owners: 'Owners', listings: 'Listings', other: 'Other' }
 /** The area from a stored area word, else from the words (an email has no area column yet; step 1 derives it). */
-export function areaOf(stored: unknown, text: unknown, kind = ''): Area {
+export function areaOf(stored: unknown, text: unknown, kind = '', body: unknown = ''): Area {
   const s = str(stored).trim().toLowerCase()
   if (TASK_AREA[s]) return TASK_AREA[s]
   const hit = (AREAS as readonly string[]).find(a => a.toLowerCase() === s)
   if (hit) return hit as Area
   if (kind === 'bill') return 'Money'
+  // The title says what it is about; the body only breaks a tie (a go-live reply mentions money, an intro mentions guests).
+  const fromTitle = areaWords(text)
+  if (fromTitle) return fromTitle
+  return areaWords(body) || (kind === 'email' ? 'Email' : 'Other')
+}
+function areaWords(text: unknown): Area | null {
   const t = str(text).toLowerCase()
+  if (!t.trim()) return null
   if (/\b(invoice|bill|payment|payout|refund|ramp|statement|billable|reimburse|credit|\$\d)/.test(t)) return 'Money'
   if (/\b(guest|glitch|damage claim|check-?in|checkout|review|complaint)\b/.test(t)) return 'Guests'
   if (/\b(listing|photos?|airbnb|vrbo|guesty|pricelabs)\b/.test(t)) return 'Listings'
-  if (/\b(onboard|go-?live|new unit|intake|walkthrough)\b/.test(t)) return 'Onboarding'
+  if (/\b(onboard\w*|go-?live|new unit|intake|walkthrough|intro|introduction|introducing)\b/.test(t)) return 'Onboarding'
   if (/\b(owner)\b/.test(t)) return 'Owners'
   if (/\b(rates?|revenue|pacer|pickup|occupancy|adr)\b/.test(t)) return 'Revenue'
   if (/\b(garden|botanica|hotel)\b/.test(t)) return 'Hotel'
   if (/\b(clean|housekeep|maintenance|repair|leak|a\/c|ac |vendor|linen|inspection)\b/.test(t)) return 'Ops'
-  if (/\b(hire|staff|payroll|training|team)\b/.test(t)) return 'Team'
-  return kind === 'email' ? 'Email' : 'Other'
+  if (/\b(hire|staff|payroll|training|team|time[- ]off|pto)\b/.test(t)) return 'Team'
+  return null
 }
 
 // ── Section ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -122,11 +135,17 @@ export function isUrgent(text: string, due: string | null, today: string, priori
   if (must === 'Payment problem' || must === 'Access or security') return true
   return priority === 'urgent'
 }
-export function sectionOf(x: { text: string; due: string | null; priority?: string; waiting: boolean; touched: string }, today: string): Section {
-  if (x.waiting) return 'waiting'
+export function isOld(x: { due: string | null; touched: string; created?: string }, today: string): boolean {
+  const touched = str(x.touched).slice(0, 10)
+  if (x.due) return x.due < plusDays(today, -OLD_DAYS) && touched < plusDays(today, -OLD_DAYS)
+  const opened = str(x.created || x.touched).slice(0, 10)
+  return opened < plusDays(today, -OLD_NODUE_DAYS) && touched < plusDays(today, -OLD_NODUE_DAYS)
+}
+export function sectionOf(x: { text: string; due: string | null; priority?: string; waiting: boolean; touched: string; created?: string }, today: string): Section {
   const due = x.due
-  // Old, untouched asks fold into one row: they must not flood Urgent or Today (GM thread 12-26).
-  if (due && due < plusDays(today, -OLD_DAYS) && str(x.touched).slice(0, 10) < plusDays(today, -OLD_DAYS)) return 'old'
+  // Old, untouched asks fold into one row, checked BEFORE waiting: they must not flood any section (GM thread 12-26).
+  if (isOld(x, today)) return 'old'
+  if (x.waiting) return 'waiting'
   if (isUrgent(x.text, due, today, x.priority || '')) return 'urgent'
   if (!due) return 'week'
   if (due <= today) return 'today'
@@ -145,6 +164,8 @@ export function deskActs(it: Pick<DeskItem, 'kind' | 'draft' | 'sender' | 'title
   if (it.kind === 'email' && it.draft && it.link) return { main: { id: 'copy_open', label: 'Copy reply and open Gmail', will: 'Copies the reply below and opens the thread in Gmail, where you paste and send it. ' + NOT_SENT }, more: [done, later] }
   // A bill: approving only marks it on the desk. It is never the main button, because it does not pay anything.
   if (it.kind === 'bill') return { main: done, more: [{ id: 'desk_ready', label: (mainLabel(it) || 'Approve') + ' (saves only)', will: 'Marks the bill approved on your desk only. Nothing is paid and nobody is told.' }, later] }
+  // No draft but a thread to answer: opening Gmail is the work; Mark done comes second.
+  if (it.kind === 'email' && it.link) return { main: { id: 'open_gmail', label: 'Open in Gmail', will: 'Opens the thread in Gmail so you can answer there. ' + NOT_SENT }, more: [done, later] }
   return { main: done, more: [later] }
 }
 export function cardActs(hasTask: boolean, taskState: string, alsoDesk: boolean): { main: Act; more: Act[] } {
@@ -190,7 +211,7 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
   for (const it of x.desk) {
     if (it.status !== 'open' && it.status !== 'failed') continue
     const tab = deskTab(it, now, x.mailbox)
-    if (tab === 'worth') { strip.worth++; continue }
+    if (tab === 'worth' || staleAlert(it, now)) { strip.worth++; continue }
     if (tab !== 'you' && tab !== 'agents') continue
     if (tab === 'you' && isArchivedRow(it)) { strip.archived++; continue }
     if (tab === 'you') strip.forYou++
@@ -240,12 +261,13 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       const text = d.title + ' ' + d.what + ' ' + d.todo
       const waiting = deskWaiting || (!!task && taskWaiting && !!d && deskTabOf.get(d.id) !== 'you')
       item = {
-        key: list[0], source: 'desk', id: d.id, title: deskTitle(d), why: deskSentence(v.why, d.what) || d.todo, area: areaOf(task?.area || card?.area, text, d.kind),
+        key: list[0], source: 'desk', id: d.id, title: deskTitle(d), why: deskSentence(v.why, d.what) || d.todo, area: areaOf(task?.area || card?.area, d.title, d.kind, d.what + ' ' + d.todo),
         owner: ownerKey, ownerName: ownerKey === 'jon' ? 'Jon' : x.agentName(ownerKey) || ownerKey, due, section: 'week', overdue: false,
-        waitingOn: waiting ? (task && taskWaiting ? x.agentName(str(task.agent)) || str(task.agent) : v.why === 'You wrote last.' ? 'them (you wrote last)' : 'others') : '',
+        waitingOn: waiting ? (task && taskWaiting ? x.agentName(str(task.agent)) || str(task.agent) : v.why === 'You wrote last.' ? 'them (you wrote last)' : 'others') : '', waitKind: '',
         main: acts.main, more: acts.more, draft: d.draft ? { to: d.draft.to, subject: d.draft.subject, body: d.draft.body } : null, link: d.link, also, updated_at: touched,
       }
-      item.section = sectionOf({ text, due, waiting, touched }, today)
+      item.waitKind = waiting ? (task && taskWaiting ? 'agents' : 'people') : ''
+      item.section = sectionOf({ text, due, waiting, touched, created: d.created_at }, today)
     } else if (ps === 'card' && card) {
       const acts = cardActs(!!task, str(task?.state), list.some(k => k.startsWith('desk:')))
       const ownerKey = task?.agent && task.agent !== 'jon' ? task.agent : 'jon'
@@ -253,11 +275,12 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       const text = card.title + ' ' + str(card.summary)
       const waiting = !!task && taskWaiting
       item = {
-        key: list[0], source: 'card', id: card.id, title: card.title, why: oneLine(card.summary || task?.detail || ''), area: areaOf(card.area || task?.area, text),
+        key: list[0], source: 'card', id: card.id, title: card.title, why: oneLine(card.summary || task?.detail || ''), area: areaOf(card.area || task?.area, card.title, '', str(card.summary)),
         owner: ownerKey, ownerName: ownerKey === 'jon' ? 'Jon' : x.agentName(ownerKey) || ownerKey, due, section: 'week', overdue: false,
-        waitingOn: waiting ? x.agentName(str(task!.agent)) || str(task!.agent) : '', main: acts.main, more: acts.more, draft: null, link: null, also, updated_at: touched,
+        waitingOn: waiting ? x.agentName(str(task!.agent)) || str(task!.agent) : '', waitKind: '', main: acts.main, more: acts.more, draft: null, link: null, also, updated_at: touched,
       }
-      item.section = sectionOf({ text, due, waiting, touched }, today)
+      item.waitKind = waiting ? 'agents' : ''
+      item.section = sectionOf({ text, due, waiting, touched, created: card.created_at }, today)
     } else {
       const t = tasks.get(pid)!
       const acts = taskActs(t.state, list.some(k => k.startsWith('desk:')))
@@ -265,16 +288,65 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       const text = t.title + ' ' + str(t.detail)
       const waiting = taskWaiting
       item = {
-        key: list[0], source: 'task', id: t.id, title: t.title, why: oneLine(t.detail || ''), area: areaOf(t.area, text),
+        key: list[0], source: 'task', id: t.id, title: t.title, why: oneLine(t.detail || ''), area: areaOf(t.area, t.title, '', str(t.detail)),
         owner: ownerKey, ownerName: ownerKey === 'jon' ? 'Jon' : x.agentName(ownerKey) || ownerKey, due: t.due, section: 'week', overdue: false,
-        waitingOn: waiting ? x.agentName(ownerKey) || ownerKey : '', main: acts.main, more: acts.more, draft: null, link: t.link, also, updated_at: touched,
+        waitingOn: waiting ? x.agentName(ownerKey) || ownerKey : '', waitKind: '', main: acts.main, more: acts.more, draft: null, link: t.link, also, updated_at: touched,
       }
-      item.section = sectionOf({ text, due: t.due, waiting, touched }, today)
+      item.waitKind = waiting ? 'agents' : ''
+      item.section = sectionOf({ text, due: t.due, waiting, touched, created: t.created_at }, today)
     }
     item.overdue = !!item.due && item.due < today && item.section !== 'waiting'
     items.push(item)
   })
-  return { items: sortBoard(items), strip }
+  return { items: sortBoard(groupRows(items, desk, x.mailbox)), strip }
+}
+
+/** A sign-in or access alert with no date, older than ALERT_HOURS: it no longer needs Jon today. */
+export function staleAlert(it: Pick<DeskItem, 'title' | 'sender' | 'what' | 'due' | 'last_msg_at' | 'created_at'>, now: Date): boolean {
+  if (it.due) return false
+  if (!isAccessAlert(it.title, it.sender) && mustSee(it.title + ' ' + it.what) !== 'Access or security') return false
+  const at = Date.parse(str(it.last_msg_at || it.created_at))
+  return Number.isFinite(at) && now.getTime() - at > ALERT_HOURS * 3600_000
+}
+
+const SECTION_ORDER = new Map(SECTIONS.map((s, i) => [s.id, i]))
+const sameTitle = (t: string) => str(t).toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim()
+/** Rows about one thing show as one (the desk's 634 grouping): time cards, alerts, bills from one sender, or one person's
+ *  threads; plus repeated agent rows with the same title while waiting. Waiting and Old rows group only among themselves. */
+export function groupRows(items: BoardItem[], desk: Map<string, DeskItem>, mailbox: string): BoardItem[] {
+  const buckets = new Map<string, BoardItem[]>()
+  const out: BoardItem[] = []
+  for (const it of items) {
+    let key = '', title = (n: number) => ''
+    if (it.source === 'desk' && !it.also.length && desk.has(it.id)) {
+      const d = desk.get(it.id)!
+      const gk = groupKey(d)
+      const pk = gk ? '' : personKey(d.sender, mailbox) || (/^reminder sent/i.test(d.title) ? personKey(d.draft?.to?.[0] || d.contacts?.[0] || '', mailbox) : '')
+      if (gk) { key = 'g:' + gk; title = n => groupTitle(gk, n, d.sender) }
+      else if (pk) { key = pk; title = n => personTitle(d.sender, n) }
+    } else if (it.section === 'waiting' && it.source !== 'desk') {
+      key = 'same:' + sameTitle(it.title); const t0 = it.title; title = n => `${t0} (${n})`.slice(0, 70)
+    }
+    if (!key) { out.push(it); continue }
+    const lane = it.section === 'waiting' ? 'w|' : it.section === 'old' ? 'o|' : 'a|'
+    const b = buckets.get(lane + key) || []; b.push(it); buckets.set(lane + key, b)
+    ;(it as any)._title = title
+  }
+  buckets.forEach((kids, bk) => {
+    if (kids.length < 2) { out.push(...kids); return }
+    const first = kids[0]
+    const section = kids.map(k => k.section).sort((a, b) => SECTION_ORDER.get(a)! - SECTION_ORDER.get(b)!)[0]
+    const due = kids.map(k => k.due).filter(Boolean).sort()[0] || null
+    const title = ((first as any)._title as (n: number) => string)(kids.length) || first.title
+    out.push({
+      ...first, key: 'group:' + bk, title, why: kids.map(k => k.title).slice(0, 3).join(' · ') + (kids.length > 3 ? ` · and ${kids.length - 3} more` : ''),
+      section, due, overdue: kids.some(k => k.overdue), also: [], draft: null, link: null,
+      main: { id: 'group_done', label: `Mark all ${kids.length} done`, will: `Closes all ${kids.length} here. Gmail is not touched and nothing is sent. Open one below to act on it alone.` }, more: [],
+      updated_at: kids.map(k => k.updated_at).sort().slice(-1)[0] || first.updated_at, kids,
+    })
+  })
+  for (const it of items) delete (it as any)._title
+  return out
 }
 const oneLine = (s: string) => { const t = str(s).replace(/\s+/g, ' ').trim(); return t.length <= 180 ? t : t.slice(0, 177).replace(/\s+\S*$/, '') + '…' }
 

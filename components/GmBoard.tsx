@@ -33,6 +33,7 @@ export function GmBoard() {
   const [area, setArea] = useState('')
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [oldOpen, setOldOpen] = useState(false)
+  const [waitOpen, setWaitOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(t => (t === m ? null : t)), 6000) }
 
@@ -53,6 +54,7 @@ export function GmBoard() {
   const areas = useMemo(() => AREAS.filter(a => (items || []).some(i => i.area === a)), [items])
   const forJon = shown.filter(i => i.section !== 'waiting' && i.section !== 'old').length
   const read = readLine(lastRunAt)
+  const rp = { today, openKey, setOpenKey, agents, all: items || [], run: (it: BoardItem, a: Act) => run(it, a), post: (b: Record<string, unknown>) => post(b), reload: load, say }
 
   const post = async (body: Record<string, unknown>): Promise<boolean> => {
     const r = await fetch('/api/gm/board', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -66,11 +68,17 @@ export function GmBoard() {
     if (!r.ok || !j?.ok) { say(j?.error || 'That did not save.'); return false }
     return true
   }
-  const membersOf = (it: BoardItem) => [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
+  const membersOf = (it: BoardItem): { source: string; id: string }[] => it.kids?.length ? it.kids.flatMap(membersOf) : [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
   const afterClose = (it: BoardItem, msg: string) => {
     const list = shown.filter(x => x.section === it.section)
     const i = list.findIndex(x => x.key === it.key)
-    setItems(l => (l || []).filter(x => x.key !== it.key))
+    // A row inside a group closes alone; the group goes when its last row does.
+    setItems(l => (l || []).flatMap(x => {
+      if (x.key === it.key) return []
+      if (!x.kids?.some(k => k.key === it.key)) return [x]
+      const kids = x.kids.filter(k => k.key !== it.key)
+      return kids.length > 1 ? [{ ...x, kids, main: x.main && { ...x.main, label: `Mark all ${kids.length} done` } }] : kids
+    }))
     setOpenKey(list[i + 1]?.key || null)
     say(msg)
   }
@@ -82,6 +90,8 @@ export function GmBoard() {
       say('Reply copied. Paste it in Gmail and send it there.')
       return
     }
+    if (a.id === 'open_gmail') { if (it.link) window.open(it.link, '_blank', 'noopener,noreferrer'); return }
+    if (a.id === 'group_done') { if (await post({ action: 'done', members: membersOf(it) })) afterClose(it, `Done, ${it.kids?.length || 0} closed. Nothing was sent.`); return }
     if (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done') { if (await post({ action: 'done', members: membersOf(it) })) afterClose(it, 'Done. Nothing was sent.'); return }
     if (a.id === 'desk_ready') { if (await deskPatch(it.id, { status: 'ready' })) afterClose(it, 'Approved on your desk. Nothing was paid.'); return }
     if (a.id === 'desk_later') { if (await deskPatch(it.id, { status: 'snoozed', due: dueChoices(today)[1].day })) afterClose(it, 'Moved to tomorrow.'); return }
@@ -124,16 +134,29 @@ export function GmBoard() {
           {SECTIONS.map(s => {
             const list = shown.filter(i => i.section === s.id)
             if (!list.length) return null
+            const rows = (l: BoardItem[]) => <div className="gb-list">{l.map(it => <Row key={it.key} it={it} {...rp} />)}</div>
+            if (s.id === 'waiting') {
+              const ag = list.filter(i => i.waitKind !== 'people'), pe = list.filter(i => i.waitKind === 'people')
+              return (
+                <section key={s.id}>
+                  <button type="button" className="gs-fold gb-fold" aria-expanded={waitOpen} onClick={() => setWaitOpen(x => !x)}><span>Waiting on others: {ag.length} with agents, {pe.length} with people</span><span>{waitOpen ? 'Hide' : 'Show'}</span></button>
+                  {waitOpen ? <>
+                    {ag.length ? <><h4 className="gb-sub">With agents <span>{ag.length}</span></h4>{rows(ag)}</> : null}
+                    {pe.length ? <><h4 className="gb-sub">With people <span>{pe.length}</span></h4>{rows(pe)}</> : null}
+                  </> : null}
+                </section>
+              )
+            }
             if (s.id === 'old') return (
               <section key={s.id}>
-                <button type="button" className="gs-fold" aria-expanded={oldOpen} onClick={() => setOldOpen(x => !x)}><span>{list.length} old items to clear (overdue since before {dayWord(plusDays(today, -OLD_DAYS), today)} and untouched since)</span><span>{oldOpen ? 'Hide' : 'Show'}</span></button>
-                {oldOpen ? <div className="gb-list">{list.map(it => <Row key={it.key} it={it} today={today} on={openKey === it.key} onOpen={() => setOpenKey(openKey === it.key ? null : it.key)} agents={agents} all={items || []} run={run} post={post} reload={load} say={say} />)}</div> : null}
+                <button type="button" className="gs-fold gb-fold" aria-expanded={oldOpen} onClick={() => setOldOpen(x => !x)}><span>{list.length} old items to clear (untouched since before {dayWord(plusDays(today, -OLD_DAYS), today)})</span><span>{oldOpen ? 'Hide' : 'Show'}</span></button>
+                {oldOpen ? rows(list) : null}
               </section>
             )
             return (
               <section key={s.id}>
                 <h3 className={s.id === 'urgent' ? 'gb-red' : ''}>{s.name} <span>{list.length}</span></h3>
-                <div className="gb-list">{list.map(it => <Row key={it.key} it={it} today={today} on={openKey === it.key} onOpen={() => setOpenKey(openKey === it.key ? null : it.key)} agents={agents} all={items || []} run={run} post={post} reload={load} say={say} />)}</div>
+                {rows(list)}
               </section>
             )
           })}
@@ -144,10 +167,15 @@ export function GmBoard() {
   )
 }
 
-function Row({ it, today, on, onOpen, agents, all, run, post, reload, say }: {
-  it: BoardItem; today: string; on: boolean; onOpen: () => void; agents: Agent[]; all: BoardItem[]
+type RowProps = {
+  today: string; openKey: string | null; setOpenKey: (k: string | null) => void; agents: Agent[]; all: BoardItem[]
   run: (it: BoardItem, a: Act) => Promise<void>; post: (b: Record<string, unknown>) => Promise<boolean>; reload: () => Promise<void>; say: (m: string) => void
-}) {
+}
+function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
+  const { today, openKey, setOpenKey, agents, all, run, post, reload, say } = rp
+  const on = openKey === it.key
+  const onOpen = () => setOpenKey(on ? null : it.key)
+  if (it.kids?.length) return <GroupRow it={it} {...rp} />
   const [busy, setBusy] = useState(false)
   const [replying, setReplying] = useState(false)
   const [reply, setReply] = useState('')
@@ -209,6 +237,29 @@ function Row({ it, today, on, onOpen, agents, all, run, post, reload, say }: {
   )
 }
 
+/** A group of rows (one person, time cards, alerts): opens to its rows, each with its own buttons, plus Mark all done. */
+function GroupRow({ it, ...rp }: RowProps & { it: BoardItem }) {
+  const { today, openKey, setOpenKey, run } = rp
+  const on = openKey === it.key || !!it.kids?.some(k => k.key === openKey)
+  const [busy, setBusy] = useState(false)
+  const red = it.section === 'urgent' || it.overdue
+  const sub = it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.kids!.length} items · ${it.area}`
+  return (
+    <div className={'gb-item' + (on ? ' gb-on' : '')}>
+      <button type="button" className="gb-row" aria-expanded={on} onClick={() => setOpenKey(on ? null : it.key)}>
+        <span className="gb-ava gb-grp" aria-hidden="true">{it.kids!.length}</span>
+        <span className="gb-t">{it.title}<small>{sub}</small></span>
+        <em className={red ? 'gb-red' : ''}>{it.due ? dayWord(it.due, today) : 'No date'}</em>
+      </button>
+      {on ? <div className="gb-open">
+        {it.main ? <div className="gb-will"><b>When you press &quot;{it.main.label}&quot;</b>{it.main.will}</div> : null}
+        {it.main ? <div className="gs-act"><button type="button" className="gd-main gs-big" disabled={busy} onClick={async () => { setBusy(true); try { await run(it, it.main!) } finally { setBusy(false) } }}>{it.main.label}</button></div> : null}
+        <div className="gb-list gb-kids">{it.kids!.map(k => <Row key={k.key} it={k} {...rp} />)}</div>
+      </div> : null}
+    </div>
+  )
+}
+
 function BoardStyle() {
   return <style dangerouslySetInnerHTML={{ __html: `
 .gb .gb-navlink{flex:1;display:flex;align-items:center;justify-content:center;color:#D5DAF3;min-height:48px;font-weight:600;text-decoration:none;border-bottom:4px solid transparent}
@@ -224,12 +275,17 @@ function BoardStyle() {
 .gb-list{background:#fff;border-radius:14px;overflow:hidden}
 .gb-item{border-bottom:1px solid var(--sand2)}.gb-list>:last-child{border-bottom:0}
 .gb .gb-row{border:0;border-radius:0;box-shadow:none}
-.gb-row{display:flex;width:100%;gap:12px;align-items:center;text-align:left;border:0;background:none;padding:12px 14px;min-height:62px;font-weight:600;color:var(--ink);cursor:pointer;font-size:16px}
+.gb-row{display:flex;width:100%;gap:12px;align-items:center;text-align:left;border:0;background:none;padding:16px 14px;min-height:68px;font-weight:600;color:var(--ink);cursor:pointer;font-size:16px}
 .gb-row:focus-visible{outline:3px solid #7C8BE0;outline-offset:-3px}
 .gb-t{flex:1}.gb-t small{display:block;font-weight:400;font-size:14px;color:var(--soft)}
 .gb-row em{flex:none;font-style:normal;font-weight:500;font-size:14px;color:var(--soft)}
 .gb-ava{flex:none;width:34px;height:34px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px}
 .gb-ava.gb-ag{background:var(--sand2);color:var(--ink)}
+.gb-ava.gb-grp{background:#fff;color:var(--navy);border:2px solid var(--navy)}
+.gb .gb-fold{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;margin-top:20px}
+.gb .gb-fold span:first-child{flex:1;min-width:0}.gb .gb-fold span+span{flex:none;white-space:nowrap;margin-left:0}
+.gb-sub{font-size:14px;font-weight:600;color:var(--soft);margin:14px 0 6px;display:flex;justify-content:space-between}
+.gb-kids{border:1px solid var(--sand2)}
 .gb-on .gb-row{padding-bottom:4px}
 .gb-open{padding:6px 14px 18px;display:flex;flex-direction:column;gap:14px}
 .gb-will{border-radius:10px;background:var(--sand);padding:12px 14px;font-size:15px}.gb-will b{display:block;font-size:14px;margin-bottom:2px}
