@@ -1075,3 +1075,15 @@ export function busyLine(busy: { s: number; e: number }[]): string {
   const parts = merged.slice(0, 30).map(b => f(b.s, { weekday: 'short', month: 'short', day: 'numeric' }) + ' ' + f(b.s, { hour: 'numeric', minute: '2-digit' }) + '-' + f(b.e, { hour: 'numeric', minute: '2-digit' }))
   return parts.length ? parts.join('; ') : 'no busy times in the next 10 days'
 }
+/** Free-text contact field: true only when one of its addresses is exactly a thread person. */
+export function contactMatches(field: unknown, people: readonly string[]): boolean {
+  const set = new Set(people.map(low))
+  return addressesIn(field).some(a => set.has(a))
+}
+export const CODE_NOT_ON_THREAD = 'A confirmation code was mentioned; its guest is not on this thread, so no booking details are given.'
+/** Reservations found by a code in the thread: only those whose guest is on the thread may be used. */
+export function splitCodeReservations<T extends { guest_email?: unknown }>(rows: T[], people: readonly string[]): { mine: T[]; others: number } {
+  const set = new Set(people.map(low))
+  const mine = rows.filter(r => { const e = low(r.guest_email); return !!e && set.has(e) })
+  return { mine, others: rows.length - mine.length }
+}

@@ -13,7 +13,7 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh } from './app-settings'
-import { maskSecrets, isMachineMail, addressesIn, cleanTeam, codesIn, busyLine, TIMEY, type TeamEntry } from './gm-desk-rules'
+import { maskSecrets, isMachineMail, addressesIn, cleanTeam, codesIn, busyLine, TIMEY, contactMatches, splitCodeReservations, CODE_NOT_ON_THREAD, type TeamEntry } from './gm-desk-rules'
 import { otaLinksFrom } from './ota-links'
 import { busyBlocks } from './booking'
 
@@ -36,7 +36,7 @@ export async function gatherFacts(x: { contacts: string[]; text: string; mailbox
       const [go, po, ou, gr] = await Promise.all([
         sb.from('guesty_owners').select('full_name,email,listing_ids').in('email', people).limit(5),
         sb.from('owners').select('full_name,email,status,target_live_date,live_date,onboarding_start_date').in('email', people).limit(5),
-        sb.from('onboarding_units').select('name,building,unit_no,address,owner_name,owner_contact,status,listing_id,updated_at').or(people.map(p => `owner_contact.ilike.%${p.replace(/[%,()]/g, '')}%`).join(',')).limit(5),
+        sb.from('onboarding_units').select('name,building,unit_no,address,owner_name,owner_contact,status,listing_id,updated_at').or(people.map(p => `owner_contact.ilike.%${p.replace(/[%,()]/g, '')}%`).join(',')).limit(10),
         sb.from('guesty_reservations').select('listing_id,listing_name,guest_name,guest_email,check_in,check_out,nights,status,source,confirmation_code').in('guest_email', people).order('check_in', { ascending: false }).limit(4),
       ])
       for (const o of (go.data || []) as any[]) {
@@ -45,7 +45,8 @@ export async function gatherFacts(x: { contacts: string[]; text: string; mailbox
         add(`Owner ${str(o.full_name)} <${low(o.email)}> owns ${ids.length} listing(s) in Guesty (guesty_owners).`)
       }
       for (const o of (po.data || []) as any[]) add(`Owner portal: ${str(o.full_name)} <${low(o.email)}>, status ${str(o.status) || 'unknown'}${o.onboarding_start_date ? ', onboarding started ' + day(o.onboarding_start_date) : ''}${o.target_live_date ? ', target live ' + day(o.target_live_date) : ''}${o.live_date ? ', live ' + day(o.live_date) : ''} (owners).`)
-      for (const u of (ou.data || []) as any[]) {
+      // owner_contact is free text: keep a row only when one of its addresses IS a thread person (Vic: no substring match).
+      for (const u of ((ou.data || []) as any[]).filter(u => contactMatches(u.owner_contact, people))) {
         if (u.listing_id) listingIds.add(str(u.listing_id))
         add(`Onboarding unit ${str(u.name) || [u.building, u.unit_no].filter(Boolean).join(' ')}${u.address ? ', ' + str(u.address) : ''}, owner ${str(u.owner_name)}, status ${str(u.status) || 'open'} (onboarding_units, updated ${day(u.updated_at)}).`)
       }
@@ -56,8 +57,12 @@ export async function gatherFacts(x: { contacts: string[]; text: string; mailbox
     }
     const codes = codesIn(x.text)
     if (codes.length) {
-      const { data } = await sb.from('guesty_reservations').select('listing_id,listing_name,guest_name,check_in,check_out,nights,status,source,confirmation_code').in('confirmation_code', codes).limit(4)
-      for (const r of (data || []) as any[]) {
+      const { data } = await sb.from('guesty_reservations').select('listing_id,listing_name,guest_name,guest_email,check_in,check_out,nights,status,source,confirmation_code').in('confirmation_code', codes).limit(4)
+      // A code anyone can type: its booking is used only when its guest is on this thread (Vic 12-26). Otherwise one
+      // line with no details, so a stranger's mail never gets a reply built on another guest's stay.
+      const { mine, others } = splitCodeReservations((data || []) as any[], people)
+      if (others) add(CODE_NOT_ON_THREAD)
+      for (const r of mine) {
         if (r.listing_id) listingIds.add(str(r.listing_id))
         add(`Reservation ${str(r.confirmation_code)}: ${str(r.guest_name)} at ${str(r.listing_name)}, ${day(r.check_in)} to ${day(r.check_out)} (${str(r.nights)} nights), ${str(r.status)}, via ${str(r.source)} (guesty_reservations).`)
       }
