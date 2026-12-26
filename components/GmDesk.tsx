@@ -5,9 +5,9 @@
 // Nothing here sends: Yes marks an item "approved, not sent" while sending is off. The rules are in lib/gm-desk-rules.ts.
 // The look follows the desk sample Mia passed (12-23): navy, sand and white, 44px targets, 16px inputs, red only for a
 // failure.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  STATUS_LABEL, fieldWord, sortItems, draftTimePassed, deskView, deskTab, deskTitle, deskSentence, mainLabel, readLine, groupKey, groupTitle, WORTH_MAX,
+  STATUS_LABEL, fieldWord, sortItems, draftTimePassed, deskView, deskTab, deskTitle, deskSentence, mainLabel, mainButton, readLine, groupKey, groupTitle, personKey, personTitle, isArchivedRow, WORTH_MAX,
   isOwnKind, trackerLine, type Item, type Version, type Question,
 } from '@/lib/gm-desk-rules'
 
@@ -59,6 +59,7 @@ export function GmDesk() {
   const [openId, setOpenId] = useState<string | null>(null)
   const [all, setAll] = useState(false)
   const [look, setLook] = useState(false)
+  const [arch, setArch] = useState(false)
   const autoOpened = useRef(false)
   const [side, setSide] = useState<'filed' | 'private' | null>(null)
   const [undoIds, setUndoIds] = useState<string[] | null>(null)
@@ -80,13 +81,16 @@ export function GmDesk() {
   useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible') load() }, 60_000); return () => clearInterval(t) }, [load])
 
   const lists = useMemo(() => {
-    const out = { you: [] as Item[], agents: [] as Item[], worth: [] as Item[], filed: [] as Item[], private: [] as Item[] }
+    const out = { you: [] as Item[], agents: [] as Item[], worth: [] as Item[], filed: [] as Item[], private: [] as Item[], archived: [] as Item[] }
     const why: Record<string, string> = {}
-    for (const it of (items || []).filter(x => OPEN.has(x.status))) { out[deskTab(it)].push(it); const d = deskView(it); if (d.why) why[it.id] = d.why }
+    const mb = state?.mailbox || ''
+    for (const it of (items || []).filter(x => OPEN.has(x.status))) { out[deskTab(it, new Date(), mb)].push(it); const d = deskView(it, new Date(), mb); if (d.why) why[it.id] = d.why }
+    // Mail Jon archived in Gmail with no reply seen: one row at the bottom of For you, not one row each.
+    out.archived = out.you.filter(isArchivedRow).sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || '')); out.you = out.you.filter(it => !isArchivedRow(it))
     // Time card mails are one item; Done on it lists every email it closes.
     const group: Record<string, Item[]> = {}, firstOf: Record<string, string> = {}
     const fold = (list: Item[], pre: string) => list.filter(it => {
-      const k = groupKey(it); if (!k) return true
+      const k = groupKey(it) || personKey(it.sender, mb); if (!k) return true
       const key = pre + k
       if (!firstOf[key]) { firstOf[key] = it.id; group[it.id] = [it]; gkey[it.id] = k; return true }
       group[firstOf[key]].push(it); return false
@@ -99,7 +103,7 @@ export function GmDesk() {
     out.filed = [...out.filed, ...out.worth.slice(WORTH_MAX)]; out.worth = out.worth.slice(0, WORTH_MAX)
     out.agents = [...out.agents].sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'))
     return { ...out, why, group, gkey }
-  }, [items])
+  }, [items, state?.mailbox])
   const replace = (it: Item) => setItems(list => { const l = list || []; return l.some(x => x.id === it.id) ? l.map(x => (x.id === it.id ? it : x)) : [it, ...l] })
   // After an item closes, the next one in the same list opens.
   const nextAfter = (id: string, list: Item[]) => { const i = list.findIndex(x => x.id === id); const rest = list.filter(x => x.id !== id); return rest[Math.min(Math.max(i, 0), rest.length - 1)]?.id || null }
@@ -140,7 +144,15 @@ export function GmDesk() {
   // The top item opens when the page first loads.
   useEffect(() => { if (!autoOpened.current && lists.you.length) { autoOpened.current = true; setOpenId(lists.you[0].id) } }, [lists.you])
   const go = (t: Tab) => { setTab(t); setOpenId(null); setSide(null) }
-  const card = (it: Item, from: Item[]) => (
+  const card = (it: Item, from: Item[]) => lists.gkey[it.id]?.startsWith('person:') && (lists.group[it.id]?.length || 0) > 1 ? (
+    <div key={it.id} className={'gs-card' + (openId === it.id ? ' gs-on' : '')}>
+      <button type="button" className="gs-head" aria-expanded={openId === it.id} onClick={() => setOpenId(openId === it.id ? null : it.id)}><span>{personTitle(it.sender, lists.group[it.id].length)}</span>{it.due ? <em className={it.due <= todayET() ? 'gs-now' : ''}>{dayWord(it.due)}</em> : null}</button>
+      {openId === it.id ? <div className="gs-body"><Inner list={lists.group[it.id]} render={(m, on, toggle, closed) => (
+        <Card key={m.id} it={m} why={lists.why[m.id] || ''} on={on} onOpen={toggle} onChange={replace} say={say}
+          onClosed={(msg) => { closed(); if (msg) say(msg, 6000) }} onDone={list => closeMany(list, from)} />
+      )} /></div> : null}
+    </div>
+  ) : (
     <Card key={it.id} it={it} why={lists.why[it.id] || ''} on={openId === it.id} members={lists.group[it.id]} groupOf={lists.gkey[it.id]}
       onOpen={() => setOpenId(openId === it.id ? null : it.id)} onChange={replace} say={say}
       onClosed={(msg) => { setOpenId(nextAfter(it.id, from)); if (msg) say(msg, 6000) }}
@@ -156,7 +168,7 @@ export function GmDesk() {
           <span className={read.stale ? 'gs-stale' : ''}>{read.text}{unread ? `, ${unread} still to read` : ''}{state && !state.granted ? '. Gmail permission is off' : ''}. <button type="button" onClick={sortNow} disabled={sorting}>{sorting ? 'Reading…' : 'Refresh'}</button></span>
         </div>
         <nav aria-label="Desk">
-          <button type="button" aria-current={tab === 'you' ? 'page' : undefined} onClick={() => go('you')}>For you {you.length || ''}</button>
+          <button type="button" aria-current={tab === 'you' ? 'page' : undefined} onClick={() => go('you')}>For you {you.length + (lists.archived.length ? 1 : 0) || ''}</button>
           <button type="button" aria-current={tab === 'agents' ? 'page' : undefined} onClick={() => go('agents')}>In progress {lists.agents.length || ''}</button>
           <button type="button" aria-current={tab === 'done' ? 'page' : undefined} onClick={() => go('done')}>Done</button>
         </nav>
@@ -168,6 +180,13 @@ export function GmDesk() {
             : <div className="gs-empty"><h2>Nothing needs you</h2><p>{lists.agents.length ? `${lists.agents.length} in progress. They return here when they need you.` : 'New mail lands here when it needs you.'}</p></div>}
           {shownYou.map(it => card(it, you))}
           {!all && you.length > FIRST ? <button type="button" className="gs-fold" onClick={() => setAll(true)}><span>Show {you.length - FIRST} more</span></button> : null}
+          {lists.archived.length ? <>
+            <button type="button" className="gs-fold" aria-expanded={arch} onClick={() => setArch(x => !x)}><span>{lists.archived.length} you archived in Gmail. Still need any?</span><span>{arch ? 'Hide' : 'Show'}</span></button>
+            {arch ? <>
+              <p className="gs-small"><button type="button" className="gd-text" onClick={() => closeMany(lists.archived, lists.archived)}>Done all {lists.archived.length}</button> Nothing is sent. Undo brings them back.</p>
+              {lists.archived.map(it => card(it, lists.archived))}
+            </> : null}
+          </> : null}
           {lists.worth.length ? <>
             <button type="button" className="gs-fold" aria-expanded={look} onClick={() => setLook(x => !x)}><span>{lists.worth.length} more worth a look</span><span>{look ? 'Hide' : 'Show'}</span></button>
             {look ? lists.worth.map(it => card(it, lists.worth)) : null}
@@ -199,6 +218,12 @@ export function GmDesk() {
   )
 }
 
+/** The threads inside one person's row: one open at a time, the first open. */
+function Inner({ list, render }: { list: Item[]; render: (it: Item, on: boolean, toggle: () => void, closed: () => void) => ReactNode }) {
+  const [open, setOpen] = useState<string | null>(list[0]?.id || null)
+  return <>{list.map((m, i) => render(m, open === m.id, () => setOpen(open === m.id ? null : m.id), () => setOpen(list[i + 1]?.id || null)))}</>
+}
+
 /** One item: closed it is one line; open it shows one sentence, the real reply, one main button and Done / Later. */
 function Card({ it, why, on, members, groupOf, onOpen, onChange, say, onClosed, onDone }: { it: Item; why: string; on: boolean; members?: Item[]; groupOf?: string; onOpen: () => void; onChange: (it: Item) => void; say: (m: string, ms?: number) => void; onClosed: (msg?: string) => void; onDone: (list: Item[]) => void }) {
   const [busy, setBusy] = useState(false)
@@ -219,7 +244,7 @@ function Card({ it, why, on, members, groupOf, onOpen, onChange, say, onClosed, 
       say(j?.error || 'That did not save. Your words are kept.', 6000); return null
     } finally { setBusy(false) }
   }
-  const main = mainLabel(it)
+  const main = mainLabel(it), button = mainButton(it)
   const gap = /\[[^\]\n]{1,80}\]/.test((it.draft?.body || '') + ' ' + (it.draft?.subject || ''))
   const noTo = it.kind === 'email' && !!it.draft && !it.draft.to.length
   const late = it.draft ? draftTimePassed(it.draft.body, it.draft.at) : ''
@@ -248,7 +273,7 @@ function Card({ it, why, on, members, groupOf, onOpen, onChange, say, onClosed, 
         ) : (
           <div className="gs-act">
             {main ? <button type="button" className="gd-main gs-big" disabled={busy || gap || noTo || !!late} onClick={approve}>{gap ? 'Fill in the [blank] first' : noTo ? 'Add who it goes to first' : late ? '"' + late.trim() + '" has passed. Edit the reply' : main}</button>
-              : <button type="button" className="gd-main gs-big" disabled={busy} onClick={() => (many ? setListing(true) : onDone([it]))}>Mark done</button>}
+              : <button type="button" className="gd-main gs-big" disabled={busy} onClick={() => (many ? setListing(true) : onDone([it]))}>{button}</button>}
             <div className="gs-pair">
               {main ? <button type="button" className="gd-text" disabled={busy} onClick={() => onDone([it])}>{it.kind === 'bill' ? 'Done, handled elsewhere' : 'Done, no reply'}</button> : null}
               <button type="button" className="gd-text" disabled={busy} onClick={later}>Later</button>
@@ -669,6 +694,7 @@ function SimpleStyle() {
 .gs-pair{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
 .gs-hist summary,.gs .gd-details summary{cursor:pointer;color:var(--navy);text-decoration:underline;text-underline-offset:3px;min-height:32px;font-size:15px}
 .gs-fold{width:100%;text-align:left;display:flex;justify-content:space-between;border-radius:14px;border:0;min-height:54px;margin:4px 0 10px;background:var(--sand2);font-weight:500;align-items:center;padding:0 16px;color:var(--ink);cursor:pointer}
+.gs-fold span+span{white-space:nowrap;margin-left:12px}
 .gs-small{display:flex;gap:16px;flex-wrap:wrap;margin-top:18px;font-size:15px}
 .gs-soft{color:var(--soft);font-size:15px}
 .gs-empty{background:#fff;border-radius:14px;padding:26px 18px;margin-bottom:14px}
