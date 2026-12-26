@@ -28,8 +28,10 @@ import {
   ARCHIVED_NOTE, archivedNoReply, sentKey, isOurSentThread, OWN_REPORT_SOURCES, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
+  DRAFT_CHECK_PROMPT, readDraftCheck, draftPasses, coveredDrafts,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
+import { gatherFacts } from './gm-desk-facts'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const nowIso = () => new Date().toISOString()
@@ -370,9 +372,9 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
 
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-type RunResult = { ok: true; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; deferred: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
+type RunResult = { ok: true; drafted: number; held: number; covered: number; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; deferred: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
 
-async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit', system: string, content: string, max: number): Promise<string | null> {
+async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit' | 'gm-desk-draftcheck', system: string, content: string, max: number): Promise<string | null> {
   const key = process.env.ANTHROPIC_API_KEY
   if (!key) return null
   const blocked = await budgetBlock(task).catch(() => null)
@@ -423,7 +425,7 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys))
     for (const r of (have || []) as any[]) byKey.set(str(r.source_key), itemFromRow(r))
   }
-  const out = { ok: true as const, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, deferred: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
+  const out = { ok: true as const, drafted: 0, held: 0, covered: 0, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, deferred: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
   const started = Date.now()
   const nowLine = nowLineET()
   const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
@@ -556,17 +558,52 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
         if (lines.length) related = '\n\nLater mail with the same person or subject, in OTHER threads (newest message of each):\n' + lines.join('\n')
       }
       const content = maskSecrets(nowLine + '\nMailbox owner: ' + mailbox + '\nSubject: ' + subject + '\nGmail labels: ' + labels.join(', ') + (archived ? '\nThis thread was archived and Jon has not replied.' : '') + '\nMessages in thread: ' + msgs.length + '\n\nThread (newest last):\n' + thread + related)
+      // LOOK UP FIRST (Jon 12-26): what Lighthouse already knows about these people, and Jon's own earlier mail with
+      // them, so the draft arrives finished. Private threads never got this far; earlier mail is private-checked too.
+      const { facts, team } = await gatherFacts({ contacts, text: subject + '\n' + thread, mailbox, skipItem: cur?.id })
+      let earlier = ''
+      if (person) {
+        const el = await gmailGet(token, '/threads?maxResults=4&q=' + encodeURIComponent('from:me to:' + person + ' -in:chats -in:drafts before:' + Math.floor(Date.parse(lastAt) / 1000)))
+        const ex = el.ok ? ((el.data?.threads || []) as any[]).filter(t => str(t.id) !== id).slice(0, 3) : []
+        const ml: string[] = []
+        for (const t of ex) {
+          const known = byKey.get('gmail:' + str(t.id)); if (known?.private) continue
+          const m = await gmailGet(token, '/threads/' + encodeURIComponent(str(t.id)) + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
+          if (!m.ok) continue
+          const rm = (m.data?.messages || []) as any[]
+          if (!relatedSafe(rm.map(y => hdr(y, 'From')), hdr(rm[0], 'Subject'), priv)) continue
+          if (!known) { const { data: pv } = await sb.from('gm_desk_items').select('private').eq('source_key', 'gmail:' + str(t.id)).maybeSingle(); if ((pv as any)?.private) continue }
+          const mine = rm.filter(y => addressesIn(hdr(y, 'From')).includes(mailbox.toLowerCase())).slice(-1)[0]
+          if (mine) ml.push('M' + (ml.length + 1) + ': ' + etStamp(Number(mine.internalDate)) + ' · "' + cleanSubject(hdr(rm[0], 'Subject')).slice(0, 80) + '": ' + str(mine.snippet).slice(0, 240))
+        }
+        if (ml.length) earlier = '\n\nJon\'s earlier mail with this person (his own words; match his tone and anything he already decided):\n' + maskSecrets(ml.join('\n'))
+      }
+      const allowed = Array.from(new Set([...contacts, ...team.map(t => t.email)]))
+      const extra = (facts ? '\n\nFacts from Lighthouse (tag them in "sources"):\n' + facts : '\n\nFacts from Lighthouse: none found.') + earlier
+        + (team.length ? '\n\nTeam (ask the right one when a fact is missing):\n' + team.map(t => '- ' + t.name + ' <' + t.email + '>: ' + t.covers).join('\n') : '')
+        + '\n\nAddresses you may use: ' + allowed.join(', ')
       // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
-      const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + lessons, 1200), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
-      const s = a ? readSort(a, subject) : null
+      const [a, b] = await Promise.all([callModel('gm-desk-sort', SORT_PROMPT, content + extra + lessons, 1600), callModel('gm-desk-audit', AUDIT_PROMPT, content, 200)])
+      const s = a ? readSort(a, subject, allowed) : null
       if (!s) { out.stopped = out.stopped || 'model'; aiStopped = true; out.deferred++; return }
       const set = settle(s.bucket, b ? readAudit(b) : null)
-      const draft = s.draft ? { to: replyTarget(froms, mailbox), cc: [], subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() } : null
-      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo: s.todo, plan: s.plan, private: false }
+      // THE DRAFT CHECK: a second read of the draft against the thread and the facts. No pass (or no check) = no draft.
+      let draft: Item['draft'] = null, held = ''
+      if (s.draft) {
+        const c = await callModel('gm-desk-draftcheck', DRAFT_CHECK_PROMPT, content + extra + '\n\nDRAFT TO CHECK:\n' + s.draft, 300)
+        const chk = c ? readDraftCheck(c) : null
+        if (draftPasses(s.draft, chk)) {
+          const to = s.to.length ? s.to : replyTarget(froms, mailbox)
+          draft = { to, cc: s.cc.filter(x => !to.includes(x)), subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() }
+          out.drafted++
+        } else { held = chk ? (chk.problems[0] || 'it did not pass the check') : 'the check could not run'; out.held++ }
+      }
+      const todo = s.decide || s.todo
+      row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo, plan: held ? (s.plan ? s.plan + '\n' : '') + 'No draft yet: ' + held : s.plan, private: false }
       if (s.due && !(cur && (await jonChose(cur.id, 'due')))) row.due = s.due
       // A draft Jon (or an edit he asked for) already changed is his: a new message updates the summary, not his words.
       if (!cur || !cur.draft || !(await hasEdits(cur.id))) row.draft = draft
-      else if (!force) row.todo = 'New reply since you edited this. ' + s.todo
+      else if (!force) row.todo = 'New reply since you edited this. ' + todo
       if (!force && person) people.add(person)
     }
     if (cur) {
@@ -624,6 +661,18 @@ export async function sortMail(opts: { by: string; days?: number } = { by: 'cron
     out.stopped = s0
   }
   if (page) out.stopped = out.stopped || 'more'
+  // ONE DRAFT PER PERSON (Jon 12-26): of the open drafts to the same person, the newest keeps its draft; the others say
+  // they are covered there. A draft Jon edited is his and is never cleared.
+  try {
+    const { data: od } = await sb.from('gm_desk_items').select('*').eq('status', 'open').eq('private', false).not('draft', 'is', null).limit(300)
+    const rows = ((od || []) as any[]).map(itemFromRow)
+    const byId = new Map(rows.map(r => [r.id, r]))
+    for (const c of coveredDrafts(rows)) {
+      const r = byId.get(c.id), by = byId.get(c.by); if (!r || !by || (await hasEdits(r.id))) continue
+      const u = await sb.from('gm_desk_items').update({ draft: null, todo: 'Covered by your reply on "' + by.title.slice(0, 80) + '".', receipt: [...r.receipt, { at: nowIso(), by: 'Sorter', what: 'draft folded into the reply to the same person' }].slice(-50) }).eq('id', r.id).eq('status', 'open')
+      if (!u.error) out.covered++
+    }
+  } catch { /* a display tidy-up: never fails the run */ }
   // Only move the mark when every thread was read, so a stopped or failed run picks up the rest next time.
   const clean = !out.stopped && out.failed === 0
   const sinceIso = new Date(since * 1000).toISOString()
