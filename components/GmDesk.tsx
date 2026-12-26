@@ -376,7 +376,7 @@ function ChatBox({ onMade }: { onMade: (it: Item, line: string) => void }) {
 
 type DoneLine = { key: string; at: string; title: string; outcome: string; by: string; itemId: string | null; source: 'desk' | 'agent' | 'board' }
 /** Completed: everything finished, newest first, by day. Desk lines can be brought back. */
-function Completed({ onBack }: { onBack: (it: Item) => void }) {
+export function Completed({ onBack }: { onBack: (it: Item) => void }) {
   const [lines, setLines] = useState<DoneLine[] | null>(null)
   const [q, setQ] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -517,7 +517,7 @@ function OwnPane({ item, onChange, onClose, say, onDone }: { item: Item; onChang
 }
 
 /** The desk's own styles, scoped under .gd (from the desk sample). */
-function Style() {
+export function Style() {
   return <style dangerouslySetInnerHTML={{ __html: `
 .gd{--navy:#0A175F;--ink:#171D3A;--soft:#565C78;--sand:#F6F2EA;--sand2:#E9E1D3;--line:#DDD4C3;--red:#A3271F;background:var(--sand);color:var(--ink);font:16px/1.5 Montserrat,Helvetica,Arial,sans-serif;border-radius:16px;overflow:hidden;border:1px solid var(--line)}
 .gd *{box-sizing:border-box;min-width:0}
@@ -649,7 +649,7 @@ function Style() {
 }
 
 /** The simple desk's look (sample simple-v3, Mia 12-24): navy header and tabs, sand page, white cards, 46px targets. */
-function SimpleStyle() {
+export function SimpleStyle() {
   return <style dangerouslySetInnerHTML={{ __html: `
 .gd.gs{border-radius:0;border:0;overflow:visible}
 .gs{--navy:#0A175F;--ink:#171D3A;--soft:#565C78;--sand:#F6F2EA;--sand2:#E9E1D3;--line:#DDD4C3;--edge:#A9A08D;display:flex;flex-direction:column;min-height:calc(100dvh - 120px);background:var(--sand);color:var(--ink);font-size:16px;line-height:1.5}

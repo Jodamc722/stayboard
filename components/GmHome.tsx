@@ -31,7 +31,7 @@ import { KPIS, TABS, RANGES, kpiRows, signals, readout, rangeDates, fmtValue, ty
 import { addDays, bucketWords, dayLabel, prevIndex, trailing, nightsAhead, aheadShare, type Bucket, type Grain, type Num } from '@/lib/gm-series'
 import type { GmHome as GmData } from '@/lib/gm-home'
 import { KpiTable, Fact, Row, LIST, ListingsTable, OnboardTable, Change, TargetMark, chip, fmtDay } from '@/components/GmParts'
-import { GmDesk } from '@/components/GmDesk'
+import { GmBoard } from '@/components/GmBoard'
 import { TrendChart, TrendKey, Spark, Meter, Bar, Split, type TrendPoint } from '@/components/GmCharts'
 
 type Block<T> = { d: T | null; last: T | null; err: string | null; loading: boolean }
@@ -77,7 +77,7 @@ const channelWords = (raw: string): string => { const k = raw.trim().toLowerCase
 type View = 'desk' | 'dashboard' | 'kpis' | 'listings' | 'owners'
 const VIEWS: { key: View; label: string; hint: string }[] = [
   // Jon only (the page passes desk=true for the owner's login; /api/gm/desk checks it again on every call).
-  { key: 'desk', label: 'Desk', hint: 'Your email sorted, drafts to approve, and what your agents are doing' },
+  { key: 'desk', label: 'Desk', hint: 'Your one board: email, your cards and the agent asks, by what is due' },
   { key: 'dashboard', label: 'Dashboard', hint: 'The business at a glance' },
   { key: 'kpis', label: 'All KPIs & targets', hint: 'Every KPI in a table, and where targets are set' },
   { key: 'listings', label: 'Listings', hint: 'New listings and the ones a guest cannot book' },
@@ -410,7 +410,7 @@ export function GmHome({ dateLabel, desk = false }: { dateLabel: string; desk?: 
         ))}
       </div>
 
-      {view === 'desk' ? <GmDesk /> : null}
+      {view === 'desk' ? <GmBoard /> : null}
 
       {/* ============================== DASHBOARD ============================== */}
       {view === 'dashboard' ? (
