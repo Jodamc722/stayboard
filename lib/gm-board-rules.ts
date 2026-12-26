@@ -54,6 +54,7 @@ export type BoardItem = {
   link: string | null
   also: Member[]             // the same thing on the other sources
   updated_at: string
+  hot?: boolean              // a waiting row past its date or with news: shows above the Waiting fold
   kids?: BoardItem[]         // a group row (same person, or time cards, alerts...): the rows inside it
 }
 
@@ -224,6 +225,18 @@ function groups(keys: string[], pairs: [string, string][]): Map<string, string> 
 }
 const PRIMARY: Record<Source, number> = { desk: 0, card: 1, task: 2 }
 
+/** A desk row whose reply is written and has no blanks left: it always shows, archived or not (GM thread 12-26). */
+export function finishedDraft(it: Pick<DeskItem, 'draft' | 'private'>): boolean {
+  return !it.private && !!it.draft && !!str(it.draft.body).trim() && !draftBlanks(str(it.draft.body) + ' ' + str(it.draft.subject)).length
+}
+/** "Nothing to do, wait for a reply": the to-do only says to wait. Such a row is Waiting, never needs-you or worth a look. */
+export const WAIT_TODO = /^\s*(?:nothing (?:to do|for you)(?: (?:yet|now))?[,.;:—-]*\s*)?(?:just\s+)?(?:wait(?:ing)?\b(?: (?:for|on))?|no action (?:needed|required))/i
+export function waitOnly(it: Pick<DeskItem, 'todo' | 'draft' | 'kind'>): boolean {
+  if (it.draft || it.kind === 'bill') return false
+  const t = str(it.todo).trim()
+  return WAIT_TODO.test(t) || /^nothing to do\.?$/i.test(t)
+}
+export const NEWS_HOURS = 24
 /** Open items for the board, one per thing. Desk items that are filed, private-only, worth a look or archived in Gmail
  *  stay off the board (the email strip counts them); open cards and open agent asks always show. */
 export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: number; archived: number; worth: number } } {
@@ -233,10 +246,15 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
   const deskTabOf = new Map<string, string>()
   for (const it of x.desk) {
     if (it.status !== 'open' && it.status !== 'failed') continue
-    const tab = deskTab(it, now, x.mailbox)
-    if (tab === 'worth' || staleAlert(it, now)) { strip.worth++; continue }
+    let tab = deskTab(it, now, x.mailbox)
+    // A row that only says to wait is Waiting, wherever the sorter filed it.
+    if ((tab === 'you' || tab === 'worth') && waitOnly(it)) tab = 'agents'
+    // A finished reply always shows: never folded into worth-a-look or the archived count.
+    const done = finishedDraft(it)
+    if (!done && (tab === 'worth' || staleAlert(it, now))) { strip.worth++; continue }
+    if (done && tab === 'worth') tab = 'you'
     if (tab !== 'you' && tab !== 'agents') continue
-    if (tab === 'you' && isArchivedRow(it)) { strip.archived++; continue }
+    if (tab === 'you' && !done && isArchivedRow(it)) { strip.archived++; continue }
     if (tab === 'you') strip.forYou++
     desk.set(it.id, it); deskTabOf.set(it.id, tab)
   }
@@ -291,6 +309,9 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       }
       item.waitKind = waiting ? (task && taskWaiting ? 'agents' : 'people') : ''
       item.section = sectionOf({ text, due, waiting, touched, created: d.created_at }, today)
+      // News on a waiting row: a reply from them in the last day (not Jon writing last).
+      const lastAt = Date.parse(str(d.last_msg_at))
+      if (waiting && v.why !== 'You wrote last.' && Number.isFinite(lastAt) && now.getTime() - lastAt < NEWS_HOURS * 3600_000) item.hot = true
     } else if (ps === 'card' && card) {
       const acts = cardActs(!!task, str(task?.state), list.some(k => k.startsWith('desk:')))
       const ownerKey = task?.agent && task.agent !== 'jon' ? task.agent : 'jon'
@@ -319,6 +340,7 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       item.section = sectionOf({ text, due: t.due, waiting, touched, created: t.created_at }, today)
     }
     item.overdue = !!item.due && item.due < today && item.section !== 'waiting'
+    if (item.section === 'waiting' && !!item.due && item.due < today) item.hot = true
     items.push(item)
   })
   return { items: sortBoard(groupRows(items, desk, x.mailbox)), strip }
@@ -377,9 +399,26 @@ export function groupRows(items: BoardItem[], desk: Map<string, DeskItem>, mailb
     // Routine folds (time cards, time off, alerts, training) may close in one tap; a person's emails open first.
     const routine = /^.\|g:(Time cards|Time-off requests|Security alerts|Training reminders|Escalation alerts)$/.test(bk)
     const closeAll: Act = { id: 'group_done', label: `Mark all ${kids.length} done`, will: `Closes all ${kids.length} here. Gmail is not touched and nothing is sent.` }
+    // A person's group with a written reply: that reply leads as its own row with its own button; the rest stay
+    // grouped (GM thread 12-26: a group must never hide the one row that matters).
+    const leads = routine ? [] : kids.filter(k => k.draft && (k.main?.id === 'copy_open' || k.main?.id === 'fill_blanks'))
+    if (leads.length) {
+      const rest = kids.filter(k => !leads.includes(k))
+      for (const l of leads) out.push(rest.length ? { ...l, why: l.why + ` · ${rest.length} more from them on the board` } : l)
+      if (rest.length === 1) out.push(rest[0])
+      else if (rest.length > 1) {
+        const t2 = ((first as any)._title as (n: number) => string)(rest.length) || rest[0].title
+        const close2: Act = { ...closeAll, label: `Mark all ${rest.length} done`, will: `Closes all ${rest.length} here. Gmail is not touched and nothing is sent.` }
+        out.push({ ...rest[0], key: 'group:' + bk, title: t2, why: rest.map(k => k.title).slice(0, 3).join(' · ') + (rest.length > 3 ? ` · and ${rest.length - 3} more` : ''),
+          section: rest.map(k => k.section).sort((a, b) => SECTION_ORDER.get(a)! - SECTION_ORDER.get(b)!)[0], due: rest.map(k => k.due).filter(Boolean).sort()[0] || null,
+          overdue: rest.some(k => k.overdue), hot: rest.some(k => k.hot), also: [], draft: null, link: null, main: null, more: [close2],
+          updated_at: rest.map(k => k.updated_at).sort().slice(-1)[0] || rest[0].updated_at, kids: rest })
+      }
+      return
+    }
     out.push({
       ...first, key: 'group:' + bk, title, why: kids.map(k => k.title).slice(0, 3).join(' · ') + (kids.length > 3 ? ` · and ${kids.length - 3} more` : ''),
-      section, due, overdue: kids.some(k => k.overdue), also: [], draft: null, link: null,
+      section, due, overdue: kids.some(k => k.overdue), hot: kids.some(k => k.hot), also: [], draft: null, link: null,
       main: routine ? closeAll : null, more: routine ? [] : [closeAll],
       updated_at: kids.map(k => k.updated_at).sort().slice(-1)[0] || first.updated_at, kids,
     })

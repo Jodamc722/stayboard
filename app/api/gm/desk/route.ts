@@ -63,6 +63,14 @@ export async function POST(req: NextRequest) {
       await logAdmin({ email: who, area: 'gm-desk', action: 'sort', detail: r.ok ? { looked: r.looked, made: r.made, updated: r.updated, failed: r.failed, rechecked: r.rechecked, left: r.left, days: days || null } : { why: r.why } }).catch(() => {})
       return NextResponse.json(r, { status: r.ok ? 200 : 409 })
     }
+    if (act === 'preview') {
+      // Sorts up to 10 named rows again and returns the drafts it would write. Saves nothing to the desk.
+      const ids = (Array.isArray(b?.ids) ? b.ids : []).map((x: unknown) => String(x)).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 10)
+      if (!ids.length) return NextResponse.json({ ok: false, error: 'Name up to 10 desk rows.' }, { status: 400 })
+      const r = await sortMail({ by: who, preview: ids })
+      await logAdmin({ email: who, area: 'gm-desk', action: 'preview', detail: r.ok ? { asked: ids.length, shown: r.preview.length, drafted: r.drafted, held: r.held } : { why: r.why } }).catch(() => {})
+      return NextResponse.json(r, { status: r.ok ? 200 : 409 })
+    }
     if (act === 'new') {
       const r = await newAsk(String(b?.text || ''), 'Jon')
       return r.ok ? NextResponse.json({ ok: true, item: r.item }) : NextResponse.json({ ok: false, error: r.why }, { status: 409 })

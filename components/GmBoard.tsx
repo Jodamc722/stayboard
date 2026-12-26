@@ -131,6 +131,7 @@ export function GmBoard() {
               <span><b>Email</b> · {strip.forYou} need you</span>
               <span className="gb-go">Open</span>
             </button>
+            {strip.archived ? <button type="button" className="gd-text gb-arch" onClick={() => setView('email')}>{strip.archived} archived email{strip.archived === 1 ? '' : 's'} with no reply</button> : null}
             <button type="button" className="gb-filt" aria-expanded={filterOpen} aria-pressed={!!(owner || area)} onClick={() => setFilterOpen(x => !x)}>Filter{owner || area ? ` (${(owner ? 1 : 0) + (area ? 1 : 0)})` : ''}</button>
           </div>
           {filterOpen ? <div className="gb-fil">
@@ -144,10 +145,12 @@ export function GmBoard() {
             if (!list.length) return null
             const rows = (l: BoardItem[]) => <div className="gb-list">{l.map(it => <Row key={it.key} it={it} {...rp} />)}</div>
             if (s.id === 'waiting') {
-              const ag = list.filter(i => i.waitKind !== 'people'), pe = list.filter(i => i.waitKind === 'people')
+              const hot = list.filter(i => i.hot), calm = list.filter(i => !i.hot)
+              const ag = calm.filter(i => i.waitKind !== 'people'), pe = calm.filter(i => i.waitKind === 'people')
               return (
                 <section key={s.id}>
-                  <button type="button" className="gs-fold gb-fold" aria-expanded={waitOpen} onClick={() => setWaitOpen(x => !x)}><span>Waiting on others: {ag.length} with agents, {pe.length} with people</span><span>{waitOpen ? 'Hide' : 'Show'}</span></button>
+                  {hot.length ? <><h3>Waiting, with news or past due <span>{hot.length}</span></h3>{rows(hot)}</> : null}
+                  {calm.length ? <button type="button" className="gs-fold gb-fold" aria-expanded={waitOpen} onClick={() => setWaitOpen(x => !x)}><span>{hot.length ? 'More waiting' : 'Waiting on others'}: {ag.length} with agents, {pe.length} with people</span><span>{waitOpen ? 'Hide' : 'Show'}</span></button> : null}
                   {waitOpen ? <>
                     {ag.length ? <><h4 className="gb-sub">With agents <span>{ag.length}</span></h4>{rows(ag)}</> : null}
                     {pe.length ? <><h4 className="gb-sub">With people <span>{pe.length}</span></h4>{rows(pe)}</> : null}
@@ -312,7 +315,7 @@ function BoardStyle() {
 .gb-on .gb-row{padding-bottom:4px}
 .gb-open{padding:6px 14px 18px;display:flex;flex-direction:column;gap:14px}
 .gb-will{margin:0;color:var(--soft);font-size:14px;line-height:1.4}
-.gb-bar{display:flex;gap:10px;align-items:stretch}.gb-bar .gb-strip{flex:1}
+.gb-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}.gb-arch{order:3;flex-basis:100%;text-align:left;color:var(--soft)}.gb-bar .gb-strip{flex:1}
 .gb .gb-filt{flex:none;border-radius:14px;min-height:56px;border:0;background:#fff;padding:0 16px}
 .gb .gb-filt[aria-pressed=true]{background:var(--navy);color:#fff}
 .gb-blanks{display:flex;flex-direction:column;gap:10px}.gb-blanks label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--soft)}
