@@ -6,10 +6,11 @@
 //   POST {action:'owner', members, owner}       Jon or an agent (agent asks and desk items)
 //   POST {action:'reply', members, text}        Jon's reply to the agent (through the card when there is one)
 //   POST {action:'merge'|'split', a, b}         "Same as" two items, or take that off
+//   POST {action:'use_fresh', members}          the new draft (for their newest reply) replaces Jon's earlier one
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { logAdmin } from '@/lib/activity'
-import { readBoard, doneItem, dueItem, ownerItem, replyItem, mergeItems } from '@/lib/gm-board'
+import { readBoard, doneItem, dueItem, ownerItem, replyItem, mergeItems, freshItem } from '@/lib/gm-board'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
     case 'reply': r = await replyItem(email, members, body.text); break
     case 'merge': r = await mergeItems(body.a, body.b); break
     case 'split': r = await mergeItems(body.a, body.b, true); break
+    case 'use_fresh': r = await freshItem(email, members); break
     default: return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 })
   }
   if (!r.ok) return NextResponse.json(r, { status: r.status || 409 })

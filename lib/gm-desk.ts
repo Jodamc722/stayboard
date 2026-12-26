@@ -499,6 +499,7 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
     let row: Record<string, unknown>
     let closeIt = false
     let factCount = 0, calRead = false
+    let replaced: Item['draft'] = null
     // Once private, always private: a sender later dropping off the list never re-opens an item to the model.
     // Every From line counts, so a private sender anywhere in the thread keeps it from the model.
     if (cur?.private || froms.some(f => isPrivateMail(f, subject, priv))) {
@@ -614,9 +615,22 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
       row = { ...base, kind: s.bill ? 'bill' : 'email', bucket: set.bucket, audit: set.audit, title: s.title, what: (archived ? ARCHIVED_NOTE + ' ' : '') + s.what, todo, plan: s.plan, private: false }
       if (s.due && !(cur && (await jonChose(cur.id, 'due')))) row.due = s.due
       // A draft Jon (or an edit he asked for) already changed is his: a new message updates the summary, not his words.
+      // An existing draft someone edited (GM thread 12-26: the to-do must always describe the draft that is showing):
+      // - a recheck keeps it, and keeps the to-do and plan that went with it;
+      // - a NEW message from them: Jon's own words stay, marked "written before their last reply", with the new draft
+      //   one tap away; a draft Claude rewrote is replaced, and the old one is saved as a version (Undo brings it back).
       if (dry || !cur || !cur.draft || !(await hasEdits(cur.id))) row.draft = draft
-      // Jon's own draft stays, so the to-do is the ask, never "No draft yet".
-      else row.todo = (force ? '' : 'New reply since you edited this. ') + (s.decide || s.todo)
+      // A recheck, or Jon (or a machine) wrote last: nothing new from them, so the edited draft and its to-do stand.
+      else if (force || !reopensOn(from, mailbox)) { row.draft = cur.draft; row.todo = cur.todo; row.plan = cur.plan }
+      else if (await jonTyped(cur.id)) {
+        const { fresh: _f, before: _b, ...mine } = cur.draft
+        row.draft = { ...mine, before: lastAt, ...(draft ? { fresh: { to: draft.to, cc: draft.cc, subject: draft.subject, body: draft.body, at: draft.at } } : {}) }
+        row.todo = 'Written before their last reply. ' + (draft ? 'A new draft answers it: tap "Use the new draft" to swap, or keep yours.' : 'Check your draft against what they said.')
+        row.plan = cur.plan
+      } else {
+        row.draft = draft
+        replaced = cur.draft
+      }
       if (!force && person) people.add(person)
     }
     if (dry) {
@@ -632,8 +646,13 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
       // ...but only when the newest message is from a PERSON: a machine mail or Jon's own reply never reopens it.
       const reopen = !force && reopensOn(from, mailbox) && (cur.status === 'done' || cur.status === 'snoozed' || cur.status === 'ready' || cur.status === 'no' || cur.status === 'given')
       const note = force ? 'checked again against today\'s date' : cur.status === 'ready' ? 'a new reply came in after you approved; approval taken back, check the draft' : 'new message, sorted again'
-      const r = await sb.from('gm_desk_items').update({ ...row, status: closeIt ? 'done' : reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: note }].slice(-50) }).eq('id', cur.id)
+      const r = await sb.from('gm_desk_items').update({ ...row, status: closeIt ? 'done' : reopen ? 'open' : cur.status, receipt: [...cur.receipt, { at: nowIso(), by: 'Sorter', what: replaced ? 'new message: new draft; the earlier one is saved (Undo brings it back)' : note }].slice(-50) }).eq('id', cur.id)
       if (!r.error) out.updated++; else fail(id)
+      // The replaced draft is one Undo away: a version holding the old words and the new.
+      if (!r.error && replaced) {
+        const nd = (row.draft || null) as Item['draft']
+        await sb.from('gm_desk_versions').insert({ item_id: cur.id, by: 'Sorter', changes: [{ field: 'draft.body', before: replaced.body, after: nd?.body || '' }, { field: 'draft.to', before: replaced.to, after: nd?.to || [] }, { field: 'draft.cc', before: replaced.cc, after: nd?.cc || [] }, { field: 'draft.subject', before: replaced.subject, after: nd?.subject || '' }] })
+      }
     } else {
       const r = await sb.from('gm_desk_items').insert({ ...row, status: closeIt ? 'done' : 'open', receipt: [{ at: nowIso(), by: 'Sorter', what: 'sorted' }] })
       if (!r.error) out.made++; else fail(id)
@@ -748,6 +767,23 @@ async function newerMessage(threadId: string, lastMsgAt: string | null): Promise
 async function hasEdits(itemId: string): Promise<boolean> {
   const { data } = await supabaseAdmin().from('gm_desk_versions').select('changes').eq('item_id', itemId).is('undone_at', null).limit(50)
   return ((data || []) as any[]).some(v => (v.changes || []).some((c: any) => str(c.field).startsWith('draft.')))
+}
+/** A draft edit Jon typed himself (not Claude, not the Sorter). */
+async function jonTyped(itemId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin().from('gm_desk_versions').select('by,changes').eq('item_id', itemId).is('undone_at', null).limit(50)
+  return ((data || []) as any[]).some(v => !/^(Claude|Sorter)/.test(str(v.by)) && (v.changes || []).some((c: any) => str(c.field).startsWith('draft.')))
+}
+/** "Use the new draft": the sorter's draft for their newest message replaces Jon's earlier one (saved as a version). */
+export async function useFreshDraft(id: string, by: string): Promise<{ ok: true } | { ok: false; why: string }> {
+  const it = await itemById(id)
+  if (!it || it.private || !it.draft?.fresh) return { ok: false, why: 'There is no new draft on this item.' }
+  const f = it.draft.fresh
+  const next: Item = { ...it, draft: { to: f.to, cc: f.cc, subject: f.subject, body: f.body, at: f.at || nowIso() }, todo: it.todo.replace(/^Written before their last reply\.[^.]*\.\s*/, '') || 'Copy the reply and send it in Gmail.' }
+  const changes: Change[] = [{ field: 'draft.body', before: it.draft.body, after: f.body }, { field: 'draft.to', before: it.draft.to, after: f.to }, { field: 'draft.cc', before: it.draft.cc, after: f.cc }, { field: 'draft.subject', before: it.draft.subject, after: f.subject }]
+  const r = await save(it, next, changes, by)
+  if (!r.ok) return r
+  await supabaseAdmin().from('gm_desk_items').update({ todo: next.todo }).eq('id', id)
+  return { ok: true }
 }
 async function jonChose(itemId: string, field: string): Promise<boolean> {
   const { data } = await supabaseAdmin().from('gm_desk_versions').select('by,changes').eq('item_id', itemId).is('undone_at', null).limit(50)

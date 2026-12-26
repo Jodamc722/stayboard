@@ -3,7 +3,7 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh, setSetting } from './app-settings'
-import { listDesk, deskState, patchItem } from './gm-desk'
+import { listDesk, deskState, patchItem, useFreshDraft } from './gm-desk'
 import { myBoards, setCard } from './boards'
 import { replyToAgent } from './boards-agents'
 import { HANDOFF_AGENTS, handoffAgentName } from './boards-rules'
@@ -61,6 +61,14 @@ export async function doneItem(email: string, members: { source: string; id: str
     } else return { ok: false, error: 'Bad item.', status: 400 }
   }
   return { ok: true }
+}
+
+/** "Use the new draft" on one desk item. Nothing is sent. */
+export async function freshItem(email: string, members: { source: string; id: string }[]): Promise<Res> {
+  const m = members[0]
+  if (members.length !== 1 || m.source !== 'desk' || !UUID.test(str(m.id))) return { ok: false, error: 'Bad item.', status: 400 }
+  const r = await useFreshDraft(m.id, email)
+  return r.ok ? { ok: true } : { ok: false, error: r.why }
 }
 
 /** A new due date on every member that has a date (desk due, card due_on, task due). */

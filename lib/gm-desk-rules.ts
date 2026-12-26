@@ -48,7 +48,11 @@ export const STATUSES = ['open', 'ready', 'snoozed', 'given', 'done', 'no', 'fai
 export type Status = typeof STATUSES[number]
 export const STATUS_LABEL: Record<Status, string> = { open: 'Open', ready: 'Approved, not sent', snoozed: 'Tomorrow', given: 'Others have it', done: 'Done', no: 'Dropped', failed: 'Failed' }
 
-export type Draft = { to: string[]; cc: string[]; subject: string; body: string; at?: string }
+export type Draft = { to: string[]; cc: string[]; subject: string; body: string; at?: string
+  /** Jon's own draft, written before the other side's newest message (that message's time). */
+  before?: string
+  /** The sorter's new draft for that newest message, one tap away ("Use the new draft"). */
+  fresh?: { to: string[]; cc: string[]; subject: string; body: string; at?: string } }
 export type Audit = { bucket: Bucket; what: string; agreed: boolean } | null
 export type Receipt = { at: string; by: string; what: string }
 /** One open question on a tracker. asked_at is when a follow-up was SENT (sending is off, so only drafted_at moves). */
@@ -418,7 +422,17 @@ export function isPrivateMail(from: unknown, subject: unknown, list: PrivateList
     if (s.startsWith('@') ? addrs.some(a => a.endsWith(s) || a.endsWith('.' + s.slice(1))) : (addrs.includes(s) || (!s.includes('@') && f.includes(s)))) return true
   }
   const subj = ' ' + low(subject) + ' '
-  return [...DEFAULT_PRIVATE_WORDS, ...list.words].some(w => w && subj.includes(w))
+  if ([...DEFAULT_PRIVATE_WORDS, ...DEFAULT_LEGAL_WORDS, ...list.words].some(w => w && subj.includes(w))) return true
+  // Legal matters stay private from the first message (GM thread 12-26): a law firm's address, or legal words above.
+  return addrs.some(isLawAddress)
+}
+/** Legal words in a subject: the thread is private (never to the model, never in shared readers or other drafts). */
+export const DEFAULT_LEGAL_WORDS = ['lawsuit', 'litigation', 'subpoena', 'attorney', 'lawyer', 'legal hold', 'legal notice', 'cease and desist', 'demand letter', 'deposition', 'summons', 'notice of claim', 'personal injury', 'small claims', 'settlement agreement', 'counsel', 'court date', 'complaint filed', 'injury claim', 'liability claim']
+/** A law firm's address: a domain part like law / legal / attorneys, or a domain ending in law(group|firm|office…). */
+export function isLawAddress(a: string): boolean {
+  const dom = low(a).split('@')[1] || ''
+  if (!dom) return false
+  return dom.split(/[.-]/).some(p => /^(law|legal|lawyers?|attorneys?|esq|lawgroup|lawfirm|lawoffices?|counsel)$/.test(p)) || /law(group|firm|offices?|yers?|pa|llc|pllc|llp)?\.[a-z]{2,}$/.test(dom)
 }
 
 /** Machine mail (system alerts, app notifications), matched by sender BEFORE any model call. */
@@ -975,7 +989,9 @@ export function itemFromRow(r: any): Item {
   return {
     id: str(r?.id), kind: (KINDS as readonly string[]).includes(str(r?.kind)) ? r.kind : 'email', source_key: str(r?.source_key),
     bucket: isBucket(r?.bucket) ? r.bucket : 'look_into', title: str(r?.title), sender: str(r?.sender), what: str(r?.what), todo: str(r?.todo),
-    plan: str(r?.plan), draft: d ? { to: arr(d.to), cc: arr(d.cc), subject: str(d.subject), body: str(d.body), ...(d.at ? { at: str(d.at) } : {}) } : null,
+    plan: str(r?.plan), draft: d ? { to: arr(d.to), cc: arr(d.cc), subject: str(d.subject), body: str(d.body), ...(d.at ? { at: str(d.at) } : {}),
+      ...(d.before ? { before: str(d.before) } : {}),
+      ...(d.fresh && typeof d.fresh === 'object' && str(d.fresh.body).trim() ? { fresh: { to: arr(d.fresh.to), cc: arr(d.fresh.cc), subject: str(d.fresh.subject), body: str(d.fresh.body), ...(d.fresh.at ? { at: str(d.fresh.at) } : {}) } } : {}) } : null,
     contacts: arr(r?.contacts), owner: r?.owner ? str(r.owner) : null, due: r?.due ? str(r.due).slice(0, 10) : null,
     amount: r?.amount == null ? null : Number(r.amount), reason: str(r?.reason), status: (STATUSES as readonly string[]).includes(str(r?.status)) ? r.status : 'open',
     private: !!r?.private, audit: r?.audit && isBucket(r.audit.bucket) ? { bucket: r.audit.bucket, what: str(r.audit.what), agreed: !!r.audit.agreed } : null,

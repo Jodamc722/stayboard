@@ -31,7 +31,7 @@ export type Area = typeof AREAS[number]
 
 /** One button: its label, what it does (said to Jon before he presses), and the action the page runs. */
 export type Act = { id: ActId; label: string; will: string }
-export type ActId = 'copy_open' | 'fill_blanks' | 'open_gmail' | 'group_done' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply'
+export type ActId = 'use_fresh' | 'copy_open' | 'fill_blanks' | 'open_gmail' | 'group_done' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply'
 
 export type Member = { source: Source; id: string; title: string; link: string | null; updated_at: string }
 export type BoardItem = {
@@ -50,7 +50,7 @@ export type BoardItem = {
   waitKind: 'agents' | 'people' | ''   // Waiting is split: an agent has it, or a person outside does
   main: Act | null
   more: Act[]
-  draft: { to: string[]; subject: string; body: string } | null
+  draft: { to: string[]; subject: string; body: string; before?: string; fresh?: { to: string[]; subject: string; body: string } } | null
   link: string | null
   also: Member[]             // the same thing on the other sources
   updated_at: string
@@ -178,6 +178,8 @@ export function deskActs(it: Pick<DeskItem, 'kind' | 'draft' | 'sender' | 'title
   // A drafted reply: the button that does the work is copying it into Gmail (sending from here is off).
   if (it.kind === 'email' && it.draft && it.link) {
     // A draft with a blank can't be copied yet: fill each blank first (GM thread 12-26; same rule as the desk's Yes).
+    // Jon's draft written before their newest message, with a new one ready: swapping is the main step.
+    if (it.draft.fresh) return { main: { id: 'use_fresh', label: 'Use the new draft', will: 'Puts the new draft, written for their last reply, in place of yours. Yours is saved and Undo brings it back. ' + NOT_SENT }, more: [{ id: 'copy_open', label: 'Copy my draft and open Gmail', will: 'Copies your earlier draft and opens the thread in Gmail. ' + NOT_SENT }, done, later] }
     const n = draftBlanks(it.draft.body + ' ' + it.draft.subject).length
     if (n) return { main: { id: 'fill_blanks', label: `Fill in ${n} blank${n === 1 ? '' : 's'}`, will: 'Fill in each blank above. Copy turns on when none are left. ' + NOT_SENT }, more: [done, later] }
     return { main: { id: 'copy_open', label: 'Copy reply and open Gmail', will: 'Copies the reply and opens the thread in Gmail, where you paste and send it. ' + NOT_SENT }, more: [done, later] }
@@ -305,7 +307,7 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
         key: list[0], source: 'desk', id: d.id, title: boardDeskTitle(deskTitle(d)), why: deskSentence(v.why, d.what) || d.todo, area: areaOf(task?.area || card?.area, d.title, d.kind, d.what + ' ' + d.todo),
         owner: ownerKey, ownerName: ownerKey === 'jon' ? 'Jon' : x.agentName(ownerKey) || ownerKey, due, section: 'week', overdue: false,
         waitingOn: waiting ? (task && taskWaiting ? x.agentName(str(task.agent)) || str(task.agent) : v.why === 'You wrote last.' ? 'them (you wrote last)' : 'others') : '', waitKind: '',
-        main: acts.main, more: acts.more, draft: d.draft ? { to: d.draft.to, subject: d.draft.subject, body: d.draft.body } : null, link: d.link, also, updated_at: touched,
+        main: acts.main, more: acts.more, draft: d.draft ? { to: d.draft.to, subject: d.draft.subject, body: d.draft.body, ...(d.draft.before ? { before: d.draft.before } : {}), ...(d.draft.fresh ? { fresh: { to: d.draft.fresh.to, subject: d.draft.fresh.subject, body: d.draft.fresh.body } } : {}) } : null, link: d.link, also, updated_at: touched,
       }
       item.waitKind = waiting ? (task && taskWaiting ? 'agents' : 'people') : ''
       item.section = sectionOf({ text, due, waiting, touched, created: d.created_at }, today)
