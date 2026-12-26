@@ -13,7 +13,7 @@ const S = (x: Partial<AdScene> & Pick<AdScene, 'kind'>): AdScene => ({ id: 'p' +
 const OLD_COUNT_VO = 'Four hundred and fifty listings across South Florida, and over a million guests hosted.'
 const NEW_COUNT_VO = 'Four hundred and fifty units across South Florida, on more than forty platforms.'
 const NICK = { name: 'Nick Carline', role: 'Business Development · Stay Hospitality', phone: '651.200.8283', email: 'nicholas@stay-hospitality.com', photo: P('nick') }
-const BUILDINGS: [string, string][] = [['elser-pool', 'Elser'], ['arya-pool', 'Arya'], ['amrit-ocean', 'Amrit'], ['salato-dusk', 'Salato'], ['nomad-roof', 'NoMad'], ['botanica-pool', 'The Botanica'], ['eden-coast', 'Eden'], ['capri-pool', 'Capri'], ['17west-bed', '17WEST']]
+const BUILDINGS: [string, string][] = [['elser-pool', 'Elser'], ['arya-pool', 'Arya'], ['amrit-ocean', 'Amrit'], ['salato-dusk', 'Resort Pool'], ['nomad-roof', 'NoMad'], ['botanica-pool', 'The Botanica'], ['eden-coast', 'Eden'], ['capri-pool', 'Capri'], ['17west-bed', '17WEST']]
 const LH_TILES = ['Listing optimization', 'Guest guidebooks', 'Recurring-issue detection', 'Automated tasks', 'Review + message monitoring', 'Guest ID + deposit checks', 'Spanish ⇄ English for the team', 'Smart turnover scheduling']
 const lhgrid = (vo: string) => S({ kind: 'tilegrid', vo, head: 'Light**house**', eyebrow: 'Our own AI · built in-house', items: LH_TILES, photos: [P('nomad-lobby')], dim: 2 })
 const switchScene = (vo: string) => S({ kind: 'curve', vo, head: 'Your rental,\n**run properly.**', sub: 'Switch to Stay', items: ['Priced every day', '40+ platforms', 'A local team'], photos: [P('arya-pool')], dim: 2 })
