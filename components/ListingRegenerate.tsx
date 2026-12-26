@@ -29,7 +29,12 @@ type Step = { key: string; label: string; state: 'wait' | 'run' | 'done' | 'fail
 // failing the step (Jon, 2026-11-06: "says too many requests").
 const j = (url: string, body?: any) => call(url, body)
 
-export function ListingRegenerate({ listingId, name }: { listingId: string; name: string }) {
+export function ListingRegenerate({ listingId, name, compact }: {
+  listingId: string; name: string
+  /** Header-sized (2026-12-18 clean-up): a button beside the listing's other actions that opens this tool in a
+      dialog, instead of a full-width banner that sat between the header and the tabs on every visit. */
+  compact?: boolean
+}) {
   const [open, setOpen] = useState(false)
   const [opts, setOpts] = useState<Opts>({ title: true, sections: true, order: true, captions: true, enhance: true, mirror: false, amenities: true })
   const [steer, setSteer] = useState('')
@@ -208,18 +213,7 @@ export function ListingRegenerate({ listingId, name }: { listingId: string; name
     </label>
   )
 
-  return (
-    <section className="rounded-2xl border border-brand-200 bg-white overflow-hidden">
-      <div className="px-4 py-3 bg-gradient-to-r from-brand-50 to-white flex items-center gap-3 flex-wrap">
-        <div className="min-w-0">
-          <h2 className="text-sm font-bold text-ink inline-flex items-center gap-1.5"><RefreshCw size={15} className="text-brand-600" /> Regenerate listing</h2>
-          <p className="text-[12px] text-muted mt-0.5">Redo the whole listing in one pass — same content, fresh copy, captions and photos. You review everything before it goes live.</p>
-        </div>
-        <button onClick={() => setOpen(o => !o)} className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-ink text-white px-3 py-1.5 text-[12.5px] font-bold">
-          {open ? <X size={13} /> : <RefreshCw size={13} />} {open ? 'Close' : 'Regenerate…'}
-        </button>
-      </div>
-      {open && (
+  const panel = (
         <div className="px-4 py-3 space-y-3">
           <div>
             <p className="text-[10.5px] font-bold uppercase tracking-wider text-muted mb-1.5">Copy</p>
@@ -340,7 +334,45 @@ export function ListingRegenerate({ listingId, name }: { listingId: string; name
             </div>
           )}
         </div>
-      )}
+  )
+
+  if (compact) {
+    return (
+      <>
+        <button onClick={() => setOpen(true)} title="Redo the whole listing in one pass: copy, captions and photos. You review everything before it goes live."
+          className="text-[11.5px] font-semibold rounded-lg border border-line bg-white text-ink px-2.5 py-1.5 hover:bg-app inline-flex items-center gap-1">
+          <RefreshCw size={11} /> Regenerate
+        </button>
+        {open && (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-4 overflow-y-auto" onClick={e => { if (e.target === e.currentTarget && !running && !pushing) setOpen(false) }}>
+            <section role="dialog" aria-label="Regenerate listing" className="w-full max-w-4xl my-8 rounded-2xl bg-white shadow-xl overflow-hidden">
+              <div className="px-4 py-3 border-b border-line flex items-center gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-ink inline-flex items-center gap-1.5"><RefreshCw size={15} className="text-brand-600" /> Regenerate listing</h2>
+                  <p className="text-[12px] text-muted mt-0.5 truncate">{name}. Same facts, fresh copy, captions and photos. Nothing goes live until you push it.</p>
+                </div>
+                <button onClick={() => setOpen(false)} disabled={running || pushing} className="ml-auto rounded-lg p-1.5 text-muted hover:text-ink hover:bg-app disabled:opacity-40" aria-label="Close"><X size={16} /></button>
+              </div>
+              {panel}
+            </section>
+          </div>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <section className="rounded-2xl border border-brand-200 bg-white overflow-hidden">
+      <div className="px-4 py-3 bg-gradient-to-r from-brand-50 to-white flex items-center gap-3 flex-wrap">
+        <div className="min-w-0">
+          <h2 className="text-sm font-bold text-ink inline-flex items-center gap-1.5"><RefreshCw size={15} className="text-brand-600" /> Regenerate listing</h2>
+          <p className="text-[12px] text-muted mt-0.5">Redo the whole listing in one pass — same content, fresh copy, captions and photos. You review everything before it goes live.</p>
+        </div>
+        <button onClick={() => setOpen(o => !o)} className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-ink text-white px-3 py-1.5 text-[12.5px] font-bold">
+          {open ? <X size={13} /> : <RefreshCw size={13} />} {open ? 'Close' : 'Regenerate…'}
+        </button>
+      </div>
+      {open && panel}
     </section>
   )
 }

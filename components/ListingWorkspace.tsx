@@ -48,14 +48,21 @@ export type WorkTab = {
   panel: React.ReactNode
 }
 
+// QUIETER BADGES (Jon, 2026-12-18: "a bit messy and noisy"). Every tab used to carry a filled, coloured chip,
+// so a healthy unit still showed six coloured boxes in a row. Colour now means "needs you": a good score or a
+// neutral count is plain grey text, and only warn / bad get a tint.
 const TONE: Record<string, string> = {
-  good: 'bg-emerald-50 text-emerald-700',
-  warn: 'bg-amber-50 text-amber-700',
-  bad: 'bg-rose-50 text-rose-700',
-  muted: 'bg-app text-muted',
+  good: 'text-muted',
+  warn: 'bg-amber-50 text-amber-800 px-1.5',
+  bad: 'bg-rose-50 text-rose-700 px-1.5',
+  muted: 'text-muted',
 }
 
-export function ListingWorkspace({ tabs, storeKey }: { tabs: WorkTab[]; storeKey: string }) {
+export function ListingWorkspace({ tabs, storeKey, anchors = {} }: {
+  tabs: WorkTab[]; storeKey: string
+  /** Anchors that live inside a tab other than the first, so an old deep link (#settings-panel) still lands. */
+  anchors?: Record<string, string>
+}) {
   const first = tabs[0]?.id || ''
   const [active, setActive] = useState(first)
   const [ready, setReady] = useState(false)
@@ -97,7 +104,7 @@ export function ListingWorkspace({ tabs, storeKey }: { tabs: WorkTab[]; storeKey
       if (h && ids.indexOf(h) >= 0) chosen = h
       // A hash that names an anchor INSIDE a tab (#settings-panel): open the first tab, where those
       // live, and scroll to it once it has rendered.
-      else if (h && /^[a-z][a-z0-9-]*$/i.test(h)) { chosen = first; setTimeout(() => { try { document.getElementById(h)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) } catch { /* no-op */ } }, 400) }
+      else if (h && /^[a-z][a-z0-9-]*$/i.test(h)) { chosen = anchors[h] && ids.indexOf(anchors[h]) >= 0 ? anchors[h] : first; setTimeout(() => { try { document.getElementById(h)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) } catch { /* no-op */ } }, 400) }
       else {
         const v = window.localStorage.getItem(storeKey)
         if (v && ids.indexOf(v) >= 0) chosen = v
@@ -110,6 +117,7 @@ export function ListingWorkspace({ tabs, storeKey }: { tabs: WorkTab[]; storeKey
       try {
         const h = window.location.hash.replace('#', '')
         if (h && ids.indexOf(h) >= 0) setActive(h)
+        else if (h && anchors[h] && ids.indexOf(anchors[h]) >= 0) { setActive(anchors[h]); setTimeout(() => document.getElementById(h)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300) }
         else if (h) { const el = document.getElementById(h); if (el) { setActive(first); setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100) } }
       } catch { /* no-op */ }
     }
@@ -133,7 +141,7 @@ export function ListingWorkspace({ tabs, storeKey }: { tabs: WorkTab[]; storeKey
                 + (on ? 'font-bold text-ink border-brand-600' : 'font-semibold text-muted border-transparent hover:text-ink')}>
               {t.label}
               {t.badge && (
-                <span className={'text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums leading-none ' + (TONE[t.tone || 'muted'] || TONE.muted)}>
+                <span className={'text-[11px] font-semibold py-0.5 rounded tabular-nums leading-none ' + (TONE[t.tone || 'muted'] || TONE.muted)}>
                   {t.badge}
                 </span>
               )}
