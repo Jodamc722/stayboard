@@ -12,7 +12,10 @@ name: Audit
 on:
   push:
     branches: [main]
+  # Draft pull requests skip both jobs (they report as skipped); marking a PR ready runs them.
+  # This keeps Actions minutes low enough for a private repo on a personal account.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     # 06:20 and 18:20 America/New_York (UTC-4 in summer). GitHub cron is UTC.
     - cron: '20 10 * * *'
@@ -27,6 +30,7 @@ jobs:
   # The gate. A red here means main is broken — this is the check that must never be skipped.
   build:
     name: Type-check and build
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -52,6 +56,7 @@ jobs:
   # requests are not slowed down by 20 network round trips.
   audit:
     name: Self-audit
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
