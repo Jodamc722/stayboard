@@ -11,7 +11,7 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh } from './app-settings'
-import { maskSecrets } from './gm-desk-rules'
+import { maskSecrets, isMachineMail, addressesIn } from './gm-desk-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const low = (v: unknown) => str(v).trim().toLowerCase()
@@ -33,7 +33,7 @@ export function codesIn(text: string): string[] {
 
 export async function gatherFacts(x: { contacts: string[]; text: string; mailbox: string; skipItem?: string }): Promise<{ facts: string; team: TeamEntry[] }> {
   const sb = supabaseAdmin()
-  const people = Array.from(new Set(x.contacts.map(low).filter(a => a && a !== low(x.mailbox) && !a.endsWith('@stay-hospitality.com')))).slice(0, 10)
+  const people = Array.from(new Set(x.contacts.flatMap(c => addressesIn(c)).map(low).filter(a => a && a !== low(x.mailbox) && !a.endsWith('@stay-hospitality.com') && !isMachineMail(a)))).slice(0, 10)
   const lines: string[] = []
   const add = (l: string) => { if (lines.length < MAX_LINES) lines.push('F' + (lines.length + 1) + ': ' + maskSecrets(l.replace(/\s+/g, ' ').trim()).slice(0, 300)) }
   const listingIds = new Set<string>()
