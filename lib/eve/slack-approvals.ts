@@ -25,6 +25,7 @@ import { bustDay } from '@/lib/bust'
 import { getAgentSettings, executeProposal, rejectProposal, tierOf, mayApprove, personRuleOf } from './agent-mode'
 import { getApprovalsChannel } from './approvals'
 import { EVE_CHANNELS } from '@/lib/slack-rules'
+import { approvalsText, deskText, sayAsk } from './teammate-voice'
 
 const SPEND_POSTS_KEY = 'slack_spend_posts'
 type SpendPost = { id: string; channel: string; at: string; title?: string }
@@ -98,6 +99,32 @@ async function canDecide(email: string | null, rows: any[]): Promise<{ ok: boole
  *     said" and its asks aged out unseen. Each post now passes its item lines as `sayText`.
  * `force` (a person pressing run) skips the slot check, never the gate.
  */
+/**
+ * The waiting asks and drafts that no longer need anybody, by id. `write` closes the settled ones with the reason (a
+ * preview only reads). One that couldn't be checked is in the set too, but stays open for the next slot.
+ */
+async function settledAsks(rows: any[], write: boolean): Promise<Set<string>> {
+  const out = new Set<string>()
+  if (!rows.length) return out
+  const { checkAsk, checkGuest } = await import('./still-open')
+  const one = async (r: any) => {
+    let go = 'post', why = ''
+    try {
+      if (r.kind === 'guest_draft') {
+        const g = await checkGuest(String(r.payload?.conversationId), String(r.created_at))
+        if (g.state !== 'open') { go = 'drop'; why = g.state === 'settled' ? 'the guest said it is sorted' : 'someone already answered the guest' }
+      } else { const v = await checkAsk(r.payload, String(r.created_at)); go = v.go; why = v.why }
+    } catch { go = 'unread' }
+    if (go === 'post') return
+    out.add(String(r.id))
+    if (go === 'drop' && write) { try { await supabaseAdmin().from('eve_actions').update({ status: 'expired', decided_by: 'checked live', decided_at: new Date().toISOString(), payload: { ...r.payload, slack_pending: false, settled: why } }).eq('id', r.id).eq('status', 'proposed') } catch { /* it is left off this list either way */ } }
+  }
+  // Six at a time: each is a live read, and the run has other work after this.
+  const todo = rows.slice(0, 40)
+  for (let k = 0; k < todo.length; k += 6) await Promise.all(todo.slice(k, k + 6).map(one))
+  return out
+}
+
 export const DIGEST_MAX = 10
 export const DIGEST_KEY = 'eve_approvals_digest'
 const DIGEST_STATE_KEY = 'eve_approvals_digest_state'
@@ -129,7 +156,13 @@ export async function flushApprovalDigest(opts: { preview?: boolean; force?: boo
   const db = supabaseAdmin()
   const since = new Date(Date.now() - 3 * 86400_000).toISOString()
   const { data } = await db.from('eve_actions').select('id,kind,payload,status,created_at').in('kind', ['ask', 'guest_draft']).eq('status', 'proposed').gte('created_at', since).order('created_at', { ascending: true }).limit(300)
-  const all = ((data as any[]) || [])
+  let all = ((data as any[]) || [])
+  // CHECKED AGAIN BEFORE ANYONE IS ASKED (Jon 12-27). These were proposed up to a day ago and wait for a slot, so of ten
+  // checked in December, seven asked for something already done: the clean had a name, the task was closed, we had
+  // answered the guest. Each one is read live now. What is settled is closed with the reason and never listed; what
+  // can't be read waits for the next slot.
+  const stale = await settledAsks(all.filter(r => r.payload?.slack_pending === true && !r.payload?.slack_ts), !opts.preview)
+  all = all.filter(r => !stale.has(String(r.id)))
   const rows = all.filter(r => r.kind === 'ask' && r.payload?.type === 'action')
   // Panel-only watches never reach Slack, including any queued before they were made panel-only.
   const { PANEL_ONLY_WATCHES } = await import('./agent-mode')
@@ -150,7 +183,7 @@ export async function flushApprovalDigest(opts: { preview?: boolean; force?: boo
     const pl = r.payload || {}
     const why = String(pl.why || '').replace(/\s+/g, ' ').slice(0, 140)
     const usd = Number(pl.usd) || 0
-    return `*${i + 1}.* ${String(pl.summary || '').replace(/\s+/g, ' ').slice(0, 220)}${usd ? ` · ${money(usd)}` : ''}${why ? `\n      _${why}_` : ''}`
+    return `*${i + 1}.* ${sayAsk(String(pl.summary || '')).slice(0, 220)}${usd ? ` · ${money(usd)}` : ''}${why ? `\n      _${why}_` : ''}`
   }
   const previews: string[] = []
   const held: string[] = []
@@ -168,13 +201,7 @@ export async function flushApprovalDigest(opts: { preview?: boolean; force?: boo
     if (!ch) error = 'no Slack approvals channel'
     else {
       const list = ownerRows.slice(0, DIGEST_MAX)
-      const one = list.length === 1
-      const text = [
-        `🤖 *Eve wants to (${list.length})* — ${one ? 'reply *yes* or *no* in this thread.' : 'reply in this thread: \`1 yes\` · \`2 no\` · \`1 3 yes\` · \`all yes\`.'}`,
-        list.map(line).join('\n'),
-        ownerRows.length > list.length ? `_…${ownerRows.length - list.length} more in the next list._` : '',
-        upkeep ? `_${upkeep} preventative upkeep task${upkeep === 1 ? '' : 's'} waiting on <${base}/upkeep|the Upkeep page> — not listed here._` : '',
-      ].filter(Boolean).join('\n')
+      const text = approvalsText({ lines: list.map(line), more: ownerRows.length - list.length, upkeep, upkeepUrl: `${base}/upkeep` })
       if (opts.preview) previews.push(text)
       else {
         const r = await gatedPost({ channel: ch.id, text, sayText: list.map(x => `${x.id} ${String(x.payload?.summary || '')}`).join(' '), by: 'cron:approvals-digest', summary: `approvals digest in the approvals room (${list.length})` })
@@ -196,15 +223,7 @@ export async function flushApprovalDigest(opts: { preview?: boolean; force?: boo
       return `*${i + 1}.* ${who}${why ? ` — _${why}_` : ''}\n      “${String(pl.draft || '').replace(/\s+/g, ' ').slice(0, 320)}${String(pl.draft || '').length > 320 ? '…' : ''}”\n      <${base}/messages/${encodeURIComponent(String(pl.conversationId))}|open the thread to edit>`
     }
     const total = asks.length + dList.length
-    const one = total === 1
-    const text = [
-      `🛎️ *For the desk (${total})* — anyone on the team: ${one ? (asks.length ? 'reply *yes* or *no* in this thread.' : 'reply *send* here and it goes to the guest as you; *no* drops it.') : 'reply in this thread with \`1 yes\` · \`2 no\` · \`3 send\` · \`all yes\`; a draft goes to the guest as you.'}`,
-      asks.length ? `*Eve can do these (${asks.length})*\n${asks.map(line).join('\n')}` : '',
-      deskRows.length > asks.length ? `_…${deskRows.length - asks.length} more in the next list._` : '',
-      dList.length ? `*Replies drafted, waiting to be sent (${dList.length})* — to change the wording, open the thread.\n${dList.map((r, i) => dline(r, asks.length + i)).join('\n')}` : '',
-      drafts.length > dList.length ? `_…${drafts.length - dList.length} more waiting on /messages._` : '',
-      asks.length ? `_No money and no door codes here — those still go to Jon._` : '',
-    ].filter(Boolean).join('\n')
+    const text = deskText({ asks: asks.map(line), drafts: dList.map((r, i) => dline(r, asks.length + i)), more: deskRows.length - asks.length + drafts.length - dList.length })
     if (opts.preview) previews.push(text)
     else {
       const r = await gatedPost({ channel: EVE_CHANNELS.ccsJon, text, sayText: [...asks, ...dList].map(x => `${x.id} ${String(x.payload?.summary || x.payload?.guest || '')}`).join(' '), by: 'cron:approvals-digest', summary: `desk list in #vr-customercareteam (${asks.length} asks, ${dList.length} drafts)` })

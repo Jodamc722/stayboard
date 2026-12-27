@@ -228,37 +228,42 @@ export function watchLines(items: WatchItem[]): WatchLine[] {
   return out
 }
 
-export function lineText(L: WatchLine, isNew: boolean): string {
-  const arrives = L.bucket === 'in_house' ? 'in the unit now' : L.bucket === 'today' ? 'arrives today' : 'arrives ' + dayOf(L.firstIn) + (L.lastIn !== L.firstIn ? ' to ' + dayOf(L.lastIn) : '')
-  const bits = [esc(shortGuest(L.guest)), channelWord(L.source), arrives, '*' + money(L.balance) + ' owed*']
-  bits.push(L.due.state === 'overdue' ? (L.bucket === 'in_house' || L.bucket === 'today' ? 'collect now' : lateWord(L.due.hoursLate)) : 'collect by ' + whenET(L.due.deadline))
-  if (L.due.why === 'the payment failed') bits.push('payment failed')
-  if (/^(contacted|promised|disputed)$/i.test(L.tracking)) bits.push(L.tracking.toLowerCase())
-  if (isNew) bits.push('*new*')
-  return '• *' + esc(L.unit) + '* · ' + bits.join(' · ')
+const NUM = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
+const many = (n: number): string => NUM[n] || String(n)
+/** One guest, the way a person would say it. `name` says a unit the way the team does (lib/eve/teammate-voice sayUnit): "• *Eden 1101*: Maria G. (Vrbo) owes $412, arrives Dec 20, 3 days late." */
+export function lineText(L: WatchLine, isNew: boolean, name: (unit: string) => string = u => u): string {
+  const arrives = L.bucket === 'in_house' ? 'and is in the unit now' : L.bucket === 'today' ? 'arrives today' : 'arrives ' + dayOf(L.firstIn) + (L.lastIn !== L.firstIn ? ' to ' + dayOf(L.lastIn) : '')
+  const bits = [esc(shortGuest(L.guest)) + ' (' + channelWord(L.source) + ') owes *' + money(L.balance) + '*', arrives]
+  if (L.due.state !== 'overdue') bits.push('to collect by ' + whenET(L.due.deadline))
+  else if (L.bucket !== 'in_house' && L.bucket !== 'today') bits.push(lateWord(L.due.hoursLate))
+  if (L.due.why === 'the payment failed') bits.push('the payment failed')
+  if (/^(contacted|promised|disputed)$/i.test(L.tracking)) bits.push(({ contacted: 'already contacted', promised: 'promised to pay', disputed: 'disputes it' } as Record<string, string>)[L.tracking.toLowerCase()])
+  return '• *' + esc(name(L.unit)) + '*: ' + bits.join(', ').replace(', and is', ' and is') + '.' + (isNew ? ' New today.' : '')
 }
 
 /**
  * The message. `tags` is the line of mentions it ends with (the CCS group and Bernadette); it is on
  * every message, because every one of them is a request to collect.
  */
-export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, appUrl: string, tags = '', held: WatchLine[] = [], later: { count: number; until: string } = { count: 0, until: '' }): { body: string; summary: string } {
+export function watchMessage(items: WatchItem[], d: { fresh: string[]; crossed: string[] }, appUrl: string, tags = '', held: WatchLine[] = [], later: { count: number; until: string } = { count: 0, until: '' }, name: (unit: string) => string = u => u): { body: string; summary: string } {
   const over = items.filter(i => i.due.state === 'overdue').length, soon = items.length - over
   const changed = new Set(d.fresh.concat(d.crossed)), fresh = new Set(d.fresh)
   const counts = [over ? over + ' overdue' : '', soon ? soon + ' to collect within ' + COLLECT_HOURS + ' hours' : ''].filter(Boolean).join(', ')
-  const head = ':credit_card: *Unpaid reservation' + (items.length === 1 ? '' : 's') + ': ' + counts + '*'
+  const total = items.reduce((a, i) => a + i.balance, 0)
+  const now = items.filter(i => i.bucket === 'in_house' || i.bucket === 'today').length
+  const n = items.length
+  // The first line is the news: how many, how much, and how many are at the door.
+  const head = many(n) + (n === 1 ? ' reservation still has' : ' reservations still have') + ' a balance, ' + money(total) + ' in all.'
+    + (now ? ' ' + (now === n ? (n === 1 ? 'The guest is here or arrives today.' : 'All of them are here or arrive today.') : many(now) + (now === 1 ? ' is here or arrives today.' : ' are here or arrive today.')) : '')
   // What changed leads, so the reason for the message is its first line.
   const has = (L: WatchLine, set: Set<string>) => L.ids.some(id => set.has(id))
   const all = watchLines(items)
   const sorted = all.slice().sort((a, b) => Number(has(b, changed)) - Number(has(a, changed)))
-  const lines = sorted.slice(0, MAX_LINES).map(L => lineText(L, has(L, fresh) && d.fresh.length < items.length))
+  const lines = sorted.slice(0, MAX_LINES).map(L => lineText(L, has(L, fresh) && d.fresh.length < items.length, name))
   if (sorted.length > MAX_LINES) lines.push('…and ' + (sorted.length - MAX_LINES) + ' more on the Unpaid page')
-  const total = items.reduce((a, i) => a + i.balance, 0)
   const body = [head, ...lines,
-    money(total) + ' owed in all. Collect each within ' + COLLECT_HOURS + ' hours, and mark it on the Unpaid page when the guest has been contacted or has paid.',
-    held.length ? (held.length === 1 ? '1 group block' : held.length + ' group blocks') + ' (' + held.map(L => esc(L.unit)).join('; ') + ') listed Mondays.' : '',
-    later.count > 0 && later.until ? (later.count === 1 ? '1 more unpaid reservation arrives' : later.count + ' more unpaid reservations arrive') + ' after ' + dayOf(later.until) + '. They are on the Unpaid page.' : '',
-    '<' + appUrl + '/reservations/unpaid|Open Unpaid>',
-    tags].filter(Boolean).join('\n')
+    held.length ? (held.length === 1 ? 'One group block' : many(held.length) + ' group blocks') + ' (' + held.map(L => esc(name(L.unit))).join('; ') + ') I only list on Mondays.' : '',
+    later.count > 0 && later.until ? (later.count === 1 ? '1 more unpaid reservation arrives' : later.count + ' more unpaid reservations arrive') + ' after ' + dayOf(later.until) + '.' : '',
+    (tags ? tags + ' can' : 'Can') + ' you collect ' + (n === 1 ? 'it' : 'these') + ' and mark ' + (n === 1 ? 'it' : 'each one') + ' on <' + appUrl + '/reservations/unpaid|the Unpaid page>?'].filter(Boolean).join('\n')
   return { body, summary: items.length + ' unpaid reservation' + (items.length === 1 ? '' : 's') + ': ' + counts }
 }

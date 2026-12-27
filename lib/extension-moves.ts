@@ -10,7 +10,8 @@ import { getSlackRules, groupForBuilding, channelFor } from './slack-rules'
 import { draft } from './slack-queue'
 import { rollupBuilding } from './optimize-score'
 import { recordRun } from './automation-runs'
-import { EXT_KEY, cleanExtState, findExtensionMoves, nextExtState, extensionMessage, type ExtTask, type ExtFlag } from './extension-moves-rules'
+import { extensionText } from './eve/teammate-voice'
+import { EXT_KEY, cleanExtState, findExtensionMoves, nextExtState, shortDay, type ExtTask, type ExtFlag } from './extension-moves-rules'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const ymd = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)
@@ -60,7 +61,7 @@ export async function runExtensionMoves(opts: { dry?: boolean } = {}): Promise<{
         const unit = l ? (str(l.nickname) || str(l.title)) : t.name
         const building = l ? rollupBuilding(l.building, unit) : null
         const ch = channelFor(rules, groupForBuilding(rules, building), 'housekeeping')
-        if (ch) await draft({ eventKey: 'extension_move', groupKey: 'ext-move:' + t.id + ':' + t.date, building, channelId: ch, body: extensionMessage(f, unit), summary: 'Moved clean (extension): ' + unit + ' ' + m.from + ' → ' + t.date, itemCount: 1 }, rules).catch(() => null)
+        if (ch) await draft({ eventKey: 'extension_move', groupKey: 'ext-move:' + t.id + ':' + t.date, building, channelId: ch, body: extensionText({ unit, from: shortDay(f.from), to: shortDay(f.to), cleaners: f.cleaners, removed: f.removed }), summary: 'Moved clean (extension): ' + unit + ' ' + m.from + ' → ' + t.date, itemCount: 1 }, rules).catch(() => null)
       }
     }
     if (!opts.dry) await setSetting(EXT_KEY, nextExtState(tasks, state, flags, nowIso), 'extension-moves')

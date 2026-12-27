@@ -66,6 +66,7 @@ export type BehindRow = {
   checkOutTime: string | null   // when the guest was due to leave
   arrivingAt: string | null     // when the next guest arrives TODAY, else null
   assignee: string | null
+  refId?: string | null         // the Guesty listing, so the clean can be checked live before anybody is told (12-27)
 }
 export type Behind = {
   notStarted: number            // past checkout + grace, nobody has started
@@ -159,7 +160,7 @@ export async function loadBehind(): Promise<Behind & { date: string; nowMin: num
     if (UNTRACKED_RE.test(unit)) continue
     const ppl = Array.isArray(t.assignees) ? t.assignees : []
     rows.push({
-      taskId: String(t.id), unit,
+      taskId: String(t.id), unit, refId: t.reference_property_id ? String(t.reference_property_id) : null,
       checkOutTime: li ? li.checkOut : null,
       arrivingAt: arriving[String(t.reference_property_id)] ? ((li && li.checkIn) || '4:00 PM') : null,
       assignee: ppl.map((p: any) => p && p.name).filter(Boolean).slice(0, 3).join(' + ') || null,   // the whole crew (Jon 12-15)
