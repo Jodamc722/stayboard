@@ -869,7 +869,9 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     // Captions: the same picture object, only its caption replaced (every other key as Guesty returned it).
     const pictures = plan.order.map(id => { const p = byId.get(id); return p && newCap.has(id) ? { ...p, caption: newCap.get(id) } : p })
     if (pictures.length !== live.raw.length - rm.removed.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
-    const removedOut = rm.removed.length ? { removed: rm.removed, countAfter: rm.left.length } : {}
+    // Each removed photo keeps its original URL and full caption in the result, so a wrong removal can be put back by hand (Vic).
+    const rawById = new Map(live.raw.map((p: any) => [String(p._id || p.id || ''), p]))
+    const removedOut = rm.removed.length ? { removed: rm.removed.map(r => { const p: any = rawById.get(r.id) || {}; return { n: r.n, id: r.id, caption: String(p.caption || ''), original: String(p.original || p.large || p.thumbnail || '') } }), countAfter: rm.left.length } : {}
     if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}), ...removedOut } }
     // A photo added or removed in Guesty since the read would be lost by the PUT: read the ids again right before it (Vic).
     const again = await read()
