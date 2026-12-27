@@ -25,7 +25,7 @@ const MAX_CHARS = 3500
 
 const nameFromAddr = (a: unknown) => str(a).split('@')[0].split(/[._-]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
 
-export async function gatherFacts(x: { contacts: string[]; text: string; mailbox: string; skipItem?: string }): Promise<{ facts: string; team: TeamEntry[]; calendar: string }> {
+export async function gatherFacts(x: { contacts: string[]; text: string; mailbox: string; skipItem?: string; skipIds?: Set<string> }): Promise<{ facts: string; team: TeamEntry[]; calendar: string }> {
   const sb = supabaseAdmin()
   const people = Array.from(new Set(x.contacts.flatMap(c => addressesIn(c)).map(low).filter(a => a && a !== low(x.mailbox) && !a.endsWith('@stay-hospitality.com') && !isMachineMail(a)))).slice(0, 10)
   const lines: string[] = []
@@ -77,7 +77,7 @@ export async function gatherFacts(x: { contacts: string[]; text: string; mailbox
     if (people.length) {
       // Other open desk items with the same person, so one reply can cover them all. Never a private row.
       const { data } = await sb.from('gm_desk_items').select('id,title,todo,contacts').eq('status', 'open').eq('private', false).overlaps('contacts', people).limit(6)
-      for (const d of (data || []) as any[]) if (str(d.id) !== x.skipItem) add(`Also open on Jon's desk with this person: "${str(d.title)}". To do: ${str(d.todo)} (gm_desk_items).`)
+      for (const d of (data || []) as any[]) if (str(d.id) !== x.skipItem && !x.skipIds?.has(str(d.id))) add(`Also open on Jon's desk with this person: "${str(d.title)}". To do: ${str(d.todo)} (gm_desk_items).`)
     }
   } catch { /* facts are a help, not a gate: a failed read drafts with what it has */ }
   // Jon's calendar, free/busy only: read when the thread talks about a day or a time, so a draft never offers a time he

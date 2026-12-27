@@ -92,6 +92,7 @@ export function GmBoard() {
       return
     }
     if (a.id === 'open_gmail') { if (it.link) window.open(it.link, '_blank', 'noopener,noreferrer'); return }
+    if (a.id === 'use_fresh') { if (await post({ action: 'use_fresh', members: membersOf(it) })) { say('The new draft is in place. Yours is saved: Undo on the item brings it back. Nothing was sent.'); load() } return }
     if (a.id === 'group_done') {
       // The server takes at most 6 members a call: close the group's rows one row at a time.
       for (const k of it.kids || []) { if (!(await post({ action: 'done', members: membersOf(k) }))) { load(); return } }
@@ -221,6 +222,7 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
       </button>
       {on ? <div className="gb-open">
         {it.why ? <p>{it.why}</p> : null}
+        {it.draft?.before ? <p className="gb-stale">Written before their last reply{it.draft.fresh ? '. A new draft for it is ready.' : '.'}</p> : null}
         {it.draft ? <div className="gs-paper"><div className="gs-to"><span>To</span> {it.draft.to.join(', ') || 'nobody yet'}</div><p className="gb-draft">{filled ?? it.draft.body}</p></div> : null}
         {blanks.length ? <div className="gb-blanks">{blanks.map(b => <label key={b}><span>{b.slice(1, -1).replace(/^Jon:\s*/i, '')}</span><input type="text" value={answers[b] || ''} onChange={e => setAnswers(x => ({ ...x, [b]: e.target.value }))} /></label>)}</div> : null}
         {replying ? <div className="gs-paper"><textarea className="gs-ta" autoFocus aria-label="Your reply to the agent" value={reply} onChange={e => setReply(e.target.value)} placeholder="What should the agent do?" /></div> : null}
@@ -315,7 +317,7 @@ function BoardStyle() {
 .gb-on .gb-row{padding-bottom:4px}
 .gb-open{padding:6px 14px 18px;display:flex;flex-direction:column;gap:14px}
 .gb-will{margin:0;color:var(--soft);font-size:14px;line-height:1.4}
-.gb-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}.gb-arch{order:3;flex-basis:100%;text-align:left;color:var(--soft)}.gb-bar .gb-strip{flex:1}
+.gb-stale{margin:0 0 6px;font-size:13px;color:var(--navy,#0A175F);font-weight:600}.gb-bar{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}.gb-arch{order:3;flex-basis:100%;text-align:left;color:var(--soft)}.gb-bar .gb-strip{flex:1}
 .gb .gb-filt{flex:none;border-radius:14px;min-height:56px;border:0;background:#fff;padding:0 16px}
 .gb .gb-filt[aria-pressed=true]{background:var(--navy);color:#fff}
 .gb-blanks{display:flex;flex-direction:column;gap:10px}.gb-blanks label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--soft)}
