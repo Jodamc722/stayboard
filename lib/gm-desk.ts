@@ -759,7 +759,7 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
     const rows = ((or || []) as any[]).map(itemFromRow).filter(r => !legal.has(r.id))
     const byId = new Map(rows.map(r => [r.id, r]))
     for (const f of foldSame(rows, mailbox)) {
-      const r = byId.get(f.id), by = byId.get(f.by); if (!r || !by || (await hasEdits(r.id))) continue
+      const r = byId.get(f.id), by = byId.get(f.by); if (!r || !by || (await jonTouched(r.id))) continue
       const why = 'Same as the newer email "' + by.title.slice(0, 80) + '".'
       const u = await sb.from('gm_desk_items').update({ status: 'done', reason: why, receipt: [...r.receipt, { at: nowIso(), by: 'Sorter', what: 'closed: ' + why }].slice(-50) }).eq('id', r.id).eq('updated_at', r.updated_at).select('id')
       if (!u.error && (u.data || []).length) {
@@ -834,6 +834,12 @@ async function legalSet(): Promise<Set<string> | null> {
 async function maybeLegal(id: string): Promise<boolean> {
   const l = await legalSet()
   return !l || l.has(id)
+}
+/** Any change by a person (not Claude, not the Sorter): due, owner, title, draft. Such a row is never folded. */
+async function jonTouched(itemId: string): Promise<boolean> {
+  const { data, error } = await supabaseAdmin().from('gm_desk_versions').select('by').eq('item_id', itemId).is('undone_at', null).limit(50)
+  if (error) return true
+  return ((data || []) as any[]).some(v => !/^(Claude|Sorter)/.test(str(v.by)))
 }
 /** A draft edit Jon typed himself (not Claude, not the Sorter). */
 async function jonTyped(itemId: string): Promise<boolean> {

@@ -968,7 +968,7 @@ export function readDraftCheck(text: unknown): { ok: boolean; problems: string[]
   const j = parseJson(text)
   if (!j || typeof j.ok !== 'boolean') return null
   const problems = (Array.isArray(j.problems) ? j.problems : []).map((x: unknown) => maskSecrets(str(x).replace(/\s+/g, ' ').trim()).slice(0, 200)).filter(Boolean).slice(0, 3)
-  return { ok: j.ok, problems, fixed: j.ok ? '' : str(j.fixed).trim().slice(0, 4000) }
+  return { ok: j.ok, problems, fixed: j.ok ? '' : maskSecrets(str(j.fixed).trim()).slice(0, 4000) }
 }
 /** Whole sentences only, up to max characters: a to-do never ends mid-sentence (GM thread 12-27). */
 export function wholeSentences(text: unknown, max: number): string {
@@ -987,11 +987,14 @@ export function heldLine(check: { ok: boolean } | null, ask: string): string {
 }
 /** "Tomorrow" in a saved draft goes stale overnight: drafts name the weekday and date instead. */
 export const RELDAY_RE = /\b(today|tomorrow|tonight|this (?:morning|afternoon|evening))\b/i
-/** The checker's fix may only take words out of the draft it fixed (each of its sentences is already in it). */
+/** The checker's fix may only drop whole sentences from the draft it fixed: every sentence of the fix equals a sentence
+ *  of the draft, and at least one is gone. A cut inside a sentence ("refund you only if…" → "refund you") is refused. */
 export function removalOnly(before: string, after: string): boolean {
-  const n = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').trim()
-  const b = n(before), parts = (after.match(/[^.!?\n]+[.!?]*/g) || []).map(n).filter(p => p.length > 1)
-  return !!parts.length && n(after).length < b.length && parts.every(p => b.includes(p.replace(/[.!?]+$/, '')))
+  const sents = (x: string) => (x.match(/[^.!?\n]+[.!?]*/g) || []).map(p => p.toLowerCase().replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '')).filter(p => p.length > 1)
+  const b = sents(before), a = sents(after)
+  const pool = [...b]
+  for (const s of a) { const i = pool.indexOf(s); if (i < 0) return false; pool.splice(i, 1) }
+  return a.length > 0 && a.length < b.length
 }
 /** Day-and-time slots a draft offers ("Monday 9:30 AM", "Dec 28 4:00 PM"), so other drafts never offer them again. */
 export function offeredSlots(body: unknown): string[] {
