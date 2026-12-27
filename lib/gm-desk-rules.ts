@@ -831,6 +831,8 @@ export function needsRecheck(it: Pick<Item, 'status' | 'private' | 'kind' | 'dra
   // At most once an hour per item, so a row that keeps naming a passed time can't loop.
   const hourOld = now.getTime() - Date.parse(it.updated_at || '') > 3600_000
   if (hourOld && (draftTimePassed(it.draft?.body, written, now) || draftTimePassed(it.title + '. ' + it.todo, it.updated_at, now))) return true
+  // "Tomorrow" in a draft written on an earlier day no longer means what it said (GM thread 12-27).
+  if (hourOld && it.draft && RELDAY_RE.test(it.draft.body) && ymdET(new Date(written || 0)) < today) return true
   if (!it.draft && !it.due) return false
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(it.updated_at || 0))
   return day < today
@@ -957,24 +959,93 @@ Fail the draft if ANY of these is true:
 - it accepts or offers a time that has passed (the first line says what time it is now), that clashes with a time already set in the thread, or that falls in Jon's busy times; or it offers a time when Jon's calendar was not read;
 - it states a team fact (who did what, a schedule, a repair, a payment) that is not in the thread or the facts;
 - it contains a blank, a placeholder or square brackets;
+- it offers a time already offered in another open draft (listed with Jon's calendar);
+- it says "today", "tomorrow", "tonight", "this morning", "this afternoon" or "this evening" instead of the weekday and date (e.g. "Monday, Dec 28");
 - it answers something later mail shows is already handled.
-Return ONLY a JSON object: {"ok": true or false, "problems": up to 3 short lines on what failed}`
-export function readDraftCheck(text: unknown): { ok: boolean; problems: string[] } | null {
+When it fails, also return "fixed": the same draft with each failed part removed, or corrected ONLY from the thread and the facts (relative days become the weekday and date). Never add a new fact, time, promise or name. Use "" if the draft has nothing left worth sending.
+Return ONLY a JSON object: {"ok": true or false, "problems": up to 3 short lines on what failed, "fixed": "..."}`
+export function readDraftCheck(text: unknown): { ok: boolean; problems: string[]; fixed: string } | null {
   const j = parseJson(text)
   if (!j || typeof j.ok !== 'boolean') return null
   const problems = (Array.isArray(j.problems) ? j.problems : []).map((x: unknown) => maskSecrets(str(x).replace(/\s+/g, ' ').trim()).slice(0, 200)).filter(Boolean).slice(0, 3)
-  return { ok: j.ok, problems }
+  return { ok: j.ok, problems, fixed: j.ok ? '' : str(j.fixed).trim().slice(0, 4000) }
 }
-/** The to-do when a draft did not pass: one plain sentence on why, then what Jon can do (GM thread 12-26). */
-export function heldLine(check: { ok: boolean; problems: string[] } | null, ask: string): string {
-  const why = check ? (check.problems[0] || 'Part of it could not be checked against the mail or Lighthouse.') : 'The check on it could not run, so it is not shown.'
-  const w = why.replace(/\s+/g, ' ').trim().replace(/[.!?]*$/, '.')
-  const next = str(ask).replace(/\s+/g, ' ').trim()
-  return ('No draft yet. ' + w + (next ? ' ' + next : ' Open it in Gmail to answer.')).slice(0, 400)
+/** Whole sentences only, up to max characters: a to-do never ends mid-sentence (GM thread 12-27). */
+export function wholeSentences(text: unknown, max: number): string {
+  const t = str(text).replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const parts = t.match(/[^.!?]+[.!?]+(\s|$)/g) || []
+  let out = ''
+  for (const p of parts) { if ((out + p).trim().length > max) break; out += p }
+  return out.trim()
+}
+/** The to-do when no draft could be saved: plain words for Jon only. The checker's notes never go here. */
+export function heldLine(check: { ok: boolean } | null, ask: string): string {
+  const why = check ? 'Part of the reply could not be checked against the mail or Lighthouse, so it was left out.' : 'The check on it could not run, so it is not shown.'
+  const next = wholeSentences(ask, 300)
+  return 'No draft yet. ' + why + (next ? ' ' + next : ' Open it in Gmail to answer.')
+}
+/** "Tomorrow" in a saved draft goes stale overnight: drafts name the weekday and date instead. */
+export const RELDAY_RE = /\b(today|tomorrow|tonight|this (?:morning|afternoon|evening))\b/i
+/** The checker's fix may only take words out of the draft it fixed (each of its sentences is already in it). */
+export function removalOnly(before: string, after: string): boolean {
+  const n = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').trim()
+  const b = n(before), parts = (after.match(/[^.!?\n]+[.!?]*/g) || []).map(n).filter(p => p.length > 1)
+  return !!parts.length && n(after).length < b.length && parts.every(p => b.includes(p.replace(/[.!?]+$/, '')))
+}
+/** Day-and-time slots a draft offers ("Monday 9:30 AM", "Dec 28 4:00 PM"), so other drafts never offer them again. */
+export function offeredSlots(body: unknown): string[] {
+  const out: string[] = []
+  for (const sen of str(body).split(/(?<=[.!?\n])\s+/)) {
+    const times = sen.match(/\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b/gi)
+    if (!times) continue
+    const day = sen.match(/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b(?:,?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2})?|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/i)?.[0] || ''
+    for (const t of times) out.push(((day ? day + ' ' : '') + t.toUpperCase().replace(/\s?(AM|PM)/, ' $1')).replace(/\s+/g, ' '))
+  }
+  return Array.from(new Set(out)).slice(0, 12)
+}
+/** Two open rows about the same matter (GM thread 12-27): the same sender, titles that mostly share their words, and
+ *  no number in one that the other lacks (two bookings for two units are not the same). */
+const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'your', 'you', 'this', 'that', 'are', 'was', 'has', 'have', 'about', 'since', 'new', 're', 'fwd'])
+function titleWords(t: string): { w: Set<string>; n: Set<string> } {
+  const toks = low(t).replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean)
+  return { w: new Set(toks.filter(x => x.length >= 3 && !STOP.has(x) && !/\d/.test(x))), n: new Set(toks.filter(x => /\d/.test(x))) }
+}
+export function sameMatter(a: Pick<Item, 'sender' | 'title' | 'kind'>, b: Pick<Item, 'sender' | 'title' | 'kind'>, mailbox = ''): boolean {
+  const sa = addressesIn(a.sender)[0] || '', sb = addressesIn(b.sender)[0] || ''
+  if (!sa || sa !== sb || sa === low(mailbox) || a.kind !== b.kind || (a.kind !== 'email' && a.kind !== 'bill')) return false
+  const A = titleWords(str(a.title)), B = titleWords(str(b.title))
+  const [small, big] = A.n.size <= B.n.size ? [A.n, B.n] : [B.n, A.n]
+  if (Array.from(small).some(x => !big.has(x))) return false
+  const shared = Array.from(A.w).filter(x => B.w.has(x)).length
+  const least = Math.min(A.w.size, B.w.size)
+  // The same unit numbers on both ("603 and 303") is strong: half the words shared is then enough.
+  const sameNums = A.n.size > 0 && A.n.size === B.n.size && Array.from(A.n).every(x => B.n.has(x))
+  // A person writing about two things (one agency, then another) is two matters: from a person, only the same numbers
+  // fold. A system sending the same alert or reminder again folds on its words.
+  const auto = isMachineMail(a.sender) || /^(notif|no-?reply|do-?not-?reply|alerts?|admin|learning|updates?|communications|news)/.test(sa.split('@')[0])
+  if (!auto && !sameNums) return false
+  return least >= 2 && shared >= 2 && shared / least >= (sameNums ? 0.5 : 0.6)
+}
+/** Of the open rows about one matter, the newest stays; the older ones close (never a row with a draft, a private
+ *  row, or one Jon touched: the caller checks edits). */
+export function foldSame(rows: Pick<Item, 'id' | 'status' | 'private' | 'bucket' | 'sender' | 'title' | 'kind' | 'draft' | 'last_msg_at'>[], mailbox = ''): { id: string; by: string }[] {
+  // Only rows that ask something of Jon: filed notifications and noise are already off the board.
+  const open = rows.filter(r => r.status === 'open' && !r.private && (r.bucket === 'needs_you' || r.bucket === 'look_into')).sort((x, y) => str(y.last_msg_at).localeCompare(str(x.last_msg_at)))
+  const out: { id: string; by: string }[] = [], gone = new Set<string>()
+  for (let i = 0; i < open.length; i++) {
+    if (gone.has(open[i].id)) continue
+    for (let j = i + 1; j < open.length; j++) {
+      const o = open[j]
+      if (gone.has(o.id) || o.draft || !sameMatter(open[i], o, mailbox)) continue
+      gone.add(o.id); out.push({ id: o.id, by: open[i].id })
+    }
+  }
+  return out
 }
 /** Whether a draft may show: the check must have run and passed, and the body must hold no blank. Fails closed. */
 export function draftPasses(body: string, check: { ok: boolean } | null): boolean {
-  return !!body.trim() && !BLANK_RE.test(body) && !!check && check.ok
+  return !!body.trim() && !BLANK_RE.test(body) && !RELDAY_RE.test(body) && !!check && check.ok
 }
 /** One draft per person: of the open rows with a draft to the same first address, the newest keeps it.
  *  Returns the ids whose draft should give way, each with the id of the row that covers it. */

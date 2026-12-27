@@ -28,7 +28,7 @@ import {
   ARCHIVED_NOTE, archivedNoReply, sentKey, isOurSentThread, OWN_REPORT_SOURCES, recheckPick, recheckTriedToday, deskWrite, isMachineMail, machineBucket, machineNeedsRead, nowLineET, privateListReady, replyTarget, lessonLines, etStamp, yesProblem, relatedSafe, isAccessAlert, isCodeMail, reopensOn, CODE_TITLE, isLegalMail, isLegalRow, legalTitle, readLegalIds, LEGAL_IDS_KEY, type Lesson,
   parseJson, readAudit, readSort, receiptFor, rowPatch, settle, sortItems, undoPatch, MODEL_FIELDS,
   CHAT_PROMPT, readChat, clampDue, chatLine, chaseGroups, chaseDraft, chaseKey, chaseRefreshable, CHASE_WAITING, chaseDueNow, opLine, addDays, etDay, finishLine, FINISHED, cleanQuestions, type Kind,
-  DRAFT_CHECK_PROMPT, readDraftCheck, draftPasses, coveredDrafts, heldLine,
+  DRAFT_CHECK_PROMPT, readDraftCheck, draftPasses, coveredDrafts, heldLine, removalOnly, offeredSlots, foldSame, BLANK_RE, RELDAY_RE,
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 import { gatherFacts } from './gm-desk-facts'
@@ -374,7 +374,7 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
 
 // ── The mail run ─────────────────────────────────────────────────────────────────────────────────────────────────
 
-type RunResult = { ok: true; preview: PreviewRow[]; drafted: number; held: number; covered: number; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; deferred: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
+type RunResult = { ok: true; preview: PreviewRow[]; drafted: number; held: number; covered: number; folded: number; looked: number; made: number; updated: number; private: number; noise: number; machine: number; skipped: number; failed: number; failedIds: string[]; left: number; deferred: number; rechecked: number; recheckFailed: number; stopped?: string } | { ok: false; why: string }
 
 async function callModel(task: 'gm-desk-sort' | 'gm-desk-audit' | 'gm-desk-draftcheck', system: string, content: string, max: number): Promise<string | null> {
   const key = process.env.ANTHROPIC_API_KEY
@@ -438,7 +438,7 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
     const { data: have } = check(await sb.from('gm_desk_items').select('*').in('source_key', keys))
     for (const r of (have || []) as any[]) byKey.set(str(r.source_key), itemFromRow(r))
   }
-  const out = { ok: true as const, preview: [] as PreviewRow[], drafted: 0, held: 0, covered: 0, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, deferred: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
+  const out = { ok: true as const, preview: [] as PreviewRow[], drafted: 0, held: 0, covered: 0, folded: 0, looked: 0, made: 0, updated: 0, private: 0, noise: 0, machine: 0, skipped: 0, failed: 0, failedIds: [] as string[], left: 0, deferred: 0, rechecked: 0, recheckFailed: 0, stopped: undefined as string | undefined }
   const started = Date.now()
   const nowLine = nowLineET()
   const fail = (id: string) => { out.failed++; if (out.failedIds.length < 20) out.failedIds.push(id) }
@@ -455,6 +455,13 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
     }
   }
   const lessons = await learned().catch(() => '')
+  // Times other open drafts already offer (GM thread 12-27: one row offered Jon's slots that two other drafts held).
+  // Only the day-and-time words go to the model, never the other drafts' text.
+  const offered = new Map<string, string[]>()
+  {
+    const { data: od } = await sb.from('gm_desk_items').select('id,draft').eq('status', 'open').eq('private', false).not('draft', 'is', null).limit(300)
+    for (const r of (od || []) as any[]) if (!legal.has(str(r.id))) { const sl = offeredSlots(r.draft?.body); if (sl.length) offered.set(str(r.id), sl) }
+  }
   const done = new Set<string>()
   const people = new Set<string>()
   let aiStopped = false
@@ -610,7 +617,7 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
       const allowed = Array.from(new Set([...contacts, ...team.map(t => t.email)]))
       factCount = facts ? facts.split('\n').length : 0; calRead = !!calendar
       const extra = (facts ? '\n\nFacts from Lighthouse (tag them in "sources"):\n' + facts : '\n\nFacts from Lighthouse: none found.') + earlier
-        + '\n\n' + (calendar ? "Jon's calendar, busy times (ET), next 10 days: " + calendar : "Jon's calendar: not read. Do not offer or accept a time.")
+        + '\n\n' + (calendar ? "Jon's calendar, busy times (ET), next 10 days: " + calendar + offeredLine(offered, cur?.id) : "Jon's calendar: not read. Do not offer or accept a time.")
         + (team.length ? '\n\nTeam (ask the right one when a fact is missing):\n' + team.map(t => '- ' + t.name + ' <' + t.email + '>' + (t.covers ? ': ' + t.covers : '')).join('\n') : '')
         + '\n\nAddresses you may use: ' + allowed.join(', ')
       // The sorter learns from Jon's corrections; the checker stays blind to them, so it is still a second opinion.
@@ -621,11 +628,21 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
       // THE DRAFT CHECK: a second read of the draft against the thread and the facts. No pass (or no check) = no draft.
       let draft: Item['draft'] = null, held = ''
       if (s.draft) {
-        const c = await callModel('gm-desk-draftcheck', DRAFT_CHECK_PROMPT, content + extra + '\n\nDRAFT TO CHECK:\n' + s.draft, 300)
-        const chk = c ? readDraftCheck(c) : null
-        if (draftPasses(s.draft, chk)) {
+        // GM thread 12-27: a rejected claim is taken out or corrected by the checker and checked once more. If that
+        // still fails, the second fix is kept only when it just removes words from the first. Otherwise no draft.
+        const check = async (body: string) => { const c = await callModel('gm-desk-draftcheck', DRAFT_CHECK_PROMPT, content + extra + '\n\nDRAFT TO CHECK:\n' + body, 900); return c ? readDraftCheck(c) : null }
+        let body = s.draft
+        let chk = await check(body)
+        if (chk && !chk.ok && chk.fixed && !BLANK_RE.test(chk.fixed)) {
+          const first = chk.fixed
+          const chk2 = await check(first)
+          if (draftPasses(first, chk2)) { body = first; chk = chk2 }
+          else if (chk2 && chk2.fixed && removalOnly(first, chk2.fixed) && !BLANK_RE.test(chk2.fixed) && !RELDAY_RE.test(chk2.fixed)) { body = chk2.fixed; chk = { ok: true, problems: [], fixed: '' } }
+          else chk = chk2
+        }
+        if (draftPasses(body, chk)) {
           const to = s.to.length ? s.to : replyTarget(froms, mailbox)
-          draft = { to, cc: s.cc.filter(x => !to.includes(x)), subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body: s.draft, at: nowIso() }
+          draft = { to, cc: s.cc.filter(x => !to.includes(x)), subject: /^re:/i.test(subject) ? subject : 'Re: ' + subject, body, at: nowIso() }
           out.drafted++
         } else { held = heldLine(chk, s.decide || s.todo); out.held++ }
       }
@@ -735,6 +752,22 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
       if (!u.error) out.covered++
     }
   } catch { /* a display tidy-up: never fails the run */ }
+  // SAME MATTER TWICE (GM thread 12-27): of open rows from one sender about one thing, the newest stays and the older
+  // close with a note (Undo brings them back). Never a row with a draft, one Jon touched, a private or a legal row.
+  if (!dry) try {
+    const { data: or } = await sb.from('gm_desk_items').select('*').eq('status', 'open').eq('private', false).limit(400)
+    const rows = ((or || []) as any[]).map(itemFromRow).filter(r => !legal.has(r.id))
+    const byId = new Map(rows.map(r => [r.id, r]))
+    for (const f of foldSame(rows, mailbox)) {
+      const r = byId.get(f.id), by = byId.get(f.by); if (!r || !by || (await hasEdits(r.id))) continue
+      const why = 'Same as the newer email "' + by.title.slice(0, 80) + '".'
+      const u = await sb.from('gm_desk_items').update({ status: 'done', reason: why, receipt: [...r.receipt, { at: nowIso(), by: 'Sorter', what: 'closed: ' + why }].slice(-50) }).eq('id', r.id).eq('updated_at', r.updated_at).select('id')
+      if (!u.error && (u.data || []).length) {
+        await sb.from('gm_desk_versions').insert({ item_id: r.id, by: 'Sorter', changes: [{ field: 'status', before: 'open', after: 'done' }, { field: 'reason', before: r.reason, after: why }] })
+        out.folded++
+      }
+    }
+  } catch { /* a tidy-up: never fails the run */ }
   // Only move the mark when every thread was read, so a stopped or failed run picks up the rest next time.
   const clean = !out.stopped && out.failed === 0
   const sinceIso = new Date(since * 1000).toISOString()
@@ -787,6 +820,11 @@ async function newerMessage(threadId: string, lastMsgAt: string | null): Promise
 async function hasEdits(itemId: string): Promise<boolean> {
   const { data } = await supabaseAdmin().from('gm_desk_versions').select('changes').eq('item_id', itemId).is('undone_at', null).limit(50)
   return ((data || []) as any[]).some(v => (v.changes || []).some((c: any) => str(c.field).startsWith('draft.')))
+}
+/** The slots other open drafts already offer, for the model (day-and-time words only). */
+function offeredLine(offered: Map<string, string[]>, skip?: string): string {
+  const all = Array.from(new Set(Array.from(offered.entries()).filter(([id]) => id !== skip).flatMap(([, v]) => v))).slice(0, 20)
+  return all.length ? '\nAlready offered in other open drafts (never offer these again): ' + all.join('; ') : ''
 }
 /** Rows marked legal by hand (setting, never the repo). Read fresh every time; null = the read failed (fail closed). */
 async function legalSet(): Promise<Set<string> | null> {
