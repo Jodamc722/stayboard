@@ -19,6 +19,7 @@
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, calendarBlocked (default BLOCKED via /availability-settings), onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
+//   owner_invite → the onboarding page's Invite send (emailMagicLink 'invite') to one owner account; expectEmail pinned, once an hour (dry: who it would go to)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates, terms.minNights) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
 //   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered and/or re-captioned or removed by picture id (removal pinned by expectCount; never uploads or swaps one); read back after (dry: first 10 before/after)
@@ -749,6 +750,29 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, ...(a.patch.calendarBlocked ? { endpoint: 'availability-settings' } : {}), via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
     return { status: still.length || rulesMoved || pricesMoved ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), ...(rulesMoved ? { warning: 'other calendar rules changed after the default was set; check them in Guesty', rulesBefore, rulesAfter: glRulesPrint(now) } : {}), ...(pricesMoved ? { priceWarning: 'other price fields changed (or could not be read back) after the price write; check them in Guesty', pricesBefore, pricesAfter: now?._id ? glPricesPrint(now) : null } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, calendarDefault: now?.calendarRules?.defaultAvailability ?? null, basePrice: now?.prices?.basePrice ?? null, cleaningFee: now?.prices?.cleaningFee ?? null } }
+  }
+  if (a.op === 'owner_invite') {
+    const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
+    const { emailMagicLink, account } = await import('@/lib/owner-onboard-auth')
+    const r: any = await readRecord(a.code)
+    if (!r) return { status: 'failed', result: { error: 'no such onboarding code' } }
+    const who = account(r, a.owner)
+    if (!who) return { status: 'refused', result: { error: 'no such owner on this record' } }
+    const to = String(who.email || '').trim().toLowerCase()
+    if (!to) return { status: 'refused', result: { error: 'this owner has no email on the record' } }
+    if (to !== a.expectEmail) return { status: 'refused', result: { error: 'the owner email on the record is not the one approved; check the record and queue again' } }
+    // Once per owner per hour, so a requeue or a double tap never sends two invites.
+    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const { data: prior } = await db.from('agent_ops').select('id').eq('op', 'owner_invite').eq('dry', false).neq('id', row.id).eq('args->>code', a.code).eq('args->>owner', a.owner).in('status', ['running', 'done', 'unknown']).gte('ran_at', since).limit(1)
+    if ((prior || []).length) return { status: 'refused', result: { error: 'an invite to this owner went in the last hour (row ' + (prior as any[])[0].id + ')' } }
+    const first = String(who.name || '').split(' ')[0] || ''
+    if (row.dry) return { status: 'done', result: { dry: true, owner: a.owner, first, to, hasPassword: !!who.auth?.pass } }
+    const { siteOrigin } = await import('@/lib/site-origin')
+    const origin = siteOrigin(null).replace(/\/$/, '') || 'https://lighthouse-stay.vercel.app'
+    const s2 = await emailMagicLink(r, origin, 'invite', a.owner).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
+    await saveRecord(r, by)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-owner-invite', target: a.code, detail: { owner: a.owner, ok: s2.ok, via: by } }).catch(() => {})
+    return s2.ok ? { status: 'done', result: { owner: a.owner, first, to, sent: true } } : { status: 'failed', result: { owner: a.owner, error: String(s2.error || 'send failed').slice(0, 200) } }
   }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')

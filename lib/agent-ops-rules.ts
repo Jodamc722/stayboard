@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -26,6 +26,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_create' } & GlArgs
   | { op: 'guesty_listing_set'; listingId: string; patch: GlPatch }
   | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
+  | { op: 'owner_invite'; code: string; owner: string; expectEmail: string }
   | { op: 'guesty_listing_update' } & LuArgs
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
   | { op: 'training_sync' } & TsArgs
@@ -739,6 +740,16 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
+    }
+    case 'owner_invite': {
+      // THE OWNER PORTAL INVITE FROM THE SERVER (Jon 2026-12-27: "update it when my Mac doesn't need to be online"). The
+      // same send as the Invite button on the onboarding page (emailMagicLink 'invite'), to one owner account on one
+      // record. Never standing: each row needs its own approval. expectEmail pins the address the approver saw.
+      const code = s(o.code), owner = s(o.owner) || 'p', expectEmail = s(o.expectEmail).toLowerCase()
+      if (!/^[a-f0-9]{14}$/.test(code)) return { ok: false, error: 'code must be an onboarding code' }
+      if (owner !== 'p' && !/^[a-z0-9]{4,12}$/.test(owner)) return { ok: false, error: "owner must be 'p' (the first owner) or a co-owner id" }
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/.test(expectEmail)) return { ok: false, error: 'expectEmail must be the owner email the approver saw' }
+      return { ok: true, args: { op, code, owner, expectEmail } }
     }
     case 'training_seed':
       // Load the role course (Jon 12-14, card "load the courses as drafts"): the idempotent seedStarter, nothing else.
