@@ -8,6 +8,7 @@ import 'server-only'
 import { revalidateTag, unstable_cache } from 'next/cache'
 import { blockedUnits } from './blocked-units'
 import { buildAdminDesk, ADMIN_DESK_CACHE_TAG, DESK_SYNC_SECONDS } from './admin-desk'
+import { deskCopyFixes } from './desk-extras'
 
 /** Its own tag, so a small desk change (a fee marked "not needed") does not re-walk the calendar. */
 export const DESK_BLOCKED_TAG = 'admin-desk-blocked'
@@ -29,9 +30,10 @@ export function expireDesk() {
 /** Rebuild both now, so the next person to open the desk reads a fresh copy at once. */
 export async function syncDesk() {
   expireDesk()
-  const [desk, blocked] = await Promise.allSettled([buildAdminDesk(), deskBlocked(DESK_BLOCKED_DAYS)])
+  const [desk, blocked, copy] = await Promise.allSettled([buildAdminDesk(), deskBlocked(DESK_BLOCKED_DAYS), deskCopyFixes()])
   return {
     desk: desk.status === 'fulfilled' ? { ok: true, at: desk.value.at, rows: desk.value.rows.length } : { ok: false, error: String((desk as any).reason?.message || (desk as any).reason).slice(0, 300) },
+    copy: copy.status === 'fulfilled' ? { ok: true, at: copy.value.at } : { ok: false, error: String((copy as any).reason?.message || (copy as any).reason).slice(0, 300) },
     blocked: blocked.status === 'fulfilled' ? { ok: true, at: blocked.value.asOf } : { ok: false, error: String((blocked as any).reason?.message || (blocked as any).reason).slice(0, 300) },
   }
 }
