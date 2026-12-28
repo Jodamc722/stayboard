@@ -148,7 +148,13 @@ export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: numbe
   /** Jon 12-17 (onboarding launch): a starting nightly base rate and the guest cleaning fee, whole dollars. Real prices
    *  come from PriceLabs later. The runner refuses unless the calendar default is BLOCKED (already, or in this row). */
   basePrice?: number; cleaningFee?: number
-  address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string } }
+  address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string }
+  /** COPY FROM A SAME-MODEL SIBLING (Jon 2026-12-28, Elser 4313: "King bed, WiFi same as other unit"). Sent alone. The
+   *  source must be in the same building (same street). wifi copies the Wi-Fi name and password server-side only: the
+   *  values never appear in the row, its result or the admin log, and the read-back is a yes/no match. studioBed copies
+   *  the beds a studio keeps outside any bedroom (e.g. a king in the living area) and takes out empty bedrooms, so a
+   *  studio stays 0 bedrooms. */
+  copyFrom?: { listingId: string; wifi: boolean; studioBed: boolean } }
 /** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
 export function glPatchMismatch(p: GlPatch, l: any): string[] {
   const out: string[] = []
@@ -724,6 +730,18 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       }
       if (o.basePrice !== undefined) { const v = num(o.basePrice); if (!Number.isInteger(v) || v < GL_MIN_BASE || v > GL_MAX_BASE) return { ok: false, error: `basePrice must be whole dollars ${GL_MIN_BASE}-${GL_MAX_BASE}` }; patch.basePrice = v }
       if (o.cleaningFee !== undefined) { const v = num(o.cleaningFee); if (!Number.isInteger(v) || v < 0 || v > GL_MAX_CLEANING) return { ok: false, error: `cleaningFee must be whole dollars 0-${GL_MAX_CLEANING}` }; patch.cleaningFee = v }
+      if (o.copyFrom !== undefined) {
+        const c = o.copyFrom && typeof o.copyFrom === 'object' && !Array.isArray(o.copyFrom) ? o.copyFrom : null
+        if (!c) return { ok: false, error: 'copyFrom must be { listingId, wifi, studioBed }' }
+        const from = s(c.listingId)
+        if (!/^[a-f0-9]{24}$/.test(from)) return { ok: false, error: 'copyFrom.listingId must be a 24-character Guesty id' }
+        if (from === listingId) return { ok: false, error: 'copyFrom.listingId is the listing itself' }
+        for (const k of ['wifi', 'studioBed'] as const) if (c[k] !== undefined && typeof c[k] !== 'boolean') return { ok: false, error: `copyFrom.${k} must be true or false` }
+        if (c.wifi !== true && c.studioBed !== true) return { ok: false, error: 'copyFrom needs wifi:true and/or studioBed:true' }
+        if (Object.keys(patch).length || o.active !== undefined) return { ok: false, error: 'a copyFrom row changes nothing else; send it alone' }
+        patch.copyFrom = { listingId: from, wifi: c.wifi === true, studioBed: c.studioBed === true }
+        return { ok: true, args: { op, listingId, patch } }
+      }
       if (o.active !== undefined) {
         if (o.active !== false) return { ok: false, error: 'active may only be false (archive); turning a listing on is done by a person' }
         if (Object.keys(patch).length) return { ok: false, error: 'an archive row changes nothing else; send active:false alone' }
@@ -1521,7 +1539,7 @@ export const GR_BED_TYPES = ['KING_BED', 'QUEEN_BED', 'DOUBLE_BED', 'SINGLE_BED'
 export type GrBedType = typeof GR_BED_TYPES[number]
 export type GrBeds = Partial<Record<GrBedType, number>>
 export type GrSpace = { _id: string; type: string; roomNumber?: number; name?: string; beds?: Record<string, number> }
-export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string; hasBeds: boolean } | { kind: 'addBath'; name: string; type: 'FULL_BATHROOM' | 'HALF_BATHROOM' }
+export type GrStep = { kind: 'edit'; spaceId: string; beds: Record<string, number> } | { kind: 'add'; name: string; beds: GrBeds } | { kind: 'remove'; spaceId: string; name: string; hasBeds: boolean } | { kind: 'addBath'; name: string; type: 'FULL_BATHROOM' | 'HALF_BATHROOM' } | { kind: 'addSpace'; type: string; name: string; beds: Record<string, number> }
 const bedsOf = (sp: GrSpace) => Object.fromEntries(Object.entries(sp.beds || {}).filter(([, n]) => Number(n) > 0).map(([t, n]) => [t, Number(n)]))
 const sameBeds = (a: Record<string, number>, b: Record<string, number>) => { const ka = Object.keys(a).sort(), kb = Object.keys(b).sort(); return ka.join() === kb.join() && ka.every(k => a[k] === b[k]) }
 export function grPlan(spaces: GrSpace[], want: GrBeds[]): GrStep[] {
@@ -1549,6 +1567,35 @@ export function grBathPlan(spaces: GrSpace[], want: { full: number; half: number
     for (const sp of have.slice(n)) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || type, hasBeds: false })
   }
   return steps
+}
+/** STUDIO BEDS FROM A SIBLING (Jon 12-28, Elser 4313): every bed the source keeps in a non-bedroom space (a king in the
+ *  living area) is put in the same kind of space on the target (edited if one exists, added if not), and the target's
+ *  EMPTY bedrooms are removed so the listing reads as a studio. A bedroom with beds is never removed here. Refused (null)
+ *  when the source has a bedroom with beds or no bed outside a bedroom, since then it is not a studio to copy. */
+export function grStudioPlan(src: GrSpace[], dst: GrSpace[]): GrStep[] | null {
+  if (src.some(x => x?.type === 'BEDROOM' && Object.keys(bedsOf(x)).length)) return null
+  const want = src.filter(x => x && x.type !== 'BEDROOM' && Object.keys(bedsOf(x)).length)
+  if (!want.length) return null
+  const steps: GrStep[] = []
+  const used = new Set<string>()
+  for (const w of want) {
+    const wb = bedsOf(w)
+    const sp = dst.find(x => x && x.type === w.type && !used.has(x._id))
+    if (sp) {
+      used.add(sp._id)
+      const have = bedsOf(sp)
+      if (sameBeds(have, wb)) continue
+      const body: Record<string, number> = { ...wb }
+      for (const t of Object.keys(have)) if (!(t in body)) body[t] = 0
+      steps.push({ kind: 'edit', spaceId: sp._id, beds: body })
+    } else steps.push({ kind: 'addSpace', type: w.type, name: w.name || w.type, beds: wb })
+  }
+  for (const sp of dst) if (sp && sp.type === 'BEDROOM' && !Object.keys(bedsOf(sp)).length) steps.push({ kind: 'remove', spaceId: sp._id, name: sp.name || 'room ' + (sp.roomNumber ?? '?'), hasBeds: false })
+  return steps
+}
+/** The beds outside bedrooms, as "1 KING_BED in LIVING_ROOM", for dry runs and read-backs. */
+export function grStudioPrint(sp: GrSpace[]): string[] {
+  return sp.filter(x => x && x.type !== 'BEDROOM' && Object.keys(bedsOf(x)).length).map(x => Object.entries(bedsOf(x)).map(([t, n]) => n + ' ' + t).join(' + ') + ' in ' + x.type)
 }
 /** True when the listing's bedrooms (roomNumber order) hold exactly the wanted beds. */
 export function grMatches(spaces: GrSpace[], want: GrBeds[]): boolean { return grPlan(spaces, want).length === 0 }

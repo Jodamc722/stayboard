@@ -704,7 +704,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
         if (st.kind === 'edit') await guestyWrite('/properties/spaces/space/' + st.spaceId + '/edit', { beds: st.beds }, 'POST')
         else if (st.kind === 'addBath') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: st.type, name: st.name }, 'POST')
         else if (st.kind === 'add') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: 'BEDROOM', name: st.name, beds: st.beds }, 'POST')
-        else await guestyWrite('/properties/spaces/space/' + st.spaceId + '/remove', undefined, 'POST')
+        else if (st.kind === 'remove') await guestyWrite('/properties/spaces/space/' + st.spaceId + '/remove', undefined, 'POST')
       } catch (e: any) { errors.push(st.kind + ': ' + String(e?.message || e).slice(0, 120)) }
     }
     if (Object.keys(listPatch).length) { try { await guestyWrite('/listings/' + a.listingId, listPatch, 'PUT') } catch (e: any) { errors.push('listing: ' + String(e?.message || e).slice(0, 120)) } }
@@ -736,6 +736,55 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       const why = glArchiveRefusal(l, n, ((links || []) as any[]).map(x => String(x.key)), Date.now())
       if (why) return { status: 'refused', result: { error: why, nickname: l.nickname } }
     } else if (!(Array.isArray(l.tags) && l.tags.includes('onboarding'))) return { status: 'refused', result: { error: 'only listings tagged onboarding can be changed here' } }
+    if (a.patch.copyFrom) {
+      // Copy from a same-model sibling (Jon 12-28, Elser 4313). Wi-Fi values stay server-side: only yes/no leaves here.
+      const cf = a.patch.copyFrom
+      const { grStudioPlan, grStudioPrint } = await import('@/lib/agent-ops-rules')
+      const src: any = await guestyGet('/listings/' + cf.listingId).catch(() => null)
+      if (!src?._id) return { status: 'failed', result: { error: 'no such source listing' } }
+      const street = (x: any) => String(x?.address?.street || '').trim().toLowerCase()
+      if (!street(src) || street(src) !== street(l)) return { status: 'refused', result: { error: 'the source listing is not in the same building (street differs)', nickname: l.nickname, from: src.nickname } }
+      const out: Record<string, any> = { nickname: l.nickname, from: src.nickname }
+      const spacesOf = (r: any): any[] => (Array.isArray(r?.spaces) ? r.spaces : Array.isArray(r?.data?.spaces) ? r.data.spaces : Array.isArray(r) ? r : [])
+      let steps: any[] = []
+      if (cf.studioBed) {
+        if (Number(src.bedrooms) !== 0) return { status: 'refused', result: { ...out, error: 'the source is not a studio (bedrooms is not 0)' } }
+        const sSp = spacesOf(await guestyGet('/properties/spaces/unit-type/' + cf.listingId))
+        const dSp = spacesOf(await guestyGet('/properties/spaces/unit-type/' + a.listingId))
+        const plan = grStudioPlan(sSp, dSp)
+        if (!plan) return { status: 'refused', result: { ...out, error: 'the source has no bed outside a bedroom, or has a bedroom with beds', sourceBeds: grStudioPrint(sSp) } }
+        steps = plan
+        out.sourceBeds = grStudioPrint(sSp); out.bedsNow = grStudioPrint(dSp); out.bedroomsNow = l.bedrooms ?? null
+      }
+      const srcHasWifi = !!(String(src.wifiName || '').trim() || String(src.wifiPassword || '').trim())
+      if (cf.wifi && !srcHasWifi) return { status: 'refused', result: { ...out, error: 'the source has no Wi-Fi details to copy' } }
+      const wifiSame = () => String(l.wifiName || '') === String(src.wifiName || '') && String(l.wifiPassword || '') === String(src.wifiPassword || '')
+      if (cf.wifi) out.wifiAlreadyMatches = wifiSame()
+      if (row.dry) return { status: 'done', result: { dry: true, ...out, ...(cf.studioBed ? { steps: steps.map(x => ({ kind: x.kind, ...(x.type ? { type: x.type } : {}), ...(x.beds ? { beds: x.beds } : {}), ...(x.name ? { name: x.name } : {}) })) } : {}) } }
+      const errors: string[] = []
+      for (const st of steps) {
+        try {
+          if (st.kind === 'edit') await guestyWrite('/properties/spaces/space/' + st.spaceId + '/edit', { beds: st.beds }, 'POST')
+          else if (st.kind === 'addSpace') await guestyWrite('/properties/spaces/unit-type/' + a.listingId + '/add', { type: st.type, name: st.name, beds: st.beds }, 'POST')
+          else if (st.kind === 'remove') await guestyWrite('/properties/spaces/space/' + st.spaceId + '/remove', undefined, 'POST')
+        } catch (e: any) { errors.push(st.kind + ': ' + String(e?.message || e).slice(0, 120)) }
+      }
+      if (cf.studioBed && l.bedrooms !== 0) { try { await guestyWrite('/listings/' + a.listingId, { bedrooms: 0 }, 'PUT') } catch (e: any) { errors.push('bedrooms: ' + String(e?.message || e).slice(0, 120)) } }
+      if (cf.wifi && !wifiSame()) { try { await guestyWrite('/listings/' + a.listingId, { wifiName: src.wifiName || '', wifiPassword: src.wifiPassword || '' }, 'PUT') } catch (e: any) { errors.push('wifi: write failed') } }
+      const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+      if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
+      let bedsOk = true
+      if (cf.studioBed) {
+        const after = spacesOf(await guestyGet('/properties/spaces/unit-type/' + a.listingId).catch(() => null))
+        const left = grStudioPlan(spacesOf(await guestyGet('/properties/spaces/unit-type/' + cf.listingId).catch(() => null)), after)
+        bedsOk = !!left && left.length === 0
+        out.bedsAfter = grStudioPrint(after); out.bedroomsAfter = now?.bedrooms ?? null
+      }
+      const wifiOk = !cf.wifi || (!!now?._id && String(now.wifiName || '') === String(src.wifiName || '') && String(now.wifiPassword || '') === String(src.wifiPassword || ''))
+      if (cf.wifi) out.wifiMatches = wifiOk
+      await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-copy', target: a.listingId, detail: { from: cf.listingId, wifi: cf.wifi, studioBed: cf.studioBed, steps: steps.length, wifiMatches: cf.wifi ? wifiOk : null, via: by } }).catch(() => {})
+      return { status: bedsOk && wifiOk && !errors.length ? 'done' : 'unknown', result: { ...out, ...(errors.length ? { errors } : {}) } }
+    }
     const priceNo = glPriceRefusal(a.patch, l)
     if (priceNo) return { status: 'refused', result: { error: priceNo, nickname: l.nickname, calendarDefault: l.calendarRules?.defaultAvailability ?? null } }
     const todo = glPatchMismatch(a.patch, l)
