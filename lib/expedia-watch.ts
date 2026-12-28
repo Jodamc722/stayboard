@@ -18,6 +18,7 @@ import { getSlackRules, BERNADETTE_SLACK_ID, EVE_CHANNELS } from './slack-rules'
 import { sendResendEmail } from './resend-send'
 import { draft, ccLine } from './slack-queue'
 import { recordRun } from './automation-runs'
+import { buildPromoDesk } from './promo-desk'
 
 const BOOKING_ALERT_EMAIL = 'bernadette@stay-hospitality.com'
 import { channelLabel, otaPromoOf, ALERT_DAYS, EXPEDIA_KEY, cleanState, newPromoBookings, bookingAlert, bookingAlertEmail, type XAlert, isExpedia, isAirbnb, promoOf, study, decide, nextState, watchMessage, windowStart, addDays, PRICE_DAYS, type XBooking, type XPromos, type XStudy } from './expedia-watch-rules'
@@ -196,6 +197,8 @@ export async function runExpediaWatch(opts: { reminder?: boolean; dry?: boolean;
     next.alerted = { ...next.alerted, ...alertedNow }
     next.lastError = r.error
     await setSetting(EXPEDIA_KEY, next, by)
+    // The Listing desk's "New bookings on a promotion", rebuilt off what this run just read. Sends nothing, never throws.
+    await buildPromoDesk(by)
     recordRun({ name: 'expedia-watch', ok: true, itemCount: s.week, detail: { week: s.week, typical: s.typical, promos: s.promos.filter(p => p.week > 0).map(p => p.name + ' ' + p.week), jumps: s.buildings.filter(b => b.jump).map(b => b.building), posted, why, read }, error: r.error, ms: Date.now() - started })
     return { ok: true, posted, why, study: s, read }
   } catch (e: any) {

@@ -6,9 +6,11 @@
 // "a review tab, filters by date and window, stats, top issue, directional feedback").
 //
 // Three tabs, one truth:
-//   Desk      Stopped selling (most bookings lost first) · by channel · Do now (every line a verb and
-//             a deep link, worst first) · all counts (each tile is a filter) · admin projects ·
-//             listings offline in Guesty
+//   Desk      The admin's board (2026-12-28): all counts, then closed bars in the order she works them:
+//             new bookings on a promotion (components/PromoDesk) · wrong on a booking · stopped selling ·
+//             no cleaning fee · reviews to answer · listing details that don't match · owner onboarding
+//             to-dos (components/DeskExtras). Under More: top issues, Expedia by building, by channel,
+//             do now, admin projects, offline in Guesty
 //   Listings  one row per listing — channel chips, score, last optimized, photos, reviews, blocked —
 //             with search, market / building / quick-view buttons
 //   Copy audit  every listing's copy: over the channel limits, wrong facts, empty sections, Regenerate
@@ -33,13 +35,18 @@ import { isMajorChannel, noCleaningFee } from '@/lib/admin-desk-shared'
 import { CopyAuditTab } from '@/components/CopyAuditTab'
 import { AdminBaseRates } from '@/components/AdminBaseRates'
 import type { XStudy } from '@/lib/expedia-watch-rules'
+import { PromoDesk, PROMO_TITLE, type PromoAsk } from '@/components/PromoDesk'
+import { CopyFixBar, OnboardingBar } from '@/components/DeskExtras'
+import type { PromoView } from '@/lib/promo-desk-rules'
+import type { DeskExtras } from '@/lib/desk-extras-rules'
 import { usd, groupText, fixText, headline2, promoText, actions, settled, lineTitle, impactText, actionText, standing, standingText, KIND_WHY, KIND_NAME, VERDICT_NAME, FEE_DAYS, type FStudy, type FGroup, type Verdict } from '@/lib/fee-watch-rules'
 
-type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null; fees?: { study: FStudy; at: string | null } | null }
+type DeskRes = { ok: boolean; error?: string; at: string; today: string; rows: AdminRow[]; channels: { key: string; label: string; major: boolean }[]; channelCheckedAt: string | null; read: { listings: number; reviews: number }; expedia?: { study: XStudy; at: string | null } | null; fees?: { study: FStudy; at: string | null } | null; promos?: PromoView | null }
 type BlockedRes = { ok: boolean; error?: string; runs?: any[]; linkedRuns?: any[]; liveNow?: number }
 type ProjectsRes = { ok?: boolean; projects?: any[] }
 
 const DESK_URL = '/api/admin-desk'
+const EXTRAS_URL = '/api/admin-desk/extras'
 const BLOCKED_URL = '/api/blocked-units?days=14&cached=desk'
 const SEV_TONE: Record<Severity, Tone> = { high: 'rose', medium: 'amber', low: 'slate' }
 const SEV_WORD: Record<Severity, string> = { high: 'Now', medium: 'This week', low: 'When you can' }
@@ -50,7 +57,12 @@ const KIND_WORD: Record<WorkItem['kind'], string> = { channel: 'Channel', fee: '
 const KIND_HINT: Record<WorkItem['kind'], string> = { channel: 'A channel problem', fee: 'No cleaning fee on the listing in Guesty', reply: 'A review to answer', refresh: 'Performing poorly against its building — new cover, re-order, re-optimize', optimize: 'Listing copy, settings or score', photos: 'Photos, captions or the analysis', blocked: 'The Guesty calendar' }
 const ADMIN_PROJECT_CATEGORIES = ['onboarding', 'offboarding', 'rollout']
 // One name per thing on this page and in the morning email: "stopped selling", not also "not for sale".
-const TILE_LABEL: Partial<Record<TileKey, string>> = { notForSale: 'Stopped selling' }
+const TILE_LABEL: Partial<Record<TileKey, string>> = { notForSale: 'Stopped selling', replyOwed: 'Reviews to answer' }
+// THE ADMIN'S BOARD (Jon, 2026-12-28): the two counts that live on bookings, not listings, sit with the
+// rest, and the order is what needs a person first. Those two open their own list on this tab; every
+// other tile is the filter its click applies on the Listings tab.
+const BOARD: (TileKey | 'promo' | 'wrong')[] = ['promo', 'notForSale', 'wrong', 'noCleaningFee', 'replyOwed', 'lowReviews', 'notConnected', 'blocked', 'offline', 'neverOptimized', 'refresh', 'staleOptimized', 'captions', 'unanalyzed', 'liveAll']
+const WRONG_TITLE = 'Wrong on a booking: fee, tax, payout'
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const agoText = (iso?: string | null) => { if (!iso) return ''; const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? m + 'm ago' : Math.round(m / 60) + 'h ago' }
 const btn = 'inline-flex items-center gap-1 rounded-lg bg-ink text-white px-2.5 py-1 text-[12px] font-bold hover:opacity-90 shrink-0'
@@ -97,6 +109,8 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
   const [wantLists, setWantLists] = useState(tab === 'desk' || tab === 'listings')
   useEffect(() => { if (tab === 'desk' || tab === 'listings') setWantLists(true) }, [tab])
   const blocked = useCachedFetch<BlockedRes>(wantLists ? BLOCKED_URL : null, { ttl: 900_000 })
+  // The copy audit's must-fix list and the onboarding to-dos, each on its own read so neither holds up the board.
+  const extras = useCachedFetch<DeskExtras>(tab === 'desk' ? EXTRAS_URL : null, { ttl: 900_000 })
   const projects = useCachedFetch<ProjectsRes>(wantLists ? '/api/projects' : null, { ttl: 300_000 })
   const [refreshing, setRefreshing] = useState(false)
   const today = desk.data?.today || todayET()
@@ -136,12 +150,18 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
     invalidateCache(DESK_URL); await desk.refresh()
     return !!(r && r.ok)
   }
+  // New bookings on a promotion: what a person said about them (lib/promo-desk). Returns the error, or null.
+  const answerPromo = async (x: PromoAsk): Promise<string | null> => {
+    const r = await fetch(DESK_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(x.done ? { op: 'promo-done', ids: x.ids } : { op: 'promo-answer', ids: x.ids, v: x.v ?? null }) }).then(y => y.json()).catch(() => null)
+    invalidateCache(DESK_URL); await desk.refresh()
+    return r && r.ok ? null : String((r && (r.message || r.error)) || 'That did not save. Check the connection and try again.')
+  }
   const refresh = async () => {
     setRefreshing(true)
     try {
       await fetch(DESK_URL + '?refresh=1', { cache: 'no-store' }); invalidateCache(DESK_URL)
-      invalidateCache(BLOCKED_URL)
-      await Promise.all([desk.refresh(), blocked.refresh()])
+      invalidateCache(BLOCKED_URL); invalidateCache(EXTRAS_URL)
+      await Promise.all([desk.refresh(), blocked.refresh(), extras.refresh()])
     } finally { setRefreshing(false) }
   }
 
@@ -173,7 +193,8 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
       ]} />
 
       {tab === 'desk' && (
-        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} fees={desk.data?.fees?.study || null} onLearn={canEdit ? learnAudit : undefined} />
+        <DeskTab work={work} rows={rows} counts={counts} strip={strip} offline={offline} projects={adminProjects} projectsLoading={projects.loading} loading={desk.loading && !desk.data} blockedState={blocked.error ? 'error' : blocked.data ? 'ok' : 'loading'} onTile={openTile} onChannels={() => setTab('channels')} channelCheckedAt={desk.data?.channelCheckedAt || null} onExemptFee={canEdit ? exemptFee : undefined} expedia={desk.data?.expedia?.study || null} fees={desk.data?.fees?.study || null} onLearn={canEdit ? learnAudit : undefined}
+          promos={desk.data?.promos || null} onPromo={canEdit ? answerPromo : undefined} extras={extras.data?.ok ? extras.data : null} onCopy={() => setTab('copy')} onExtras={() => { invalidateCache(EXTRAS_URL); void extras.refresh() }} />
       )}
       {tab === 'listings' && (
         <ListingsTab rows={rows} today={today} tile={tile} setTile={setTile} counts={counts} channels={(desk.data?.channels || []).filter(c => c.major || c.key === 'googleVacationRentals')} loading={desk.loading && !desk.data} />
@@ -195,9 +216,10 @@ export function AdminDesk({ canEdit }: { canEdit: boolean }) {
 // picture (where "not connected" is the standing gap, in plain text), then the rest of the work, and
 // only then the twelve counts. The order used to be: counts, one long list, channels.
 // Since 2026-12-19 (Jon): the counts board is first again, and every list below it is a closed bar.
-function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees, onLearn }: {
+function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading, loading, blockedState, onTile, onChannels, channelCheckedAt, onExemptFee, expedia, fees, onLearn, promos, onPromo, extras, onCopy, onExtras }: {
   work: WorkItem[]; rows: AdminRow[]; counts: Record<TileKey, number>; strip: ReturnType<typeof channelCounts>; offline: AdminRow[]
   projects: any[]; projectsLoading: boolean; loading: boolean; blockedState: 'ok' | 'loading' | 'error'; onTile: (k: TileKey) => void; onChannels: () => void; channelCheckedAt: string | null; onExemptFee?: (id: string, on?: boolean) => Promise<void>; expedia?: XStudy | null; fees?: FStudy | null; onLearn?: (body: { key: string; verdict?: Verdict | null; note?: string; fixed?: boolean }) => Promise<boolean>
+  promos?: PromoView | null; onPromo?: (x: PromoAsk) => Promise<string | null>; extras?: DeskExtras | null; onCopy: () => void; onExtras: () => void
 }) {
   // EXPEDIA (Jon, 2026-12-01): the buildings where Expedia bookings jumped, or carry a promotion, this week.
   const expLines = useMemo(() => (expedia?.buildings || []).filter(b => b.jump || b.onPromo > 0), [expedia])
@@ -208,6 +230,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
   const setExempt = async (id: string, on: boolean) => { if (!onExemptFee) return; setExempting(id); try { await onExemptFee(id, on) } finally { setExempting('') } }
   const [all, setAll] = useState(false)
   const [allStopped, setAllStopped] = useState(false)
+  const [allReplies, setAllReplies] = useState(false)
   // STOPPED SELLING, ranked by what is being lost: bookings that channel sent this listing in the last
   // 90 days, then the building's tier (High first), then how recently it last booked there.
   const stopped = useMemo(() => {
@@ -226,7 +249,15 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
   const stoppedShown = allStopped ? stopped : stopped.slice(0, 30)
   // The rest of the work. "Not connected" lines are not in it: a channel that was never set up is a
   // standing gap the Channels section counts, not forty amber lines ahead of a review reply.
-  const rest = useMemo(() => work.filter(w => !isStopped(w) && !isChannelGap(w) && w.kind !== 'fee'), [work])
+  const rest = useMemo(() => work.filter(w => !isStopped(w) && !isChannelGap(w) && w.kind !== 'fee' && w.kind !== 'reply'), [work])
+  const replies = useMemo(() => work.filter(w => w.kind === 'reply'), [work])
+  // Bookings with a fee, tax, rate or payout problem that no fix has settled. A large promotion is not in it:
+  // promotions have their own bar.
+  const wrong = useMemo(() => {
+    if (!fees) return 0
+    const openKeys = new Set(fees.groups.filter(g => g.kind !== 'promo' && !settled(g)).map(g => g.key))
+    return new Set(fees.flags.filter(f => openKeys.has(f.kind + '|' + f.building + '|' + f.channel)).map(f => f.resId)).size
+  }, [fees])
   const shown = all ? rest : rest.slice(0, 25)
   const nSev = (sv: Severity) => rest.filter(w => w.severity === sv).length
   // TOP ISSUES (Jon, 2026-12-02: "we should have a desk page with top issues, that would be listings
@@ -241,22 +272,22 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
     const lost = (xs: typeof stopped) => xs.reduce((a, x) => a + (x.cell?.bookings90d || 0), 0)
     if (air.length) out.push({ key: 'airbnb', tone: 'rose', name: 'Listings off Airbnb', meta: names(air.map(x => x.w.name)) + (lost(air) ? ' · Airbnb sent these ' + lost(air) + ' bookings in the last 90 days' : ''), n: String(air.length), go: { section: 'Stopped selling' } })
     if (noFee.length) out.push({ key: 'nofee', tone: 'rose', name: 'Listings with no cleaning fee', meta: names(noFee.map(x => x.w.name)) + ' · every booking made meanwhile loses the fee', n: String(noFee.length), go: { section: 'No cleaning fee' } })
-    if (fees && fees.counts.fee) out.push({ key: 'fee', tone: 'rose', name: 'Cleaning fee undercharged on bookings', meta: names(fees.groups.filter(g => g.kind === 'fee').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')) + ' · last ' + FEE_DAYS + ' days', n: usd(Math.round(fees.short)) + ' short', go: { section: 'Booking audit' } })
+    if (fees && fees.counts.fee) out.push({ key: 'fee', tone: 'rose', name: 'Cleaning fee undercharged on bookings', meta: names(fees.groups.filter(g => g.kind === 'fee').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')) + ' · last ' + FEE_DAYS + ' days', n: usd(Math.round(fees.short)) + ' short', go: { section: WRONG_TITLE } })
     // What we net against what we push (Jon, 2026-12-02): first the channels whose markup does not cover their fee, then the bookings that fell well under even that.
     const under = fees ? fees.channels.filter(c => c.net != null && c.net < 0.995 && c.netGap > 0) : []
-    if (under.length) out.push({ key: 'netchan', tone: 'rose', name: 'Channels netting under what we push', meta: under.map(c => c.channel + ' nets ' + (Math.round((c.net as number) * 1000) / 10) + '% (' + usd(Math.round(c.netGap)) + ' under in ' + FEE_DAYS + ' days)').join(' · '), n: usd(Math.round(under.reduce((a, c) => a + c.netGap, 0))) + ' under', go: { section: 'Booking audit' } })
-    if (fees && fees.counts.net) out.push({ key: 'net', tone: 'rose', name: 'Bookings netting well under what we pushed', meta: names(fees.groups.filter(g => g.kind === 'net').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.net), go: { section: 'Booking audit' } })
+    if (under.length) out.push({ key: 'netchan', tone: 'rose', name: 'Channels netting under what we push', meta: under.map(c => c.channel + ' nets ' + (Math.round((c.net as number) * 1000) / 10) + '% (' + usd(Math.round(c.netGap)) + ' under in ' + FEE_DAYS + ' days)').join(' · '), n: usd(Math.round(under.reduce((a, c) => a + c.netGap, 0))) + ' under', go: { section: WRONG_TITLE } })
+    if (fees && fees.counts.net) out.push({ key: 'net', tone: 'rose', name: 'Bookings netting well under what we pushed', meta: names(fees.groups.filter(g => g.kind === 'net').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.net), go: { section: WRONG_TITLE } })
     if (other.length) {
       const by: Record<string, number> = {}
       for (const x of other) { const c = channelLabel(x.w.channel || ''); by[c] = (by[c] || 0) + 1 }
       out.push({ key: 'ota', tone: 'amber', name: 'Listings off other channels', meta: Object.entries(by).sort((a, b) => b[1] - a[1]).map(([c, n]) => c + ' ' + n).join(' · ') + (lost(other) ? ' · ' + lost(other) + ' bookings in the last 90 days' : ''), n: String(other.length), go: { section: 'Stopped selling' } })
     }
-    if (fees && fees.counts.tax) out.push({ key: 'tax', tone: 'rose', name: 'Bookings with no tax or low tax', meta: names(fees.groups.filter(g => g.kind === 'tax').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.tax), go: { section: 'Booking audit' } })
+    if (fees && fees.counts.tax) out.push({ key: 'tax', tone: 'rose', name: 'Bookings with no tax or low tax', meta: names(fees.groups.filter(g => g.kind === 'tax').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.tax), go: { section: WRONG_TITLE } })
     const expPromo = expLines.reduce((a, b) => a + (b.onPromo || 0), 0)
     const bigPromo = fees ? fees.counts.promo : 0
-    if (expPromo || bigPromo) out.push({ key: 'promo', tone: 'amber', name: 'Promotions on bookings', meta: [expPromo ? expPromo + ' Expedia bookings this week on ' + names((expedia?.promos || []).filter(p => p.week > 0).map(p => p.name), 2) : '', bigPromo ? bigPromo + ' with 20% or more off' : '', fees && fees.promos.length ? 'in ' + FEE_DAYS + ' days: ' + fees.promos.slice(0, 3).map(promoText).join(', ') : ''].filter(Boolean).join(' · '), n: String(expPromo + bigPromo), go: { section: expPromo ? 'Expedia promotions' : 'Booking audit' } })
-    if (fees && fees.counts.rate) out.push({ key: 'rate', tone: 'amber', name: 'Bookings at under half the usual rate', meta: names(fees.groups.filter(g => g.kind === 'rate').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.rate), go: { section: 'Booking audit' } })
-    if (fees && fees.counts.revfee) out.push({ key: 'revfee', tone: 'amber', name: 'Bookings with no Revenue Fee', meta: names(fees.groups.filter(g => g.kind === 'revfee').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.revfee), go: { section: 'Booking audit' } })
+    if (expPromo || bigPromo) out.push({ key: 'promo', tone: 'amber', name: 'Promotions on bookings', meta: [expPromo ? expPromo + ' Expedia bookings this week on ' + names((expedia?.promos || []).filter(p => p.week > 0).map(p => p.name), 2) : '', bigPromo ? bigPromo + ' with 20% or more off' : '', fees && fees.promos.length ? 'in ' + FEE_DAYS + ' days: ' + fees.promos.slice(0, 3).map(promoText).join(', ') : ''].filter(Boolean).join(' · '), n: String(expPromo + bigPromo), go: { section: expPromo ? 'Expedia promotions' : WRONG_TITLE } })
+    if (fees && fees.counts.rate) out.push({ key: 'rate', tone: 'amber', name: 'Bookings at under half the usual rate', meta: names(fees.groups.filter(g => g.kind === 'rate').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.rate), go: { section: WRONG_TITLE } })
+    if (fees && fees.counts.revfee) out.push({ key: 'revfee', tone: 'amber', name: 'Bookings with no Revenue Fee', meta: names(fees.groups.filter(g => g.kind === 'revfee').map(g => g.building + ' on ' + g.channel + ' (' + g.n + ')')), n: String(fees.counts.revfee), go: { section: WRONG_TITLE } })
     // Added beside what he listed: the three other counts on this desk that cost bookings or reviews.
     if (counts.replyOwed) out.push({ key: 'reply', tone: 'amber', name: 'Reviews waiting for a reply', meta: 'a reply is owed on these listings', n: String(counts.replyOwed), go: { tile: 'replyOwed' } })
     if (counts.lowReviews) out.push({ key: 'low', tone: 'amber', name: 'Listings with recent low reviews', meta: 'a low review in the last 30 days', n: String(counts.lowReviews), go: { tile: 'lowReviews' } })
@@ -279,84 +310,33 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           is a closed bar with its count; tap one to open it.
           THE NUMBERS — each one is the filter its click applies on the Listings tab. Colour only where
           a person has to act (stopped selling, replies, low reviews); the rest are plain counts. */}
-      <LeanSection title="All counts" right={<span className="text-[11px] text-muted">click one to see those listings</span>}>
+      <LeanSection title="All counts" right={<span className="text-[11px] text-muted">click one to open its list</span>}>
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-6 gap-1.5">
-          {TILES.map(t => {
-            const n = counts[t.key]
-            const pending = loading || (t.key === 'blocked' && blockedState !== 'ok')
-            const tone = n === 0 ? 'text-muted/60' : (t.key === 'notForSale' || t.key === 'noCleaningFee') ? 'text-rose-700' : (t.key === 'replyOwed' || t.key === 'lowReviews') ? 'text-amber-800' : 'text-ink'
+          {BOARD.map(k => {
+            const own = k === 'promo' || k === 'wrong'
+            const t = own ? null : TILES.find(x => x.key === k)!
+            const n = k === 'promo' ? promos?.waiting || 0 : k === 'wrong' ? wrong : counts[k]
+            const pending = loading || (k === 'promo' && !promos) || (k === 'wrong' && !fees) || (k === 'blocked' && blockedState !== 'ok')
+            const tone = n === 0 ? 'text-muted/60' : (k === 'promo' || k === 'wrong' || k === 'notForSale' || k === 'noCleaningFee') ? 'text-rose-700' : (k === 'replyOwed' || k === 'lowReviews') ? 'text-amber-800' : 'text-ink'
+            const label = k === 'promo' ? 'New on a promotion' : k === 'wrong' ? 'Wrong on a booking' : TILE_LABEL[k] || t!.label
+            const hint = k === 'promo' ? 'Bookings made in the last 30 days, not arrived yet, on a promotion nobody has answered for. Click to open them'
+              : k === 'wrong' ? 'Bookings from the last ' + FEE_DAYS + ' days with a low fee, no tax, a low rate or a payout under what we pushed. Click to open them'
+              : t!.hint + (k === 'blocked' && blockedState !== 'ok' ? (blockedState === 'error' ? '. The calendar could not be read' : '. Reading the calendar…') : '') + '. Click to see these listings'
             return (
-              <button key={t.key} onClick={() => onTile(t.key)} title={t.hint + (t.key === 'blocked' && blockedState !== 'ok' ? (blockedState === 'error' ? ' — the calendar could not be read' : ' — reading the calendar…') : '') + ' — click to see these listings'}
+              <button key={k} onClick={() => (own ? goTo({ section: k === 'promo' ? PROMO_TITLE : WRONG_TITLE }) : onTile(k as TileKey))} title={hint}
                 className="text-left rounded-xl border border-line bg-white px-2.5 py-2 min-w-0 hover:border-ink/30 transition">
                 <span className={'block text-[20px] leading-none font-bold tabular-nums ' + (pending ? 'text-muted/60' : tone)}>{pending ? '…' : n}</span>
-                <span className="block mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted truncate">{TILE_LABEL[t.key] || t.label}</span>
+                <span className="block mt-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted truncate">{label}</span>
               </button>
             )
           })}
         </div>
       </LeanSection>
 
-      {!loading && top.length > 0 && (
-        <LeanSection fold="closed" title="Top issues" n={top.length} tone="rose" right={<span className="text-[11px] text-muted">most costly first · click one to open it</span>}>
-          <LeanList>
-            {top.map((t, i) => (
-              <LeanRow key={'top:' + t.key} tint={t.tone}
-                lead={<span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold tabular-nums text-ink">{i + 1}</span>}
-                name={<button onClick={() => goTo(t.go)} className="text-left font-semibold hover:underline">{t.name}</button>} meta={t.meta}
-                tags={<Tag tone={t.tone}>{t.n}</Tag>} />
-            ))}
-          </LeanList>
-        </LeanSection>
-      )}
-      {/* NO CLEANING FEE (Jon, 2026-11-24: "catch properties without a cleaning fee. That should be red
-          urgent"). First on the desk, and only there when a listing has none: every booking made while
-          the fee is empty loses it. Eve names the same listings in the leadership room. */}
-      {!loading && (noFee.length > 0 || feeExcused.length > 0) && (
-        <LeanSection fold="closed" title="No cleaning fee" n={noFee.length} tone={noFee.length ? 'rose' : undefined} right={<span className="text-[11px] text-muted">guests are charged nothing for the clean</span>}>
-          {noFee.length > 0 && <LeanList>
-            {noFee.map(({ w, r }) => (
-              <LeanRow key={'fee:' + w.listingId} tint="rose"
-                lead={<Link href={w.href} className={btn} title={w.why}>{w.verb}</Link>}
-                name={w.name} meta={<>{w.building}{r && r.listed === false ? ' · not listed yet' : ''}</>}
-                tags={<Tag tone="roseSolid" title={w.why}>Urgent</Tag>}
-                actions={<>
-                  {onExemptFee ? <button className={ghost} disabled={!!exempting} title="This listing has no cleaning fee on purpose: take it off this list and out of Eve's Slack message" onClick={() => setExempt(w.listingId, true)}>{exempting === w.listingId ? 'Saving…' : 'Not needed'}</button> : null}
-                  <IconBtn title="Open the listing in Guesty (Pricing holds the cleaning fee)" href={'https://app.guesty.com/properties/' + encodeURIComponent(w.listingId)}><ExternalLink size={14} /></IconBtn>
-                  <IconBtn title="Open the unit page" href={'/listings/' + encodeURIComponent(w.listingId)}><Home size={14} /></IconBtn>
-                </>}>
-                <p className="text-[12.5px] text-ink/85">{w.why}.</p>
-              </LeanRow>
-            ))}
-          </LeanList>}
-          {feeExcused.length > 0 && (
-            <p className="mt-1.5 px-1 text-[11.5px] text-muted">No fee on purpose: {feeExcused.map((r, i) => (
-              <span key={r.id}>{i ? ' · ' : ''}{r.name}{onExemptFee ? <> <button className="font-semibold text-ink hover:underline disabled:opacity-50" disabled={!!exempting} title="Put this listing back on the red list" onClick={() => setExempt(r.id, false)}>undo</button></> : null}</span>
-            ))}</p>
-          )}
-        </LeanSection>
-      )}
-
-      {/* STOPPED SELLING */}
-      <LeanSection fold="closed" title="Stopped selling" n={loading ? undefined : counts.notForSale} tone={stopped.length ? 'rose' : undefined}
-        right={stopped.length ? <span className="text-[11px] text-muted">{stopped.length !== counts.notForSale ? stopped.length + ' channel connections on ' + counts.notForSale + ' listings · ' : ''}most bookings lost first</span> : undefined}>
-        {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : stopped.length === 0 ? <LeanEmpty>Nothing that was selling has stopped.</LeanEmpty> : (
-          <LeanList>
-            {stoppedShown.map(({ w, cell, url, tier }) => (
-              <LeanRow key={w.listingId + ':' + (w.channel || '')}
-                lead={<Link href={here(w.href)} className={btn} title={w.why}>{w.verb}</Link>}
-                name={w.name} meta={<>{w.building ? w.building + ' · ' : ''}{w.title}{cell?.since ? ' · since ' + shortDay(cell.since) : ''}</>}
-                tags={cell ? <>{tier === 'high' ? <Tag title="High-income building: $150 a night or more over the last 12 months, or flagged">High</Tag> : null}<Tag title={'Bookings ' + channelLabel(w.channel || '') + ' sent this listing in the last 90 days' + (cell.lastBookingAt ? ' · last one ' + String(cell.lastBookingAt).slice(0, 10) : ' · none in 12 months')}>{cell.bookings90d ? cell.bookings90d + ' booked in 90d' : cell.lastBookingAt ? 'last booked ' + shortDay(cell.lastBookingAt) : 'never booked there'}</Tag></> : tier === 'high' ? <Tag title="High-income building: $150 a night or more over the last 12 months, or flagged">High</Tag> : undefined}
-                actions={<>
-                  {url ? <IconBtn title={'Open the ' + channelLabel(w.channel || '') + ' page'} href={url}><ExternalLink size={14} /></IconBtn> : null}
-                  <IconBtn title="Open the unit page" href={'/listings/' + encodeURIComponent(w.listingId)}><Home size={14} /></IconBtn>
-                </>}>
-                <p className="text-[12.5px] text-ink/85">{w.why}</p>
-              </LeanRow>
-            ))}
-            {stopped.length > stoppedShown.length && <li className="px-4 py-2 text-center"><button onClick={() => setAllStopped(true)} className="text-[12.5px] font-semibold text-muted hover:text-ink">Show all {stopped.length}</button></li>}
-          </LeanList>
-        )}
-      </LeanSection>
+      {/* WORK THROUGH (Jon, 2026-12-28: he picked the admin desk as the first role board to build). The seven
+          bars the administrator works, in order, each closed until tapped. The first opens by itself only
+          while a new booking on a promotion is waiting for an answer. */}
+      {promos && <PromoDesk view={promos} onAnswer={onPromo} />}
 
       {/* THE BOOKING AUDIT (Jon, 2026-12-02: "an auditor that checks this daily and looks for issues,
           flags them … promotions, low rates, missing fees, taxes"). Each booking made in the last 30
@@ -364,7 +344,7 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
           drawn when there is one. The same list goes to the leadership room and into the morning
           email (lib/fee-watch). */}
       {fees && fees.flags.length > 0 && (
-        <LeanSection fold="closed" title="Booking audit" n={fees.groups.length}
+        <LeanSection fold="closed" title={WRONG_TITLE} n={wrong}
           right={<span className="text-[11px] text-muted">{headline2(fees)} · {fees.looked.toLocaleString()} bookings made {shortDay(fees.from)} to {shortDay(fees.to)}</span>}>
           {/* ONE LIST, BIGGEST FIRST (Jon, 2026-12-03: "needs to be easier to read … actionable steps …
               organized by importance or impact"): each line says where and what is wrong, what it costs,
@@ -427,6 +407,86 @@ function DeskTab({ work, rows, counts, strip, offline, projects, projectsLoading
         </LeanSection>
       )}
 
+      {/* STOPPED SELLING */}
+      <LeanSection fold="closed" title="Stopped selling" n={loading ? undefined : counts.notForSale} tone={stopped.length ? 'rose' : undefined}
+        right={stopped.length ? <span className="text-[11px] text-muted">{stopped.length !== counts.notForSale ? stopped.length + ' channel connections on ' + counts.notForSale + ' listings · ' : ''}most bookings lost first</span> : undefined}>
+        {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : stopped.length === 0 ? <LeanEmpty>Nothing that was selling has stopped.</LeanEmpty> : (
+          <LeanList>
+            {stoppedShown.map(({ w, cell, url, tier }) => (
+              <LeanRow key={w.listingId + ':' + (w.channel || '')}
+                lead={<Link href={here(w.href)} className={btn} title={w.why}>{w.verb}</Link>}
+                name={w.name} meta={<>{w.building ? w.building + ' · ' : ''}{w.title}{cell?.since ? ' · since ' + shortDay(cell.since) : ''}</>}
+                tags={cell ? <>{tier === 'high' ? <Tag title="High-income building: $150 a night or more over the last 12 months, or flagged">High</Tag> : null}<Tag title={'Bookings ' + channelLabel(w.channel || '') + ' sent this listing in the last 90 days' + (cell.lastBookingAt ? ' · last one ' + String(cell.lastBookingAt).slice(0, 10) : ' · none in 12 months')}>{cell.bookings90d ? cell.bookings90d + ' booked in 90d' : cell.lastBookingAt ? 'last booked ' + shortDay(cell.lastBookingAt) : 'never booked there'}</Tag></> : tier === 'high' ? <Tag title="High-income building: $150 a night or more over the last 12 months, or flagged">High</Tag> : undefined}
+                actions={<>
+                  {url ? <IconBtn title={'Open the ' + channelLabel(w.channel || '') + ' page'} href={url}><ExternalLink size={14} /></IconBtn> : null}
+                  <IconBtn title="Open the unit page" href={'/listings/' + encodeURIComponent(w.listingId)}><Home size={14} /></IconBtn>
+                </>}>
+                <p className="text-[12.5px] text-ink/85">{w.why}</p>
+              </LeanRow>
+            ))}
+            {stopped.length > stoppedShown.length && <li className="px-4 py-2 text-center"><button onClick={() => setAllStopped(true)} className="text-[12.5px] font-semibold text-muted hover:text-ink">Show all {stopped.length}</button></li>}
+          </LeanList>
+        )}
+      </LeanSection>
+
+      {/* NO CLEANING FEE (Jon, 2026-11-24: "catch properties without a cleaning fee. That should be red
+          urgent"). First on the desk, and only there when a listing has none: every booking made while
+          the fee is empty loses it. Eve names the same listings in the leadership room. */}
+      {!loading && (noFee.length > 0 || feeExcused.length > 0) && (
+        <LeanSection fold="closed" title="No cleaning fee" n={noFee.length} tone={noFee.length ? 'rose' : undefined} right={<span className="text-[11px] text-muted">guests are charged nothing for the clean</span>}>
+          {noFee.length > 0 && <LeanList>
+            {noFee.map(({ w, r }) => (
+              <LeanRow key={'fee:' + w.listingId} tint="rose"
+                lead={<Link href={w.href} className={btn} title={w.why}>{w.verb}</Link>}
+                name={w.name} meta={<>{w.building}{r && r.listed === false ? ' · not listed yet' : ''}</>}
+                tags={<Tag tone="roseSolid" title={w.why}>Urgent</Tag>}
+                actions={<>
+                  {onExemptFee ? <button className={ghost} disabled={!!exempting} title="This listing has no cleaning fee on purpose: take it off this list and out of Eve's Slack message" onClick={() => setExempt(w.listingId, true)}>{exempting === w.listingId ? 'Saving…' : 'Not needed'}</button> : null}
+                  <IconBtn title="Open the listing in Guesty (Pricing holds the cleaning fee)" href={'https://app.guesty.com/properties/' + encodeURIComponent(w.listingId)}><ExternalLink size={14} /></IconBtn>
+                  <IconBtn title="Open the unit page" href={'/listings/' + encodeURIComponent(w.listingId)}><Home size={14} /></IconBtn>
+                </>}>
+                <p className="text-[12.5px] text-ink/85">{w.why}.</p>
+              </LeanRow>
+            ))}
+          </LeanList>}
+          {feeExcused.length > 0 && (
+            <p className="mt-1.5 px-1 text-[11.5px] text-muted">No fee on purpose: {feeExcused.map((r, i) => (
+              <span key={r.id}>{i ? ' · ' : ''}{r.name}{onExemptFee ? <> <button className="font-semibold text-ink hover:underline disabled:opacity-50" disabled={!!exempting} title="Put this listing back on the red list" onClick={() => setExempt(r.id, false)}>undo</button></> : null}</span>
+            ))}</p>
+          )}
+        </LeanSection>
+      )}
+
+      {/* REVIEWS TO ANSWER: its own bar since 2026-12-28; it used to sit inside Do now. */}
+      <LeanSection fold="closed" title="Reviews to answer" n={loading ? undefined : replies.length} right={<Link href="/reviews?tab=reply" className="text-[11.5px] font-semibold text-muted hover:text-ink">Open Reviews →</Link>}>
+        {loading ? <LeanEmpty>Reading the portfolio…</LeanEmpty> : replies.length === 0 ? <LeanEmpty>No review is waiting for a reply.</LeanEmpty> : (
+          <LeanList>
+            {(allReplies ? replies : replies.slice(0, 25)).map(w => (
+              <LeanRow key={'r:' + w.listingId} lead={<Link href={here(w.href)} className={btn}>{w.verb}</Link>} name={w.name} meta={w.building}
+                tags={<Tag tone={SEV_TONE[w.severity]} title={w.why}>{w.title.replace(' waiting for a reply', '')}</Tag>} />
+            ))}
+            {replies.length > 25 && !allReplies && <li className="px-4 py-2 text-center"><button onClick={() => setAllReplies(true)} className="text-[12.5px] font-semibold text-muted hover:text-ink">Show all {replies.length}</button></li>}
+          </LeanList>
+        )}
+      </LeanSection>
+
+      {extras?.copy && <CopyFixBar copy={extras.copy} onAll={onCopy} />}
+      {extras?.onboarding && <OnboardingBar data={extras.onboarding} today={extras.today} onChanged={onExtras} />}
+
+      {/* EVERYTHING ELSE that was on the desk, unchanged. */}
+      <p className="px-1 pt-3 pb-0.5 text-[11px] font-bold uppercase tracking-wider text-muted">More</p>
+      {!loading && top.length > 0 && (
+        <LeanSection fold="closed" title="Top issues" n={top.length} tone="rose" right={<span className="text-[11px] text-muted">most costly first · click one to open it</span>}>
+          <LeanList>
+            {top.map((t, i) => (
+              <LeanRow key={'top:' + t.key} tint={t.tone}
+                lead={<span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-100 text-[11px] font-bold tabular-nums text-ink">{i + 1}</span>}
+                name={<button onClick={() => goTo(t.go)} className="text-left font-semibold hover:underline">{t.name}</button>} meta={t.meta}
+                tags={<Tag tone={t.tone}>{t.n}</Tag>} />
+            ))}
+          </LeanList>
+        </LeanSection>
+      )}
       {/* EXPEDIA PROMOTIONS (Jon, 2026-12-01: "see if there's any influx in reservations and see if
           there's a promotion attached to it; if so, flag it"). Only drawn when the morning's Expedia
           watch found a promotion on this week's bookings or a building well above its typical week.

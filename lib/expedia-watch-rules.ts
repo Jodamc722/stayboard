@@ -211,9 +211,12 @@ export function nextState(s: XStudy, st: XState, today: string, nowIso: string, 
   const jumps: Record<string, string> = {}
   if (posted) for (const n of now.promos) if (!Object.keys(promos).some(k => k.toLowerCase() === n.toLowerCase())) promos[n] = today
   for (const b of now.jumps) { if (st.jumps[b]) jumps[b] = st.jumps[b]; else if (posted) jumps[b] = today }
-  // a booking announced on its own stays remembered while it is inside the window
+  // A booking announced on its own stays remembered, by the day it was said, for as long as it could be
+  // announced again. It used to be kept only while its id was in `cache`, which holds Expedia bookings
+  // alone, so an Airbnb or Vrbo booking was forgotten an hour later and announced again every other hour.
   const alerted: Record<string, string> = {}
-  for (const id of Object.keys(st.alerted || {})) if (id in cache) alerted[id] = st.alerted[id]
+  const keepFrom = addDays(today, -(ALERT_DAYS + 1))
+  for (const id of Object.keys(st.alerted || {})) if (st.alerted[id] >= keepFrom) alerted[id] = st.alerted[id]
   return { promos, jumps, lastDay: posted ? today : st.lastDay, lastRun: nowIso, lastError: null, cache, last: s, alerted }
 }
 
@@ -284,20 +287,26 @@ export function channelLabel(source: unknown): string {
   if (/booking/i.test(s)) return 'Booking.com'
   if (/marriott/i.test(s)) return 'Homes & Villas by Marriott'
   if (/whimstay/i.test(s)) return 'Whimstay'
+  if (/blueground|nestpick/i.test(s)) return 'Blueground'
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : 'OTA'
 }
-/** The promotions on a non-Expedia OTA booking, from its invoice lines: names joined, or '' when none (or it is ours). */
-export function otaPromoOf(source: unknown, items: unknown): string {
-  if (isExpedia(source) || OWN_SOURCE.test(str(source)) || !Array.isArray(items)) return ''
-  const names: string[] = []
+/** The promotion lines on a non-Expedia OTA booking, one per name with its dollars off. Empty when none (or it is ours). */
+export function otaPromoLines(source: unknown, items: unknown): { name: string; off: number }[] {
+  if (isExpedia(source) || OWN_SOURCE.test(str(source)) || !Array.isArray(items)) return []
+  const lines: { name: string; off: number }[] = []
   for (const i of items as any[]) {
     const title = str(i?.title), type = str(i?.type), amount = Number(i?.amount)
     if (!title || !(amount < 0) || NOT_PROMO.test(title)) continue
     if (!PROMO_TYPE.test(type) && !PROMO_WORDS.test(title)) continue
     const name = type.toUpperCase() === 'GENERIC_CHANNEL_DISCOUNT' && /^discount$/i.test(title) ? 'Channel discount' : title.slice(0, 60)
-    if (!names.includes(name)) names.push(name)
+    const had = lines.find(l => l.name === name)
+    if (had) had.off += -amount; else lines.push({ name, off: -amount })
   }
-  return names.join(', ')
+  return lines
+}
+/** The promotions on a non-Expedia OTA booking, from its invoice lines: names joined, or '' when none (or it is ours). */
+export function otaPromoOf(source: unknown, items: unknown): string {
+  return otaPromoLines(source, items).map(l => l.name).join(', ')
 }
 export function newPromoBookings(bookings: XBooking[], promos: XPromos, alerted: Record<string, string>, today: string): XBooking[] {
   const from = addDays(today, -ALERT_DAYS)
