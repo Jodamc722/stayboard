@@ -75,6 +75,13 @@ export async function getOpsPresets(): Promise<OpsPresets> {
     const have = new Set(presets.vendorBuildings.map(v => v.id))
     for (const v of await getVendors()) {
       if (!v.buildings.length || have.has('vendor:' + v.key)) continue
+      // ONLY A CLEANING CREW TAKES A BUILDING'S CLEANS (2026-12-17). The registry also holds repair
+      // vendors tagged to the buildings they serve (18 Palm Beach handymen, plumbers and locksmiths
+      // were added for Capri and Lucerne on Dec 16), and every one of them used to turn into a
+      // cleaning vendor here, so Capri and Lucerne — cleaned in house since Dec 7 — read as "A Handyman
+      // For Hire staff" on the boards and fell out of the scheduler. A trade other than cleaning or
+      // staffing is a repair vendor: it never owns a building's cleans. No trade = the older crews.
+      if (v.trade && !/^(cleaning|staffing|housekeeping)$/i.test(v.trade)) continue
       presets.vendorBuildings.push({
         id: 'vendor:' + v.key, label: v.label,
         terms: [], wordTerms: v.buildings,

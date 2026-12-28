@@ -24,6 +24,7 @@ import { requireCron, cronAllowed } from '@/lib/cron-auth'
 import { withRouteReceipt } from '@/lib/automation-runs'
 import { integrityChecks, engineFailedCheck, emailIntegrityFailures, integrityIgnoreNames, shouldEmailIntegrity, markIntegrityEmailed } from '@/lib/labor-integrity'
 import { atEasternHour } from '@/lib/et-clock'
+import { kpiWeek } from '@/lib/one-page-dash-rules'
 import { laborDeliveredToday, freshLabor30 } from '@/lib/briefs/labor-scorecard'
 
 export const dynamic = 'force-dynamic'
@@ -145,12 +146,15 @@ async function send(req: NextRequest) {
     await setSetting('labor_trueup_snapshot', snap, 'cron').catch(() => null)
     // THE LAST TWO WEEKS, WEEK BY WEEK (Jon, 2026-12-02: asked for the weekly cost per clean, hours and revenue
     // by market, and they could not be read back: payroll comes live from Homebase and only the 30 days were
-    // kept). Two seven-day windows ending yesterday, each through the same engine, stored beside the 30 days.
+    // kept). The last two full KPI WEEKS, SUNDAY TO SATURDAY (2026-12-28: these were "the last seven days",
+    // a Monday-to-Sunday week on a Monday, so they never matched the KPI week or Eric's county card), each
+    // through the same engine, stored beside the 30 days.
     // A week with partial payroll is left out rather than stored understated, and nothing here can fail the
     // run above: the 30-day snapshot is already saved.
     const weekly: any[] = []
-    for (const [a, b] of [[-7, -1], [-14, -8]] as [number, number][]) {
-      const wf = dISO(addDays(now, a)), wt = dISO(addDays(now, b))
+    const thisSunday = kpiWeek(today).from
+    const dayBack = (day: string, n: number) => new Date(new Date(day + 'T12:00:00Z').getTime() - n * 864e5).toISOString().slice(0, 10)
+    for (const { from: wf, to: wt } of [kpiWeek(dayBack(thisSunday, 1)), kpiWeek(dayBack(thisSunday, 8))]) {
       try {
         const ec: any = await laborEconomics({ from: wf, to: wt, market: 'all' })
         if (ec.payrollAudit && !ec.payrollAudit.complete) { weekly.push({ from: wf, to: wt, partialPayroll: true }); continue }

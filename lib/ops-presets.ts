@@ -93,6 +93,22 @@ export function vendorRegex(list: VendorBuilding[], asOf?: string | null): RegEx
   return pats.length ? new RegExp(pats.join('|'), 'i') : /(?!)/
 }
 
+/**
+ * The first day our own crew cleaned this unit, when its building used to be a vendor's and is not any
+ * more (Capri and Lucerne 2026-12-07, Park Towers 2026-12-22); null for every other unit. A report that
+ * covers the switch reads each clean by its OWN day with this, so the cleans before it stay the vendor's
+ * and the ones after it are ours, whatever day the report starts.
+ */
+export function inHouseSince(list: VendorBuilding[], s: string): string | null {
+  const hay = String(s || '')
+  for (const v of (list || [])) {
+    if (!v || v.enabled || !v.inHouseFrom) continue
+    const pats = patternsFor(v)
+    if (pats.length && new RegExp(pats.join('|'), 'i').test(hay)) return v.inHouseFrom
+  }
+  return null
+}
+
 /** Regex matching enabled vendor buildings whose vendor doesn't close Breezeway tasks. */
 export function untrackedRegex(list: VendorBuilding[]): RegExp {
   const pats = (list || []).filter(v => v && v.enabled && v.untracked).flatMap(patternsFor)

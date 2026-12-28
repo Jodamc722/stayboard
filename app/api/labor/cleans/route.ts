@@ -16,7 +16,7 @@ import { requireVrUser } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getOpsPresets, getSetting } from '@/lib/app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from '@/lib/clean-rates'
-import { vendorRegex, benchmarkMinutes } from '@/lib/ops-presets'
+import { vendorRegex, inHouseSince, benchmarkMinutes } from '@/lib/ops-presets'
 import { isDepartureCleanName } from '@/lib/breezeway'
 import { marketOf } from '@/lib/segments'
 import { isTaskDone } from '@/lib/task-categories'
@@ -73,7 +73,7 @@ export async function GET(req: NextRequest) {
   // building has a rate for that size; the bedroom-count minutes remain for units it does not cover.
   const cleanRates = resolveCleanRates(await getSetting<any>(CLEAN_RATES_KEY, null).catch(() => null))
   const longNights = Math.max(2, Number(timing.longStayNights) || 10)
-  const VENDOR_RE = vendorRegex((presets as any).vendorBuildings, from)   // as of the window's first day
+  const VENDOR_RE = vendorRegex((presets as any).vendorBuildings)   // each clean below is read by its own day (inHouseSince)
 
   let listings: any[], tasks: any[], reservations: any[], partial = false
   try {
@@ -103,7 +103,7 @@ export async function GET(req: NextRequest) {
     const vendor = VENDOR_RE ? VENDOR_RE.test(str(l.building) + ' ' + name) : false
     lmap[String(l.id)] = {
       name, building: str(l.building), bedrooms: l.bedrooms == null ? null : Number(l.bedrooms),
-      vendor, dead: DEAD.includes(str(l.status).toLowerCase()),
+      vendor, vendorUntil: inHouseSince((presets as any).vendorBuildings, str(l.building) + ' ' + name), dead: DEAD.includes(str(l.status).toLowerCase()),
       market: vendor ? 'vendor' : String(marketOf(l.building, l.address_city, name) || '').toLowerCase(),
     }
   }
@@ -132,7 +132,9 @@ export async function GET(req: NextRequest) {
     // "not finished" (64 of them in one fortnight, labor audit 2026-09-21) and read as work
     // nobody closed. Cancelled is the same thing.
     if (/^(deleted|cancel)/.test(str(t.status).toLowerCase())) continue
-    const li = lmap[String(t.reference_property_id)]
+    const li0 = lmap[String(t.reference_property_id)]
+    // Capri, Lucerne and Park Towers came in house part way through a month: the clean's own day decides.
+    const li = li0 && li0.vendorUntil && (dOf(t.finished_at) || dOf(t.scheduled_date)) < li0.vendorUntil ? { ...li0, vendor: true, market: 'vendor' } : li0
     if (market !== 'all' && (li?.market || 'unassigned') !== market) continue
     if (unitFilter && String(t.reference_property_id) !== unitFilter) continue
 

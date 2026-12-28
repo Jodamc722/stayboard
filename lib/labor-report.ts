@@ -36,7 +36,7 @@ import { pageRows } from './db-page'
 import { isLiveStay } from './stay-status'
 import { marketOf } from './segments'
 import { getOpsPresets } from './app-settings'
-import { vendorRegex } from './ops-presets'
+import { vendorRegex, inHouseSince } from './ops-presets'
 import { laborEconomics } from './labor-econ'
 import { getCrew } from './crew'
 
@@ -205,17 +205,18 @@ export async function buildLaborReport(from: string, to: string): Promise<LaborR
 
   // ---- checkouts = cleans owed ------------------------------------------------
   const presets = await getOpsPresets()
-  const VEN = vendorRegex(presets.vendorBuildings, from)   // as of the window's first day (see lib/ops-presets)
+  const VEN = vendorRegex(presets.vendorBuildings)   // each checkout below is read by its own day (inHouseSince)
   // .limit(2000) never returned more than PostgREST's 1000 (see lib/db-page): every listing past
   // the cap silently lost its market and its vendor flag, which moved checkouts between markets.
   const { rows: lRows } = await pageRows<any>((a, b) => db
     .from('guesty_listings').select('id,nickname,title,building,address_city').order('id').range(a, b), 6)
-  const lmap: Record<string, { name: string; vendor: boolean; market: string }> = {}
+  const lmap: Record<string, { name: string; vendor: boolean; vendorUntil: string | null; market: string }> = {}
   for (const l of ((lRows || []) as any[])) {
     const nm = l.nickname || l.title || String(l.id)
     lmap[String(l.id)] = {
       name: nm,
       vendor: VEN.test(str(l.building)) || VEN.test(nm),
+      vendorUntil: inHouseSince(presets.vendorBuildings, str(l.building) + ' ' + nm),
       market: String(marketOf(l.building, l.address_city, nm) || 'Miami'),
     }
   }
@@ -226,7 +227,7 @@ export async function buildLaborReport(from: string, to: string): Promise<LaborR
   for (const r of ((rRows || []) as any[])) {
     if (!isLiveStay(r.status)) continue
     const li = lmap[String(r.listing_id)]
-    if (li && li.vendor) { vendorCheckouts++; continue }
+    if (li && (li.vendor || (li.vendorUntil && str(r.check_out).slice(0, 10) < li.vendorUntil))) { vendorCheckouts++; continue }
     checkouts++
     const fee = Number(r.cleaning)
     if (Number.isFinite(fee)) cleaningRevenue += fee

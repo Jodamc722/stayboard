@@ -25,7 +25,7 @@ import { getLaborSettings } from '@/lib/labor-settings'
 import { marketOf } from '@/lib/segments'
 import { getOpsPresets, getSetting } from '@/lib/app-settings'
 import { MULTI_ASSIGN_KEY, readMultiAssign } from '@/lib/crew-share'
-import { vendorRegex } from '@/lib/ops-presets'
+import { vendorRegex, inHouseSince } from '@/lib/ops-presets'
 import { staffByName, resolveStaff } from '@/lib/staffing'
 import { laborEconomics, kindOfTask } from '@/lib/labor-econ'
 import { etDay } from '@/lib/clean-day'
@@ -180,7 +180,7 @@ export async function GET(req: Request) {
     // Same rule as the ops board: vendor-cleaned buildings (operator-editable in /users -> Ops presets)
     // live in the vendor bucket, not inside their geographic market's numbers.
     const presets = await getOpsPresets()
-    const VENDOR_RE = vendorRegex(presets.vendorBuildings, start)   // as of the window's first day
+    const VENDOR_RE = vendorRegex(presets.vendorBuildings)   // each clean and checkout is read by its own day (inHouseSince)
 
     // ONE audited pull. This route used to fetch timecards twice — unaudited here, audited
     // inside the engine — and the two could disagree: a Homebase week failing for one call and
@@ -196,14 +196,15 @@ export async function GET(req: Request) {
     const listingRows = listingPage.rows
     const timecardsAll = tcAudit.cards
 
-    const lmap: Record<string, { market: string; name: string; vendor: boolean }> = {}
+    const lmap: Record<string, { market: string; name: string; vendor: boolean; vendorUntil: string | null }> = {}
     for (const l of listingRows) {
       const name = l.nickname || l.title || 'Unit'
       const vendor = VENDOR_RE.test(String(l.building || '')) || VENDOR_RE.test(String(name))
-      lmap[String(l.id)] = { market: vendor ? 'vendor' : marketOf(l.building, l.address_city, name).toLowerCase(), name, vendor }
+      lmap[String(l.id)] = { market: vendor ? 'vendor' : marketOf(l.building, l.address_city, name).toLowerCase(), name, vendor, vendorUntil: inHouseSince(presets.vendorBuildings, String(l.building || '') + ' ' + name) }
     }
-    const marketFilter = (listingId: any) =>
-      marketParam === 'all' || (lmap[String(listingId)]?.market === marketParam)
+    const vendorOnDay = (listingId: any, day: string) => { const li = lmap[String(listingId)]; return !!li && (li.vendor || (!!li.vendorUntil && day < li.vendorUntil)) }
+    const marketFilter = (listingId: any, day: string) =>
+      marketParam === 'all' || ((vendorOnDay(listingId, day) ? 'vendor' : lmap[String(listingId)]?.market) === marketParam)
 
     // ---- Tasks in window ---------------------------------------------------
     // Widened a day each side then filtered by ET day (labor audit 2026-09-21): finished_at is a
@@ -217,7 +218,7 @@ export async function GET(req: Request) {
       .order('id').range(a, b))
     const taskRowsAll = taskPage.rows
       .filter(t => { const d = etDay(t.finished_at); return !!d && d >= start && d <= end })
-    const taskRows = taskRowsAll.filter(t => marketFilter(t.reference_property_id))
+    const taskRows = taskRowsAll.filter(t => marketFilter(t.reference_property_id, etDay(t.finished_at)))
 
     // ONE CLASSIFIER (labor audit 2026-09-21): this route had its own regex, so its task counts
     // disagreed with the engine's on strips, hyphenated names and "limpieza de salida". `kindOfTask`
@@ -314,7 +315,7 @@ export async function GET(req: Request) {
       .not('status', 'in', '("canceled","cancelled","declined")')
       .order('id').range(a, b))
     const resRows = resPage.rows
-      .filter(r => marketFilter(r.listing_id))
+      .filter(r => marketFilter(r.listing_id, String(r.check_out).slice(0, 10)))
     // A read that ran out of pages is reported, never passed off as the whole window.
     const shortReads = [listingPage.truncated && 'listings', taskPage.truncated && 'tasks', resPage.truncated && 'reservations'].filter(Boolean) as string[]
     if (shortReads.length) console.error('[labor/kpi] paged read hit its page limit:', shortReads.join(', '), start, end)
@@ -346,7 +347,7 @@ export async function GET(req: Request) {
         [co, coNext].includes(String(t.finished_at).slice(0, 10))
       )
       if (match) usedTask.add(String(match.id))
-      attributions.push({ fee: netFee(r), assignee: match ? doer(match) : null, checkOut: co, vendor: !!lmap[String(r.listing_id)]?.vendor })
+      attributions.push({ fee: netFee(r), assignee: match ? doer(match) : null, checkOut: co, vendor: vendorOnDay(r.listing_id, co) })
     }
 
     const totalFees = round2(attributions.reduce((a, x) => a + (x.fee ?? 0), 0))

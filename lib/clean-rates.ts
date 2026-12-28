@@ -66,7 +66,7 @@ export const DEFAULT_CLEAN_RATES: CleanRates = {
     { label: 'Arya', market: 'Miami', re: '\\barya\\b', rates: { studio: 45, one: 60 }, fullRate: 105 },   // Full = the studio + the 1-bed
     { label: 'District', market: 'Miami', re: '\\bdistrict\\b|\\bdist\\s*-?\\s*225\\b', rates: { two: 70 } },
     { label: 'Nomad', market: 'Miami', re: '\\bnomad\\b', rates: { one: 60 } },
-    { label: 'Park Towers', market: 'Miami', re: '\\bpark\\s*towers?\\b|^\\s*pt\\b|\\spt\\b', rates: { studio: 60, one: 70 }, outsourced: true },
+    { label: 'Park Towers', market: 'Miami', re: '\\bpark\\s*towers?\\b|^\\s*pt\\b|\\spt\\b', rates: { studio: 60, one: 70 } },   // in house since 2026-12-22 (Jon)
     // ── Broward ────────────────────────────────────────────────────────────
     { label: 'Eden', market: 'Broward', re: '\\beden\\b', rates: { studio: 35, one: 35, two: 50 } },
     { label: 'Rustic', market: 'Broward', re: '\\brustic\\b', rates: { one: 35, two: 50 } },
