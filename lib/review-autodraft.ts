@@ -6,6 +6,7 @@
 // NOTHING IS POSTED. A draft is text waiting for a person; Approve & post is still a person's click.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
+import { replyWindowClosed } from './review-autopost-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
 
@@ -15,10 +16,11 @@ export async function autoDraftReviews(opts: { origin: string; max?: number; bud
   const db = supabaseAdmin()
   const since = new Date(Date.now() - 30 * 86400000).toISOString()
   const { data: rows, error } = await db.from('guesty_reviews')
-    .select('id,listing_id,rating,content,channel,guest_name,created_at,has_reply,dismissed,removed_at')
+    .select('id,listing_id,rating,content,channel,guest_name,created_at,has_reply,dismissed,removed_at,eligible:raw->rawReview->isEligibleForResponse')
     .gte('created_at', since).order('created_at', { ascending: false }).limit(300)
   if (error) return { ok: false, drafted: 0, waiting: 0, stoppedBy: error.message }
-  const need = ((rows || []) as any[]).filter(r => !r.has_reply && !r.dismissed && !r.removed_at && (str(r.content).trim() || r.rating != null))
+  // A review the channel no longer lets us answer is never drafted (replyWindowClosed).
+  const need = ((rows || []) as any[]).filter(r => !r.has_reply && !r.dismissed && !r.removed_at && !replyWindowClosed(r.eligible) && (str(r.content).trim() || r.rating != null))
   if (!need.length) return { ok: true, drafted: 0, waiting: 0 }
   const have = new Set<string>()
   {
