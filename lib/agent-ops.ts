@@ -37,6 +37,7 @@ import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { getSetting } from '@/lib/app-settings'
 import { parseRefs, isDoneStatus, applyDoneCheck, type SlackRef, type RefState } from '@/lib/slack-done-check'
+import { asksForAName } from '@/lib/eve/still-open-rules'
 import { markGuestySkeleton } from '@/lib/owner-onboard'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
@@ -373,6 +374,11 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const dc = applyDoneCheck(a.text, pr.refs, states)
     const doneLog = dc.dropped.length ? { doneDropped: dc.dropped.map(r => ({ kind: r.kind, id: r.id, line: r.lines[0] })) } : {}
     if (dc.hold) return { status: 'refused', result: { held: true, error: 'done-check: ' + dc.hold, ...doneLog } }
+    // 2c. WHAT THE POST SAYS, NOT ONLY WHAT IT DECLARES (Jon 12-27: "verify by Breezeway … and check other outlets"). Of 68
+    // things these posts asked for in ten days, 11 were already done: the work wasn't in `refs`, or the room had said so.
+    const { postSettled } = await import('@/lib/eve/still-open')
+    const settled = await postSettled(a.text, a.channel, pr.refs.filter(r => r.kind === 'bz_task').map(r => r.id)).catch(() => null)
+    if (settled) return { status: 'refused', result: { held: true, error: 'done-check: ' + settled + '; take it out and queue it again', ...doneLog } }
     // The shorter post must still pass the post rules (opener, length, items) (Vic 12-15).
     if (dc.dropped.length) {
       const relint = spLint(dc.text)
@@ -1044,7 +1050,9 @@ async function refStates(refs: SlackRef[]): Promise<Record<string, RefState>> {
           return
         }
         const t: any = live.ok && live.data && live.data.id ? mapBreezewayTask(live.data) : null
-        out[key] = t ? (isDoneStatus('bz_task', t.status, { finishedAt: t.finished_at }) ? 'done' : 'open') : 'unknown'
+        const named = !!t && (Array.isArray(t.assignees) ? t.assignees : []).some((a: any) => String(a?.name || '').trim())
+        // "Who can take it?" about a task that has a name on it is answered already (Jon 12-27).
+        out[key] = t ? (isDoneStatus('bz_task', t.status, { finishedAt: t.finished_at }) || (named && r.lines.every(asksForAName)) ? 'done' : 'open') : 'unknown'
         return
       }
       if (r.kind === 'reservation') {

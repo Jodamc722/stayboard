@@ -16,8 +16,12 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { buildDaySheet } from './daysheet'
-import { getSlackRules } from './slack-rules'
-import { draft, ccLine, nowMinutesET } from './slack-queue'
+import { getSlackRules, EVE_CHANNELS } from './slack-rules'
+import { draft, nowMinutesET } from './slack-queue'
+import { mention } from './slack'
+import { ownersText } from './eve/teammate-voice'
+import { cleanStates, roomLines, stillHere } from './eve/still-open'
+import { roomSays } from './eve/still-open-rules'
 import { getSetting, setSetting } from './app-settings'
 import { hmacHex } from './signing'
 
@@ -84,21 +88,7 @@ export async function ownerArrivalsToday(date = etToday()): Promise<OwnerArrival
   })
 }
 
-const LABEL: Record<keyof OwnerArrival['sent'], string> = { access: 'access/door code', wifi: 'wifi', parking: 'parking/address', checkin: 'check-in time' }
-const hm = (iso: string) => new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-
-function line(o: OwnerArrival): string {
-  const missing = (Object.keys(o.sent) as (keyof OwnerArrival['sent'])[]).filter(k => !o.sent[k]).map(k => LABEL[k])
-  const sent = missing.length === 0 ? ':white_check_mark: all four seen in Guesty' : missing.length === 4 ? ':warning: nothing seen in Guesty' : `:warning: not seen in Guesty: ${missing.join(', ')}`
-  const bits = [
-    `• *${o.unit}* — ${o.owner}${o.nights ? ` · ${o.nights} night${o.nights === 1 ? '' : 's'}` : ''} · in ${o.checkInTime || '4:00 PM'}`,
-    `   ${sent}${o.lastMessageAt ? ` (last message ${hm(o.lastMessageAt)})` : ''}`,
-    `   Unit: clean ${o.clean}${o.doorCodeOnFile ? '' : ' · :red_circle: no door code on file in Guesty'}`,
-    o.confirmed ? `   :white_check_mark: Confirmed by ${o.confirmed.by} at ${hm(o.confirmed.at)}` : `   <${confirmUrl(o.reservationId)}|Tap to confirm they have everything>`,
-  ]
-  return bits.join('\n')
-}
-
+const LABEL: Record<keyof OwnerArrival['sent'], string> = { access: 'the door code', wifi: 'the wifi', parking: 'the parking and address', checkin: 'the check-in time' }
 /** slot: 'morning' sends every owner arriving today; 'afternoon' only the unconfirmed ones. */
 export async function runOwnerArrivalCheck(slot: 'morning' | 'afternoon', opts: { preview?: boolean } = {}): Promise<any> {
   const rules = await getSlackRules()
@@ -116,25 +106,35 @@ export async function runOwnerArrivalCheck(slot: 'morning' | 'afternoon', opts: 
   const date = etToday()
   const all = await ownerArrivalsToday(date)
   if (!all.length) return { skipped: 'no owner arrivals today' }
-  const list = slot === 'afternoon' ? all.filter(o => !o.confirmed) : all
+  let list = slot === 'afternoon' ? all.filter(o => !o.confirmed) : all
+  // AN OWNER ALREADY IN THE UNIT NEEDS NO REMINDER (Jon 12-27). The rooms say so hours before Lighthouse does.
+  if (slot === 'afternoon' && list.length) {
+    const lines = await roomLines([rules.opsChannel, EVE_CHANNELS.ccsJon].concat(rules.groups.flatMap(g => [g.housekeeping, g.maintenance]))).catch(() => [])
+    list = list.filter(o => roomSays(lines, o.unit)?.signal !== 'guest_in')
+    // The clean's state is Breezeway's answer now, not the copy's.
+    const live = await cleanStates(list.map(o => o.reservationId), date).catch(() => ({} as Record<string, string>))
+    list = list.map(o => (live[o.reservationId] ? { ...o, clean: live[o.reservationId] } : o))
+  }
   if (!list.length) return { skipped: 'every owner arriving today is confirmed' }
   const channelId = rules.opsChannel || rules.defaultChannel || rules.firehose
   if (!channelId) return { skipped: 'no channel set' }
 
-  const head = slot === 'morning'
-    ? `:house: *Owner arriving today — make sure they have everything* (${list.length})`
-    : `:alarm_clock: *3:45 check — owner${list.length === 1 ? '' : 's'} arriving at 4pm not confirmed yet* (${list.length})`
-  const foot = slot === 'morning'
-    ? 'Send whatever is missing (door code, wifi, parking, check-in time), check the unit is turned, then tap confirm. Not seen in Guesty may still have gone by text — confirm if so.'
-    : 'Call or text the owner now if anything is missing, then tap confirm.'
-  const body = [head, ...list.map(line), foot, ccLine(rules.core)].filter(Boolean).join('\n')
+  // Tags are the people who can check, and only those who still work here (12-27: a manager who had left was tagged).
+  const tags = await stillHere(rules.core)
+  const body = ownersText({
+    tags: tags.map(id => mention(id)),
+    items: list.map(o => ({
+      unit: o.unit, owner: o.owner, time: o.checkInTime, clean: o.clean, noCode: !o.doorCodeOnFile, confirmUrl: confirmUrl(o.reservationId),
+      missing: (Object.keys(o.sent) as (keyof OwnerArrival['sent'])[]).filter(k => !o.sent[k]).map(k => LABEL[k]),
+    })),
+  })
   if (opts.preview) return { preview: body, owners: all }
   const res = await draft({
     eventKey: 'owner_arrivals',
     groupKey: `owner-arrivals:${date}:${slot}`,
     channelId, body,
     summary: `${list.length} owner arrival${list.length === 1 ? '' : 's'} today (${slot})`,
-    audience: rules.core, itemCount: list.length,
+    audience: tags, itemCount: list.length,
   }, rules)
   return { slot, owners: list.length, ...res }
 }

@@ -39,7 +39,7 @@
 import { anthropicMessages, textOf } from '@/lib/anthropic-call'
 import { modelPairFor } from '@/lib/ai-models'
 import { tagPosition, type TagPosition } from './tag-position'
-import { stripBoltedOn, hasBoltedOn } from './translate-check'
+import { finalVersion, stripBoltedOn, hasBoltedOn } from './translate-check'
 
 export type Lang = 'es' | 'en'
 
@@ -103,6 +103,7 @@ const SYSTEM = [
   'THIS TEAM WRITES IN TWO LANGUAGES AND ONLY TWO: English and Spanish. Work out which of the two the message is in, then translate it the other way \u2014 Spanish becomes natural English, English becomes natural Latin-American Spanish. If the message is in neither of those two languages, return the single word SKIP rather than translating it.',
   'Output ONLY the translation \u2014 no preamble, no quotes, no language label, no notes, no commentary, and never an answer to anything the message asks, even if it is clearly a question. NEVER ask a question of your own and never add a follow-up, an offer to help, or a sign-off: you are a translator, not a participant.',
   'Keep unit numbers, building names, people\u2019s names, times and links exactly as written. Keep the line breaks. If a phrase is local slang, translate the meaning rather than the words.',
+  'Write the translation ONCE. Decide the direction before you write. If you notice a mistake, replace it silently: never write "wait", "correction" or any remark about your own output, and never return the message in the language it came in.',
   'If the message is already in both languages, return just the half that is missing. If there is genuinely nothing to translate, return the single word SKIP.',
 ].join(' ')
 
@@ -146,7 +147,7 @@ export async function translate(text: string, hint: Lang | null, to?: Lang, opts
         }, pair.fallback, 'translate')
       } catch { continue }                                   // network: try again
       if (!r.ok) { if (r.status === 429 || r.status >= 500) continue; return null }
-      const out = String(textOf(r.data) || '').trim()
+      const out = finalVersion(text, String(textOf(r.data) || '').trim())
       if (!out || /^SKIP\.?$/i.test(out)) return null
       return out
     }

@@ -328,10 +328,24 @@ export async function sendOne(id: string, rulesIn?: SlackRules): Promise<{ ok: b
     } catch { /* a window that cannot be read never blocks a send */ }
   }
 
+  // WRITTEN EARLIER, STILL TRUE? (Jon 12-27: "sometimes you post things in Slack that are already completed".) A post about
+  // cleans or arrivals that sat in the queue describes a day that has moved on. It is dropped, not sent late: the cron
+  // that wrote it looks again every half hour and says whatever is still open by then.
+  try {
+    const { tooOldToSend } = await import('./eve/still-open-rules')
+    if (tooOldToSend(String(row.event_key), String((row as any).updated_at || row.created_at), Date.now(), row.decided_at)) {
+      await db.from(TABLE).update({ status: 'expired', error: 'written too long ago to still be sure of', updated_at: nowIso() }).eq('id', id)
+      return { ok: false, error: 'out of date: the next pass looks again' }
+    }
+  } catch { /* a check that cannot run never blocks a send */ }
+
   const problems: string[] = []
   let delivered = 0
 
-  const { body: mainBody, thread: threadBody } = splitThread(row.body)
+  const parts = splitThread(row.body), threadBody = parts.thread
+  // Nobody who has left is tagged (12-27: a manager was still on the daily lists a week after their last day).
+  const { withoutGone } = await import('./eve/still-open')
+  const mainBody = await withoutGone(parts.body).catch(() => parts.body)
   // Who asked for this post (Jon 2026-12-13): the label names that agent; the translation under it is the same post.
   const { EVENT_AGENT } = await import('./slack-label')
   const as = { agent: EVENT_AGENT[String(row.event_key)] }

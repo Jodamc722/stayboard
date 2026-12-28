@@ -44,6 +44,7 @@ import { checkLoop, resolveUnitInText } from './loop-match'
 import { investigateLoop, MAX_PER_RUN as MAX_INVESTIGATIONS, type Investigation } from './investigate'
 import { recordVoiceLesson } from './match-lessons'
 import { tierOf, nudgeDue } from '@/lib/jon-digest-rules'
+import { sayUnit } from './teammate-voice'
 import { GUEST_ASK_SIG, askKindOf, getCcsDesk, shouldEscalate, escalationTags, escalate, askNudgeText, ageMinutes, bookedSince, runHandoff, type AskItem } from './ccs-desk'
 
 export const WATCH_KEY = 'eve_slack_watch'
@@ -343,7 +344,7 @@ export function looksSpanish(t: any): boolean {
 }
 
 export function nudgeText(it: Pick<Item, 'kind' | 'summary' | 'unit' | 'evidence'>, who: string | null): string {
-  const lead = who ? who + ' — ' : ''
+  const lead = who ? who + ', ' : ''
   const orig = String(it.evidence?.text || '').replace(/\s+/g, ' ').trim()
   if (looksSpanish(orig)) {
     const quote = orig ? `"${orig.slice(0, 140)}${orig.length > 140 ? '…' : ''}"` : ''
@@ -365,13 +366,13 @@ export function nudgeText(it: Pick<Item, 'kind' | 'summary' | 'unit' | 'evidence
       const state = t.finishedAt ? 'finished' : t.startedAt ? 'in progress' : 'not started'
       const people = t.assignees?.length ? t.assignees.join(', ') : 'nobody assigned'
       const need = !t.assignees?.length ? 'Who can take it?' : t.startedAt ? 'When will it be fixed?' : `${t.assignees[0]}, when can you get there?`
-      return `${lead}${unit ? unit + ' — ' : ''}${it.summary.slice(0, 120)}${reported}. Breezeway task ${inv.taskId} "${String(t.name).slice(0, 60)}" is ${state}, ${people}.${guest} ${need} Reply "done" when it's fixed and I'll close this and check the guest was told.`
+      return `${lead}${unit ? sayUnit(unit) + ': ' : ''}${it.summary.slice(0, 120)}${reported}. The Breezeway task is ${state}, ${t.assignees?.length ? 'with ' + people : people}.${guest} ${need} Say "done" here when it's fixed.`
     }
-    return `${lead}${unit ? unit + ' — ' : ''}${it.summary.slice(0, 120)}${reported}. I can't find a Breezeway task or glitch for it on ${unit || 'the unit'} since it was reported.${guest} Can someone create the task (or paste its link here) so I can track it? Reply "done" if it's already fixed.`
+    return `${lead}${unit ? sayUnit(unit) + ': ' : ''}${it.summary.slice(0, 120)}${reported}. I don't see a Breezeway task for it.${guest} Is it already fixed, or should someone open one?`
   }
-  if (it.kind === 'question') return `${lead}this one never got an answer. Still needed? If you're not sure who'd know, say so and I'll help find them.`
-  if (it.kind === 'commitment') return `${lead}checking in on this one: ${what}. Still on your list, or already handled? Reply "done" and I'll close it. If something's in the way, tell me and I'll help move it.`
-  return `${lead}is this still open? ${what}. Reply "done" here and I'll close it, or tell me where it's being handled. If it's stuck, tell me what it needs.`
+  if (it.kind === 'question') return `${lead}did this one get an answer? If you're not sure who'd know, say so and I'll help find them.`
+  if (it.kind === 'commitment') return `${lead}how is this one going? ${what}. Say "done" if it's handled, or tell me what's in the way.`
+  return `${lead}is this still open? ${what}. Say "done" if it's handled, or tell me what it needs.`
 }
 
 // ── The run ──────────────────────────────────────────────────────────────────────────────────
@@ -795,8 +796,17 @@ export async function runSlackWatch(opts?: { digest?: boolean; nudge?: boolean }
       const sup = (plan.to === 'supervisor' || (!it.owner_slack && !it.owner_name && !isAsk)) ? await supervisorTag(it, n) : null
       if (plan.to === 'supervisor' && !sup) continue
       const who = plan.to === 'supervisor' ? sup : it.owner_slack ? `<@${it.owner_slack}>` : (it.owner_name || sup || null)
+      // LOOK AGAIN BEFORE ASKING (Jon 12-27). The task it names may be finished, or the answer may already be in the thread.
+      const nowIs = await (await import('./still-open')).itemNow(it as any)
+      if (nowIs.over) {
+        await db.from('eve_slack_items').update({ status: 'closed', closed_reason: 'checked before a nudge: ' + nowIs.over, closed_at: new Date().toISOString() }).eq('id', it.id).eq('status', 'open')
+        it.status = 'closed'; out.closed++
+        continue
+      }
+      // Somebody is already talking to the guest about it: asking "did anyone answer?" would show she didn't read.
+      if (isAsk && plan.to === 'owner' && nowIs.answered) continue
       const text = isAsk && plan.to === 'owner' ? askNudgeText(it as unknown as AskItem, who, ageMinutes(it, now))
-        : (sup ? `${sup} — ${plan.to === 'supervisor' ? 'this still needs someone. Can you take it or name who does?' : 'nobody has this yet. Can you take it or name who does?'} ` + nudgeText(it, null) : nudgeText(it, who))
+        : (sup ? `${sup}, ${plan.to === 'supervisor' ? 'this one still needs someone.' : 'nobody has this one yet.'} Can you take it, or tell me who will? ` + nudgeText(it, null) : nudgeText(it, who))
       // AGENT MODE GATE (slack_post). Below "act" the nudge is proposed or drafted instead.
       const gate = await agentAllowed('slack_post', { ask: true })
       const r = await stepDown(gate, { action: 'slack_post', summary: `nudge in #${it.channel_name}: ${text.slice(0, 160)}`, exec: { channel: it.channel, channel_name: it.channel_name, thread_ts: it.thread_ts || it.msg_ts, text }, why: it.summary.slice(0, 200), by: 'cron:slack-watch' },

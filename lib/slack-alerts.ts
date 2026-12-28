@@ -16,24 +16,25 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { buildingOf } from './segments'
-import { getDirectory } from './slack'
+import { getDirectory, mention } from './slack'
+import { cleansText, sayUnit } from './eve/teammate-voice'
 import { getTimecards } from './homebase-labor'
 import { loadBehind } from './ops-behind'
 import { draft, nowMinutesET } from './slack-queue'
 import { getSetting, setSetting } from './app-settings'
 import {
   getSlackRules, groupForBuilding, channelFor, audienceFor, resolveSlackId, deptForCategory,
-  withinWindow, broadcastAllowed,
+  withinWindow, broadcastAllowed, EVE_CHANNELS,
   type SlackRules, type RoutingGroup, type Dept, type EventKey,
 } from './slack-rules'
 import {
-  lateCleansMessage, glitchesMessage, overtimeMessage, digestMessage,
+  glitchesMessage, overtimeMessage, digestMessage,
   syncProblemMessage, syncRecoveredMessage,
-  lateCleansSpanish, glitchesSpanish,
+  glitchesSpanish,
   repeatOffendersMessage, codeProblemsMessage, blockedArrivalsMessage,
   marketBriefMessage, handoverMessage, walkInRiskMessage,
   readinessMessage, laborMessage, notableArrivalsMessage,
-  type LateCleanItem, type GlitchItem, type LongShift,
+  type GlitchItem, type LongShift,
 } from './slack-messages'
 import {
   findRepeatOffenders, findCodeProblems, findBlockedArrivals, marketPriorities, tomorrowByArea,
@@ -112,62 +113,65 @@ export async function runLateCleanAlert(): Promise<any> {
 
   const buckets = bucketBy(rules, b.units, u => u.unit, () => 'housekeeping' as Dept)
   const results: any[] = []
+  const soon = (at: string | null, min: number) => { if (!at) return false; const m = minutesUntilET(at); return m != null && m <= min }
+  // THE DOORS THAT NEED SOMEONE: nobody on it, or a guest landing within three hours behind an unstarted clean.
+  const needs = (i: { assignee: string | null; arrivingAt: string | null }) => !i.assignee || soon(i.arrivingAt, 180)
 
   for (const bucket of buckets) {
-    const items: LateCleanItem[] = bucket.rows.map(r => ({
-      unit: r.unit,
-      assignee: r.assignee,
-      assigneeSlackId: resolveSlackId(r.assignee, users, rules),
-      arrivingAt: r.arrivingAt,
-      checkOutTime: r.checkOutTime,
-    }))
     const vendor = !!(bucket.group && bucket.group.vendor)
-    // ACTIONABLE OR SILENT (Eve audit 2026-10-10). This went out two or three times a day per hub
-    // room with @here and three managers tagged, including mornings where the message itself said
-    // "no arrivals waiting on these, so there is room to work". A pulse is worth a room's attention
-    // when a clean has nobody on it or a guest is landing behind one. Otherwise the board has it.
-    const unassigned = items.filter(i => !i.assignee)
-    const withArrival = items.filter(i => !!i.arrivingAt)
-    if (!unassigned.length && !withArrival.length) { results.push({ area: bucket.label, count: items.length, skipped: 'all assigned, no arrivals waiting' }); continue }
-    // AFTER 2:45PM THE 3PM READINESS CHECK OWNS THIS (Eve audit 2026-10-10): a second pulse at 3:19
-    // next to the readiness post was the same doors twice.
-    if (nowMinutesET() >= 14 * 60 + 45) { results.push({ area: bucket.label, count: items.length, skipped: 'after 2:45pm — the readiness check covers it' }); continue }
-    // THE DOORS THAT NEED SOMEONE: unassigned, or a guest landing within three hours behind an
-    // unstarted clean. A room is told about these once; it is told again only when a NEW such door
-    // appears (not when one starts or a name changes). (Supersedes the Aug 20 "@here on every clean".)
-    const actionable = items.filter(i => !i.assignee || (i.arrivingAt && (() => { const m = minutesUntilET(i.arrivingAt as string); return m != null && m <= 180 })()))
-    if (!actionable.length) { results.push({ area: bucket.label, count: items.length, skipped: 'arrivals are hours away and every clean has a name' }); continue }
+    const area = bucket.label, rows = bucket.rows
+    // ACTIONABLE OR SILENT (Eve audit 2026-10-10): a clean with nobody on it, or a guest landing behind one. Otherwise
+    // the board has it.
+    if (!rows.some(r => !r.assignee) && !rows.some(r => !!r.arrivingAt)) { results.push({ area, count: rows.length, skipped: 'all assigned, no arrivals waiting' }); continue }
+    // AFTER 2:45PM THE 3PM READINESS CHECK OWNS THIS (Eve audit 2026-10-10).
+    if (nowMinutesET() >= 14 * 60 + 45) { results.push({ area, count: rows.length, skipped: 'after 2:45pm — the readiness check covers it' }); continue }
+    const actionable = rows.filter(needs)
+    if (!actionable.length) { results.push({ area, count: rows.length, skipped: 'arrivals are hours away and every clean has a name' }); continue }
+    // SAID ONCE PER DOOR. Only the doors this room hasn't heard about today are named (Jon 12-27: on Dec 27 one new door
+    // at 1:49 PM brought back the whole 1:19 PM list, started cleans included).
     const prefix = 'late_cleans:' + bucket.key + ':' + b.date + ':'
-    const saidToday = await sentTodayWithPrefix(prefix)
     const announced = new Set<string>()
-    for (const x of saidToday) for (const u of (x.units || [])) announced.add(u)
-    const fresh = actionable.filter(i => !announced.has(i.unit))
-    if (!fresh.length) { results.push({ area: bucket.label, count: items.length, skipped: 'already said today — no new door needs a name' }); continue }
-    const fpKey = fingerprint8(actionable.map(i => i.unit).sort().join(';'))
-    // @here only when a door has NOBODY on it and a guest lands within two hours. Otherwise the
-    // message tags exactly the people who must act: the cleaners on the at-risk doors, and the
-    // group's supervisors only when a door is unassigned. The management list (Jon, Roberto, Karla) is
-    // never tagged on a routine pulse — they read the board and the brief.
-    const soonUnassigned = unassigned.some(i => i.arrivingAt && (() => { const m = minutesUntilET(i.arrivingAt as string); return m != null && m <= 120 })())
-    const audience: string[] = []
-    for (const i of actionable) if (i.assigneeSlackId && !audience.includes(i.assigneeSlackId)) audience.push(i.assigneeSlackId)
-    if (unassigned.length && bucket.group) for (const sId of bucket.group.supervisors || []) if (sId && !audience.includes(sId)) audience.push(sId)
-    const { body: en, summary } = lateCleansMessage({
-      area: bucket.label, items: actionable, audience, date: b.date, here: soonUnassigned,
+    for (const x of await sentTodayWithPrefix(prefix)) for (const u of (x.units || [])) announced.add(sayUnit(u))
+    const unsaid = actionable.filter(r => !announced.has(sayUnit(r.unit)))
+    if (!unsaid.length) { results.push({ area, count: rows.length, skipped: 'already said today — no new door needs a name' }); continue }
+    // CHECKED NOW, NOT FROM THE COPY (Jon 12-27: "verify by Breezeway, not just Lighthouse, and check other outlets").
+    // Breezeway live, today's messages in the area's rooms and customer care, and the bookings in Guesty.
+    const { checkCleans } = await import('./eve/still-open')
+    const checked = await checkCleans(unsaid.map(r => ({ taskId: r.taskId, unit: r.unit, refId: r.refId })), {
+      today: b.date, channels: [bucket.group?.housekeeping, bucket.group?.maintenance, EVE_CHANNELS.ccsJon],
     })
-    // Field crews are Spanish-first (Jon, 2026-08-19). Vendor areas stay English — those are
-    // outside companies with their own office staff, not our crews.
-    const body = (rules.bilingualFieldChannels && !vendor ? lateCleansSpanish(bucket.label, items) : '') + en
+    const by = new Map(checked.map(c => [c.taskId, c]))
+    const dropped = checked.filter(c => c.go === 'drop').map(c => ({ unit: c.unit, why: c.why }))
+    const unread = checked.filter(c => c.go === 'unread').map(c => c.unit)
+    const heldUnits = checked.filter(c => c.go === 'hold').map(c => c.unit)
+    // Who has it is Breezeway's answer too: a clean assigned ten minutes ago is not "nobody yet".
+    const fresh = unsaid.filter(r => by.get(r.taskId)?.go === 'post').map(r => ({ ...r, assignee: by.get(r.taskId)?.assignee || null })).filter(needs)
+      .filter((r, i, all) => all.findIndex(x => sayUnit(x.unit) === sayUnit(r.unit)) === i)   // a clean made twice is one door
+    const log = { ...(dropped.length ? { dropped } : {}), ...(unread.length ? { unread } : {}), ...(heldUnits.length ? { held: heldUnits } : {}) }
+    if (!fresh.length) { results.push({ area, count: rows.length, skipped: unread.length ? 'could not confirm in Breezeway — nothing posted, looked at again next pass' : 'checked live: nothing left to ask', ...log }); continue }
+    // One message, at most twelve doors; the rest come with the next pass.
+    const items = fresh.slice(0, 12).map(r => {
+      const ids = String(r.assignee || '').split(' + ').map(n => resolveSlackId(n.trim(), users, rules))
+      return { unit: r.unit, who: r.assignee, tags: ids.length && ids.every(Boolean) ? ids.map(id => mention(id)) : [], ids: ids.filter(Boolean) as string[], arrivingAt: r.arrivingAt }
+    })
+    // Tags are exactly the people who can act: whoever has the clean, and the area's supervisors when nobody does. The
+    // management list is never tagged on this. @here only when nobody has it and a guest lands within two hours.
+    const open = items.filter(i => !i.who)
+    const leadIds = open.length && bucket.group ? (bucket.group.supervisors || []).filter(Boolean) : []
+    const here = open.some(i => soon(i.arrivingAt, 120))
+    const audience = Array.from(new Set(items.flatMap(i => i.ids).concat(leadIds)))
+    const body = cleansText({ area, items, leads: leadIds.map(id => mention(id)), here, again: announced.size > 0, heldUnits: announced.size ? [] : heldUnits })
+    const units = items.map(i => sayUnit(i.unit)).sort()
     const res = await draft({
       eventKey: 'late_cleans',
-      // The doors named ride in the key so tomorrow's pulse, and the next pass today, can tell what was said.
-      groupKey: prefix + fpKey + ':' + actionable.map(i => i.unit).sort().join('|').slice(0, 120),
-      building: bucket.label,
+      // The doors named ride in the key so the next pass today can tell what was said. Short names: the key holds 200.
+      groupKey: prefix + fingerprint8(units.join(';')) + ':' + units.join('|'),
+      building: area,
       channelId: channelFor(rules, bucket.group, 'housekeeping'),
-      body, summary, audience,
-      itemCount: actionable.length,
+      body, summary: area + ' — ' + items.length + (items.length === 1 ? ' clean' : ' cleans') + ' to start', audience,
+      itemCount: items.length,
     }, rules)
-    results.push({ area: bucket.label, count: items.length, unassigned: unassigned.length, arrivals: withArrival.length, here: soonUnassigned, named: fresh.map(i => i.unit), ...res })
+    results.push({ area, count: rows.length, here, vendor, named: units, ...log, ...res })
   }
   return { ok: true, groups: results.length, results }
 }

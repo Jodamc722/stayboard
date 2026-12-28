@@ -54,76 +54,7 @@ const ccLine = (audience: string[], here?: boolean): string => {
   return tags.length ? tags.join(' ') : ''
 }
 
-// ── Cleans running behind ──────────────────────────────────────────────────────────────────────
-
-export type LateCleanItem = {
-  unit: string
-  assignee: string | null
-  assigneeSlackId: string | null
-  arrivingAt: string | null      // next guest's arrival today, else null
-  checkOutTime: string | null
-}
-
-/**
- * ONE message for a whole AREA (all of Broward, all of Miami). Units are listed compactly; the
- * today are called out first because that is the only part that is genuinely time-critical.
- */
-export function lateCleansMessage(opts: {
-  /** the ROUTING AREA — "Broward", "Miami", "17West" — not one building. One message per area. */
-  area: string
-  items: LateCleanItem[]
-  audience: string[]
-  date: string
-  here?: boolean
-}): { body: string; summary: string } {
-  const { area, items, audience, date, here } = opts
-  const withArrival = items.filter(i => i.arrivingAt)
-  const unassigned = items.filter(i => !i.assignee)
-  const earliest = withArrival
-    .map(i => i.arrivingAt as string)
-    .sort()[0] || null
-
-  const head = opener(area + date, [
-    '👋 *' + area + '* — quick pulse on today',
-    '🌤 *' + area + '* — where the day stands',
-    '📋 *' + area + '* — heads up on the board',
-  ])
-
-  const count = items.length
-  const line1 =
-    count + ' departure ' + plural(count, 'clean', 'cleans') + ' still to start' +
-    (withArrival.length
-      ? ', and ' + withArrival.length + ' of ' + plural(withArrival.length, 'them has', 'them have') +
-        ' a guest arriving today' + (earliest ? ' (earliest ' + earliest + ')' : '')
-      : ' — no arrivals waiting on these, so there is room to work')
-
-  const unitLines = items.slice(0, 12).map(i => {
-    const who = i.assigneeSlackId ? mention(i.assigneeSlackId) : (i.assignee || '_nobody assigned yet_')
-    const when = i.arrivingAt ? '  · guest arrives ' + i.arrivingAt : ''
-    return '• *' + i.unit + '* — ' + who + when
-  })
-  if (items.length > 12) unitLines.push('• …and ' + (items.length - 12) + ' more')
-
-  const ask = unassigned.length
-    ? 'Could we get ' + plural(unassigned.length, 'a name', 'names') + ' on the ' + unassigned.length +
-      ' without anyone assigned? Once ' + plural(unassigned.length, 'it is', 'they are') + ' covered the rest is straightforward.'
-    : 'Everything is assigned — just needs a start. If anything is blocking you, say so here and we will clear it.'
-
-  const body = nl([
-    head,
-    line1 + '.',
-    '',
-    unitLines.join('\n'),
-    '',
-    ask,
-    'Thanks all 🙏',
-    ccLine(audience, here),
-  ])
-
-  const summary = area + ' — ' + count + ' ' + plural(count, 'clean', 'cleans') + ' to start' +
-    (withArrival.length ? ', ' + withArrival.length + ' with arrivals today' : '')
-  return { body, summary }
-}
+// Cleans that need somebody: lib/eve/teammate-voice cleansText (2026-12-27).
 
 // ── Glitches / guest issues ────────────────────────────────────────────────────────────────────
 
@@ -315,36 +246,12 @@ export function digestMessage(s: DigestStats, audience: string[]): { body: strin
 // twenty lines twice would make the message unreadable. Only the framing is translated.
 
 const ES = {
-  behindHead: (area: string) => '👋 *' + area + '* — resumen de hoy',
-  behindCount: (n: number, arr: number) =>
-    n + (n === 1 ? ' limpieza de salida pendiente' : ' limpiezas de salida pendientes') +
-    (arr ? ', y ' + arr + (arr === 1 ? ' tiene' : ' tienen') + ' huésped que llega hoy' : ''),
-  behindAsk: (unassigned: number) => unassigned
-    ? '¿Podemos asignar ' + (unassigned === 1 ? 'la que está' : 'las ' + unassigned + ' que están') + ' sin nombre? En cuanto estén cubiertas, el resto es sencillo.'
-    : 'Todo está asignado — solo falta empezar. Si algo les está bloqueando, díganlo aquí y lo resolvemos.',
-  behindThanks: 'Gracias a todos 🙏',
   glitchHead: (area: string) => '🔧 *' + area + '* — incidencias abiertas',
   glitchCount: (n: number, overdue: number) =>
     n + (n === 1 ? ' incidencia abierta' : ' incidencias abiertas') +
     (overdue ? ', ' + overdue + ' fuera de fecha' : ''),
   glitchAsk: 'Con una nota corta de cómo va cada una es suficiente. Si algo espera una pieza o al propietario, avisen y lo empujamos nosotros.',
   divider: '— — —',
-}
-
-/** Spanish lead-in for a late-cleans message. Returns '' when bilingual is off. */
-export function lateCleansSpanish(area: string, items: LateCleanItem[], on?: boolean): string {
-  if (!on) return ''
-  const arr = items.filter(i => i.arrivingAt).length
-  const un = items.filter(i => !i.assignee).length
-  return nl([
-    ES.behindHead(area),
-    ES.behindCount(items.length, arr) + '.',
-    ES.behindAsk(un),
-    ES.behindThanks,
-    '',
-    ES.divider,
-    '',
-  ])
 }
 
 /** Spanish lead-in for a glitches message. Returns '' when bilingual is off. */
