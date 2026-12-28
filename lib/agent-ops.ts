@@ -33,6 +33,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
 import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, prRemovePlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, spDetailsRefusal } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
+import { replyWindowClosed } from '@/lib/review-autopost-rules'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { getSetting } from '@/lib/app-settings'
@@ -235,9 +236,10 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     return { status: after.length && !open ? 'done' : 'unknown', result: { nickname: l.nickname, blocked: [a.from, a.to], nights, ...(open || !after.length ? { stillOpen: after.length ? open : 'calendar not readable' } : {}) } }
   }
   if (a.op === 'review_reply') {
-    const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id').eq('id', a.reviewId).maybeSingle()
+    const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id,eligible:raw->rawReview->isEligibleForResponse').eq('id', a.reviewId).maybeSingle()
     if (!rv) return { status: 'failed', result: { error: 'no such review' } }
     if ((rv as any).has_reply) return { status: 'done', result: { alreadyReplied: true } }
+    if (replyWindowClosed((rv as any).eligible)) return { status: 'refused', result: { error: 'the channel has closed the reply window for this review (isEligibleForResponse false); nothing was posted' } }
     // Public text: it must pass the stored-text scrubber and the door-code mask unchanged (Security 2026-12-11).
     if (!replyTextOk(a.text, noCodes(cleanText(a.text) || ''))) return { status: 'refused', result: { error: 'reply text contains something the redactors mask (a code, phone or address); fix the text and queue again' } }
     if (row.dry) return { status: 'done', result: { dry: true, wouldPost: true, chars: a.text.length, rating: (rv as any).rating, channel: (rv as any).channel } }
