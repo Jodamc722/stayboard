@@ -1,4 +1,6 @@
-// BILLING EXPORT. GET ?month=YYYY-MM&format=csv|xls|zip[&owner=<ownerId>][&done=1][&reviewed=1]
+// BILLING EXPORT. GET ?month=YYYY-MM&format=csv|xls|pdf|zip[&owner=<ownerId>][&done=1][&reviewed=1][&pdf=1 with zip]
+//   pdf — the same statement as the Excel owner sheet, printable (Jon 2026-12-23): Summary page when more than
+//         one owner, then each owner's lines and total (lib/billing-pdf). zip&pdf=1 zips one PDF per owner.
 //   csv — flat file, one row per billable line.
 //   xls — a REAL .xlsx workbook (Office Open XML, built with the in-file ZIP writer — no
 //         dependency): Summary sheet + one styled worksheet per owner. Replaces the old
@@ -12,7 +14,10 @@ import { requireLevel } from '@/lib/access'
 import { RULE_RATE } from '@/lib/billing-rules'
 import { billingMonth, billingRange, type BillingTask } from '@/lib/billing'
 import { getSetting, setSetting } from '@/lib/app-settings'
-import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H } from '@/lib/brand-logo'
+import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H, STAY_LOGO_PNG_BASE64 } from '@/lib/brand-logo'
+import { buildBillingPdf, type PdfOwner } from '@/lib/billing-pdf'
+import { noCodes } from '@/lib/briefs/field-recap'
+import { cleanText } from '@/lib/api-v1-text'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -29,6 +34,11 @@ const xesc = (s: any) => String(s == null ? '' : s)
 function monthLabel(month: string): string {
   const d = new Date(month + '-15T12:00:00Z')
   return isNaN(d.getTime()) ? month : d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+/** "Dec 1 - Dec 15, 2026" for a custom window. */
+function shortRange(from: string, to: string): string {
+  const f = (v: string) => new Date(v + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  return f(from) + ' - ' + f(to) + ', ' + to.slice(0, 4)
 }
 function sheetName(s: string, used: Record<string, boolean>): string {
   let n = s.replace(/[\\/?*\[\]:]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 28) || 'Owner'
@@ -375,24 +385,22 @@ function letterhead(rows: XCell[][], merges: string[], heights: Record<number, n
   heights[1] = 20; heights[2] = 28; heights[3] = 16; heights[4] = 10
 }
 
-function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], chargeRate: number, used: Record<string, boolean>): XSheet {
+/** One owner's billable lines, in statement order, and their total. Shared by the Excel sheet and the PDF. */
+type OwnerLine = { cells: (string | number)[]; url: string }
+function ownerLines(ts: BillingTask[], chargeRate: number): { out: OwnerLine[]; total: number } {
   const billable = ts.filter(t => t.billedAmount > 0)
     .sort((a, b) => (a.unit + (a.scheduledDate || '')).localeCompare(b.unit + (b.scheduledDate || '')))
-  const rows: XCell[][] = []
-  const links: { ref: string; url: string }[] = []
-  const merges: string[] = []
-  const heights: Record<number, number> = {}
-
   // Every billable line, worked out first — the total has to be in the letterhead, above them.
-  type Out = { cells: (string | number)[]; url: string }
-  const out: Out[] = []
+  const out: OwnerLine[] = []
   let total = 0
   for (const t of billable) {
     for (const l of linesOf(t)) {
       if (l.amount <= 0) continue
       total += l.amount
-      let service = l.kind === 'labor' || l.kind === 'override' ? l.task : l.task + ' — ' + l.description
-      if (l.note) service += ' (' + l.note + ')'
+      // Owner-facing: Breezeway names and notes can carry door codes typed by staff (Vic, PR 611), so they are masked.
+      const safe = (v: any) => noCodes(cleanText(v) || '')
+      let service = l.kind === 'labor' || l.kind === 'override' ? safe(l.task) : safe(l.task) + ' — ' + safe(l.description)
+      if (l.note) service += ' (' + safe(l.note) + ')'
       const dept = String(t.department || 'labor')
       const typeLabel = l.kind === 'supply' ? 'Supply' : (dept.charAt(0).toUpperCase() + dept.slice(1))
       // Hours and a rate only where they are real. A price set by hand has no hours behind it, and
@@ -409,6 +417,16 @@ function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], cha
       })
     }
   }
+
+  return { out, total }
+}
+
+function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], chargeRate: number, used: Record<string, boolean>): XSheet {
+  const { out, total } = ownerLines(ts, chargeRate)
+  const rows: XCell[][] = []
+  const links: { ref: string; url: string }[] = []
+  const merges: string[] = []
+  const heights: Record<number, number> = {}
 
   letterhead(rows, merges, heights, ownerName, 'Billable services · ' + monthLabel(month), Math.round(total * 100) / 100, HEADERS.length)
 
@@ -442,6 +460,24 @@ function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], cha
   return { name: sheetName(ownerName, used), widths: OWNER_WIDTHS, rows, links, merges, heights, freeze: headerRow, logo: true, printTitleRow: headerRow }
 }
 
+/** The Summary page: one row per owner, biggest bill first, and the grand totals. Shared by Excel and PDF. */
+function ownerSummary(byOwner: Record<string, BillingTask[]>) {
+  const body: { o: string; n: number; mins: number; billed: number; laborIn: number; laborVen: number }[] = []
+  let grand = 0, grandIn = 0, grandVen = 0
+  for (const o of Object.keys(byOwner)) {
+    const ts = byOwner[o]
+    const mins = ts.reduce((s, t) => s + (t.actualMinutes || 0), 0)
+    const billed = ts.reduce((s, t) => s + t.billedAmount, 0)
+    const laborIn = ts.reduce((s, t) => s + (!t.excluded && t.crew === 'inhouse' ? t.laborAmount : 0), 0)
+    const laborVen = ts.reduce((s, t) => s + (!t.excluded && t.crew === 'vendor' ? t.laborAmount : 0), 0)
+    grand += billed; grandIn += laborIn; grandVen += laborVen
+    body.push({ o, n: ts.length, mins, billed, laborIn, laborVen })
+  }
+  // Biggest bill first: a summary is read for who owes what, not alphabetically.
+  body.sort((a, b) => b.billed - a.billed || a.o.localeCompare(b.o))
+  return { body, grand, grandIn, grandVen, grandOther: grand - grandIn - grandVen }
+}
+
 function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number): XSheet[] {
   const live = tasks.filter(t => !t.excluded)
   const byOwner: Record<string, BillingTask[]> = {}
@@ -458,19 +494,7 @@ function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number)
     const merges: string[] = []
     const heights: Record<number, number> = {}
     const head = ['Billing owner', 'Jobs', 'Hours', 'In-house labor', 'Vendor labor', 'Billed']
-    const body: { o: string; n: number; mins: number; billed: number; laborIn: number; laborVen: number }[] = []
-    let grand = 0, grandIn = 0, grandVen = 0
-    for (const o of ownerNames) {
-      const ts = byOwner[o]
-      const mins = ts.reduce((s, t) => s + (t.actualMinutes || 0), 0)
-      const billed = ts.reduce((s, t) => s + t.billedAmount, 0)
-      const laborIn = ts.reduce((s, t) => s + (!t.excluded && t.crew === 'inhouse' ? t.laborAmount : 0), 0)
-      const laborVen = ts.reduce((s, t) => s + (!t.excluded && t.crew === 'vendor' ? t.laborAmount : 0), 0)
-      grand += billed; grandIn += laborIn; grandVen += laborVen
-      body.push({ o, n: ts.length, mins, billed, laborIn, laborVen })
-    }
-    // Biggest bill first: a summary is read for who owes what, not alphabetically.
-    body.sort((a, b) => b.billed - a.billed || a.o.localeCompare(b.o))
+    const { body, grand, grandIn, grandVen } = ownerSummary(byOwner)
     letterhead(rows, merges, heights, 'Billable services', monthLabel(month) + ' · ' + body.length + ' owner' + (body.length === 1 ? '' : 's'), Math.round(grand * 100) / 100, head.length)
     rows.push(head.map((h, i) => ({ v: h, s: i >= 1 ? 21 : 4 })))
     heights[rows.length] = 22
@@ -491,6 +515,26 @@ function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number)
   }
   for (const o of ownerNames) sheets.push(ownerSheetData(month, o, byOwner[o], chargeRate, used))
   return sheets
+}
+
+/** PDF of the scoped lines: the owners in name order, $0 owners left out like the ZIP. */
+async function billingPdf(period: string, tasks: BillingTask[], chargeRate: number, withSummary: boolean): Promise<Buffer> {
+  const { jsPDF } = await import('jspdf')
+  const byOwner: Record<string, BillingTask[]> = {}
+  for (const t of tasks) { if (t.excluded) continue; (byOwner[t.ownerName] = byOwner[t.ownerName] || []).push(t) }
+  const owners: PdfOwner[] = []
+  for (const o of Object.keys(byOwner).sort((a, b) => a.localeCompare(b))) {
+    const { out, total } = ownerLines(byOwner[o], chargeRate)
+    if (total <= 0) continue
+    owners.push({ name: o, total: Math.round(total * 100) / 100, lines: out })
+  }
+  const kept: Record<string, BillingTask[]> = {}
+  for (const o of owners) kept[o.name] = byOwner[o.name]
+  const ab = buildBillingPdf(jsPDF, {
+    period, owners, summary: withSummary && owners.length > 1 ? ownerSummary(kept) : null,
+    logoPngBase64: STAY_LOGO_PNG_BASE64, logoW: STAY_LOGO_W, logoH: STAY_LOGO_H,
+  })
+  return Buffer.from(ab)
 }
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -530,7 +574,8 @@ export async function GET(req: NextRequest) {
         if (!byOwner[k]) byOwner[k] = []
         byOwner[k].push(t)
       }
-      const label = monthLabel(month)
+      const label = xCustom ? shortRange(xFrom, xTo) : monthLabel(month)
+      const asPdf = sp.get('pdf') === '1'
       const entries: { name: string; data: Buffer }[] = []
       const usedNames: Record<string, boolean> = {}
       for (const o of Object.keys(byOwner).sort((a, b) => a.localeCompare(b))) {
@@ -538,20 +583,31 @@ export async function GET(req: NextRequest) {
         const billed = ts.reduce((s, t) => s + t.billedAmount, 0)
         if (billed <= 0) continue
         const base = cleanName(o) + ' - Billable Labor - ' + label
-        let name = base + '.xlsx'; let i = 2
-        while (usedNames[name]) { name = base + ' (' + i + ').xlsx'; i++ }
+        const ext = asPdf ? '.pdf' : '.xlsx'
+        let name = base + ext; let i = 2
+        while (usedNames[name]) { name = base + ' (' + i + ')' + ext; i++ }
         usedNames[name] = true
         const used: Record<string, boolean> = {}
-        entries.push({ name, data: makeXlsx([ownerSheetData(month, o, ts, chargeRate, used)]) })
+        entries.push({ name, data: asPdf ? await billingPdf(label, ts, chargeRate, false) : makeXlsx([ownerSheetData(month, o, ts, chargeRate, used)]) })
       }
       if (!entries.length) return NextResponse.json({ ok: false, error: 'No owners with billable amounts in this month.' }, { status: 404 })
       const zip = buildZip(entries)
       return new NextResponse(zip as any, {
         headers: {
           'Content-Type': 'application/zip',
-          'Content-Disposition': `attachment; filename="billable-labor-${month || 'month'}.zip"`,
+          'Content-Disposition': `attachment; filename="billable-labor-${month || 'month'}${asPdf ? '-pdf' : ''}.zip"`,
         },
       })
+    }
+
+    if (format === 'pdf') {
+      const def = await getSetting<{ rate: number }>('billing_default_rate', { rate: 40 })
+      const chargeRate = Number(def?.rate) > 0 ? Number(def.rate) : 40
+      const period = xCustom ? shortRange(xFrom, xTo) : monthLabel(month)
+      const body = await billingPdf(period, scoped, chargeRate, !ownerId)
+      const ownerName = ownerId && scoped[0] ? cleanName(String(scoped[0].ownerName || '')).replace(/\s+/g, '-').slice(0, 40) : ''
+      const fname = ownerName ? `billable-${ownerName}-${month || 'month'}.pdf` : `billing-${month || 'month'}.pdf`
+      return new NextResponse(body as any, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${fname}"` } })
     }
 
     if (format === 'xls') {

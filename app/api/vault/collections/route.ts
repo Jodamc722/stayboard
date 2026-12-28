@@ -11,7 +11,7 @@ import { getAccess, isSuperadmin } from '@/lib/access'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import {
-  ITEMS, COLLECTIONS, COLLECTION_MEMBERS, collectionsFor, logAccess, isMissingTable,
+  ITEMS, COLLECTIONS, COLLECTION_MEMBERS, collectionsFor, logAccess, isMissingTable, openWindow,
 } from '@/lib/vault'
 import { snapshotVault } from '@/lib/vault-backup'
 import { pageRows } from '@/lib/db-page'
@@ -80,6 +80,8 @@ export async function POST(req: NextRequest) {
   if (!access.allowed) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   if (!isVrLogin(access)) return hotelOnlyRes()
   const me = String(access.email || '')
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const b = await req.json().catch(() => ({} as any))
   const action = trimmed(b.action, 20)
 
@@ -96,7 +98,7 @@ export async function POST(req: NextRequest) {
       let name = 'Private (owner only)'
       if (target) {
         const { data: col } = await db.from(COLLECTIONS).select('id, name').eq('id', target).is('deleted_at', null).maybeSingle()
-        if (!col) return NextResponse.json({ ok: false, error: 'That vault no longer exists.' }, { status: 404 })
+        if (!col) return NextResponse.json({ ok: false, error: 'That group no longer exists.' }, { status: 404 })
         name = String((col as any).name)
       }
 
@@ -127,17 +129,17 @@ export async function POST(req: NextRequest) {
 
     // Everything below changes who can see what, so: admins only.
     if (access.role !== 'admin') {
-      return NextResponse.json({ ok: false, error: 'Only an admin can create or change a vault.' }, { status: 403 })
+      return NextResponse.json({ ok: false, error: 'Only an admin can create or change a group.' }, { status: 403 })
     }
 
     // ---- ADD / REMOVE a person.
     if (action === 'add-member' || action === 'remove-member') {
       const id = trimmed(b.collection_id, 60)
       const who = email(b.email)
-      if (!id) return NextResponse.json({ ok: false, error: 'Which vault?' }, { status: 400 })
+      if (!id) return NextResponse.json({ ok: false, error: 'Which group?' }, { status: 400 })
       if (!looksLikeEmail(who)) return NextResponse.json({ ok: false, error: 'That does not look like an email address.' }, { status: 400 })
       const { data: col } = await db.from(COLLECTIONS).select('id, name').eq('id', id).is('deleted_at', null).maybeSingle()
-      if (!col) return NextResponse.json({ ok: false, error: 'That vault no longer exists.' }, { status: 404 })
+      if (!col) return NextResponse.json({ ok: false, error: 'That group no longer exists.' }, { status: 404 })
 
       if (action === 'add-member') {
         const { error } = await db.from(COLLECTION_MEMBERS).insert({ collection_id: id, email: who, added_by: me })
@@ -157,7 +159,7 @@ export async function POST(req: NextRequest) {
     // ---- CREATE / UPDATE a vault.
     const name = trimmed(b.name, 60)
     const id = trimmed(b.id, 60)
-    if (!name && !id) return NextResponse.json({ ok: false, error: 'Give the vault a name.' }, { status: 400 })
+    if (!name && !id) return NextResponse.json({ ok: false, error: 'Give the group a name.' }, { status: 400 })
 
     const patch: any = { updated_at: new Date().toISOString() }
     if (name) { patch.name = name; if (!id) patch.slug = slugify(name) }
@@ -188,15 +190,17 @@ export async function DELETE(req: NextRequest) {
   const access = await getAccess()
   if (!access.allowed) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   if (!isVrLogin(access)) return hotelOnlyRes()
-  if (access.role !== 'admin') return NextResponse.json({ ok: false, error: 'Only an admin can delete a vault.' }, { status: 403 })
+  if (access.role !== 'admin') return NextResponse.json({ ok: false, error: 'Only an admin can delete a group.' }, { status: 403 })
   const me = String(access.email || '')
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const id = trimmed(req.nextUrl.searchParams.get('id'), 60)
-  if (!id) return NextResponse.json({ ok: false, error: 'Which vault?' }, { status: 400 })
+  if (!id) return NextResponse.json({ ok: false, error: 'Which group?' }, { status: 400 })
 
   try {
     const db = supabaseAdmin()
     const { data: col } = await db.from(COLLECTIONS).select('id, name').eq('id', id).is('deleted_at', null).maybeSingle()
-    if (!col) return NextResponse.json({ ok: false, error: 'That vault no longer exists.' }, { status: 404 })
+    if (!col) return NextResponse.json({ ok: false, error: 'That group no longer exists.' }, { status: 404 })
     // Items first, so there is never a moment where they point at a vault that is gone.
     await db.from(ITEMS).update({ collection_id: null }).eq('collection_id', id)
     const { error } = await db.from(COLLECTIONS).update({ deleted_at: new Date().toISOString() }).eq('id', id)

@@ -321,6 +321,10 @@
       "schedule": "11 12,13 * * 1"
     },
     {
+      "path": "/api/cron/guesty-portal-weekly",
+      "schedule": "6,36 13,14 * * 1-5"
+    },
+    {
       "path": "/api/cron/owner-arrivals",
       "schedule": "45 19,20 * * *"
     },
@@ -379,6 +383,10 @@
     {
       "path": "/api/cron/botanica-turnover",
       "schedule": "0,15,30,45 11-17 * * *"
+    },
+    {
+      "path": "/api/cron/gm-desk",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -26,6 +26,7 @@ export type CleanArgs =
   | { op: 'guesty_listing_create' } & GlArgs
   | { op: 'guesty_listing_set'; listingId: string; patch: GlPatch }
   | { op: 'onboard_link_listing'; code: string; listingId: string; unit: string; replace: boolean }
+  | { op: 'owner_invite'; code: string; owner: string; expectEmail: string }
   | { op: 'guesty_listing_update' } & LuArgs
   | { op: 'guesty_listing_photos_reorder' } & PrArgs
   | { op: 'training_sync' } & TsArgs
@@ -36,8 +37,58 @@ export type CleanArgs =
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
   | { op: 'bz_task_delete'; tasks: BzCloseItem[] }
   | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
+  | { op: 'photo_import_push'; listingId: string; deliveryUrl: string; max: number
+      /** replace (Ray 12-23, Gale 2008): swap a set an earlier import loaded for these Aryeo originals, in this order */
+      replace: boolean; photos: { url: string; caption: string }[]
+      /** the dry run's liveSet; a live replace refuses without it or when the live set changed */ expectSet: string
+      /** replace whatever is live, not only an earlier import's set (Jon 12-24, Bunkhouse); still pinned by expectSet */ replaceAny?: boolean }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
+
+function httpsUrl(u: unknown): URL | null { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && !x.username && !x.password && !x.port ? x : null } catch { return null } }
+/** An Aryeo CDN original (https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg): the full-size file a "large-" or
+ *  "thumbnail-" copy was made from (Ray 12-23: the download center served 525px copies). null for anything else. */
+export function aryeoOriginal(u: unknown): string | null {
+  const x = httpsUrl(u)
+  if (!x || x.hostname.toLowerCase() !== 'cdn.aryeo.com' || x.search) return null
+  const m = x.pathname.match(/^\/listings\/([a-z0-9-]{1,200})\/(?:(?:large|medium|small|thumbnail|thumb)-)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(jpe?g)$/i)
+  return m ? `https://cdn.aryeo.com/listings/${m[1]}/${m[2]}.${m[3]}` : null
+}
+/** A building shared-area photo already live on a sibling listing (Jon 12-23, Salato 306: "take some of the amenity
+ *  photos from the other listings"): Guesty's own asset URL, exactly https://assets.guesty.com/f/<id>/v1. The runner
+ *  only takes one that is a picture of another listing at the same street address. */
+export function guestyAsset(u: unknown): string | null {
+  const x = httpsUrl(u)
+  if (!x || x.hostname.toLowerCase() !== 'assets.guesty.com' || x.search || x.hash) return null
+  const m = x.pathname.match(/^\/f\/([A-Z0-9]{20,40})\/v1$/)
+  return m ? `https://assets.guesty.com/f/${m[1]}/v1` : null
+}
+/** True when every picture on the listing is one Lighthouse hosted for THIS listing (unit-photos/<listingId>/...), so a
+ *  replace can only take out photos an earlier import put there. An empty list is false (nothing to replace). */
+export function onlyOurPhotos(pictures: unknown, listingId: string): boolean {
+  if (!Array.isArray(pictures) || !pictures.length) return false
+  const mark = `/storage/v1/object/public/unit-photos/${listingId}/`
+  return pictures.every((p: any) => { const o = String(p?.original || p?.thumbnail || ''); const x = httpsUrl(o); return !!x && x.pathname.includes(mark) })
+}
+/** A short fingerprint of a listing's live picture set (Guesty picture ids, order-free). The dry run shows it and the live
+ *  row must carry it as expectSet, so a replace removes exactly the set the dry run saw (Vic 12-23: Guesty re-hosts
+ *  photos on assets.guesty.com, so the live URLs alone can't show they are ours). */
+export async function pictureSetKey(pictures: unknown): Promise<string> {
+  const ids = (Array.isArray(pictures) ? pictures : []).map((p: any) => String(p?._id || p?.original || '')).sort().join('|')
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ids))
+  return Array.from(new Uint8Array(d)).slice(0, 8).map(b => b.toString(16).padStart(2, '0')).join('')
+}
+/** A replace may also swap a set that an earlier Lighthouse import loaded but a Guesty sync has since re-hosted (Salato
+ *  306, 12-23: the mirror then shows assets.guesty.com URLs, so onlyOurPhotos can't see they are ours). That set is
+ *  recognised by its captions: every live picture carries, in order, the non-empty caption that import wrote. A set
+ *  someone reordered, re-captioned, added to or trimmed by hand does not match, so it is left for a person. */
+export function sameAsImport(pictures: unknown, captions: string[]): boolean {
+  if (!Array.isArray(pictures) || !pictures.length || pictures.length !== captions.length) return false
+  if (captions.some(c => !String(c || '').trim())) return false
+  return pictures.every((p: any, i: number) => String(p?.caption || '').trim() === String(captions[i]).trim())
+}
+/** Long edge for a replace upload: big originals are scaled down to this (Guesty's per-file limit). */
+export const REPLACE_LONG_EDGE = 3000
 
 /** guesty_listing_create (Jon 2026-12-12, Bunkhouse): one new Guesty listing for a unit being onboarded. ACTIVE so
  *  Breezeway imports it, no channels, no price, and the calendar is closed from today to blockUntil so nothing can
@@ -162,8 +213,10 @@ export type LuField = 'title' | LuSection
 export const LU_FIELDS: readonly LuField[] = ['title', ...LU_SECTIONS]
 export const LU_MAX_TITLE = 100, LU_MAX_SECTION = 5000, LU_MAX_RULES = 600, LU_MAX_REPLACE = 20, LU_MAX_AMENITY_CHANGES = 30
 export type LuReplace = { field: LuField; find: string; with: string; all: boolean }
-export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number; unit?: string }
-export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null; address?: Record<string, any> | null }
+export type LuArgs = { listingId: string; set: Partial<Record<LuField, string>>; replace: LuReplace[]; amenitiesAdd: string[]; amenitiesRemove: string[]; accommodates?: number; unit?: string; minNights?: number }
+/** Minimum stay (Jon 12-27, Amrit 1101: "bring it down to a one week minimum"): Guesty terms.minNights, 1-90 nights. */
+export const LU_MAX_MIN_NIGHTS = 90
+export type LuLive = { title: string; sections: Partial<Record<LuSection, string>>; amenities: string[]; accommodates: number | null; address?: Record<string, any> | null; terms?: Record<string, any> | null }
 export type LuChange = { field: string; before: string; after: string }
 
 function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: string } {
@@ -203,8 +256,10 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
   let unit: string | undefined
   // unit '' removes the unit number and keeps the building address (Jon 12-13: "just remove it and keep the building address").
   if (o.unit !== undefined) { const v = s(o.unit); if (v !== '' && !/^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(v)) return { ok: false, error: 'unit must be 1-10 letters, digits or dashes (the apartment number only), or empty to remove it' }; unit = v }
-  if (!Object.keys(set).length && !replace.length && !amenitiesAdd.length && !amenitiesRemove.length && accommodates === undefined && unit === undefined) return { ok: false, error: 'nothing to change: give set, replace, amenitiesAdd, amenitiesRemove, accommodates or unit' }
-  return { ok: true, args: { listingId, set, replace, amenitiesAdd, amenitiesRemove, ...(accommodates !== undefined ? { accommodates } : {}), ...(unit !== undefined ? { unit } : {}) } }
+  let minNights: number | undefined
+  if (o.minNights !== undefined) { const v = typeof o.minNights === 'number' ? o.minNights : Number(s(o.minNights) || NaN); if (!Number.isInteger(v) || v < 1 || v > LU_MAX_MIN_NIGHTS) return { ok: false, error: `minNights must be a whole number 1-${LU_MAX_MIN_NIGHTS}` }; minNights = v }
+  if (!Object.keys(set).length && !replace.length && !amenitiesAdd.length && !amenitiesRemove.length && accommodates === undefined && unit === undefined && minNights === undefined) return { ok: false, error: 'nothing to change: give set, replace, amenitiesAdd, amenitiesRemove, accommodates, unit or minNights' }
+  return { ok: true, args: { listingId, set, replace, amenitiesAdd, amenitiesRemove, ...(accommodates !== undefined ? { accommodates } : {}), ...(unit !== undefined ? { unit } : {}), ...(minNights !== undefined ? { minNights } : {}) } }
 }
 
 /** guesty_listing_photos_reorder (Ray/Jon 2026-12-13: every Elser listing shows the pool, or a building shot with the
@@ -216,7 +271,11 @@ function cleanLu(o: any): { ok: true; args: LuArgs } | { ok: false; error: strin
 export const PR_MAX_MOVES = 10, PR_MAX_INDEX = 100, PR_SHOW = 10
 export type PrMove = { pictureId?: string; caption?: string; toIndex: number }
 export type PrCaption = { pictureId: string; caption: string }
-export type PrArgs = { listingId: string; moves: PrMove[]; captions?: PrCaption[] }
+export type PrArgs = { listingId: string; moves: PrMove[]; captions?: PrCaption[]; remove?: string[]; expectCount?: number }
+/** REMOVE (Jon 12-27, Amrit 1101: an owner's closet shown, plus near-duplicate angles). A row may take off up to
+ *  PR_MAX_REMOVE of a LIVE listing's own photos, by picture id only. It must carry expectCount = the photo count its
+ *  dry run saw (a live row refuses without it, or when the count changed), and at least PR_MIN_LEFT photos stay. */
+export const PR_MAX_REMOVE = 25, PR_MIN_LEFT = 15
 export const PR_MAX_CAPTION = 250
 export type PrPic = { id: string; caption: string }
 export type PrRow = { n: number; id: string; caption: string }
@@ -224,7 +283,18 @@ export type PrRow = { n: number; id: string; caption: string }
 function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: string } {
   const listingId = s(o.listingId)
   if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
-  for (const k of ['pictures', 'photos', 'delete', 'remove', 'upload', 'add', 'url', 'original', 'order']) if (o[k] !== undefined) return { ok: false, error: `${k}: this op only moves photos already on the listing` }
+  for (const k of ['pictures', 'photos', 'delete', 'upload', 'add', 'url', 'original', 'order']) if (o[k] !== undefined) return { ok: false, error: `${k}: this op only moves, re-captions or removes photos already on the listing` }
+  const inRemove = o.remove === undefined ? [] : o.remove
+  if (!Array.isArray(inRemove) || inRemove.length > PR_MAX_REMOVE) return { ok: false, error: `remove: a list of up to ${PR_MAX_REMOVE} picture ids` }
+  const remove: string[] = []
+  for (const x of inRemove) {
+    const id = s(x)
+    if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) return { ok: false, error: 'remove names each photo by its Guesty picture id' }
+    if (remove.includes(id)) return { ok: false, error: `photo ${id} is removed twice` }
+    remove.push(id)
+  }
+  let expectCount: number | undefined
+  if (o.expectCount !== undefined) { const v = Number(o.expectCount); if (!Number.isInteger(v) || v < 1 || v > 500) return { ok: false, error: 'expectCount is the photo count the dry run saw' }; expectCount = v }
   const inMoves = Array.isArray(o.moves) ? o.moves : []
   // CAPTIONS (Ray/Jon 12-18, Amrit 1101: three captions said "two twin beds" after the beds were fixed). A row may
   // re-caption up to 10 of the listing's own photos, by picture id only, with or without moves. Plain text: no < >,
@@ -240,7 +310,9 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
     if (captions.some(x => x.pictureId === pictureId)) return { ok: false, error: `photo ${pictureId} is captioned twice` }
     captions.push({ pictureId, caption })
   }
-  if ((!inMoves.length && !captions.length) || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 0-${PR_MAX_MOVES} per row, and a row needs moves or captions` }
+  if ((!inMoves.length && !captions.length && !remove.length) || inMoves.length > PR_MAX_MOVES) return { ok: false, error: `moves: 0-${PR_MAX_MOVES} per row, and a row needs moves, captions or remove` }
+  if (captions.some(c => remove.includes(c.pictureId))) return { ok: false, error: 'a removed photo cannot also be re-captioned' }
+  if (inMoves.some((m: any) => m && remove.includes(s(m.pictureId)))) return { ok: false, error: 'a removed photo cannot also be moved' }
   const moves: PrMove[] = []
   for (const m of inMoves) {
     if (!m || typeof m !== 'object') return { ok: false, error: 'each move is { pictureId or caption, toIndex }' }
@@ -253,7 +325,25 @@ function cleanPr(o: any): { ok: true; args: PrArgs } | { ok: false; error: strin
     moves.push({ ...(pictureId ? { pictureId } : { caption }), toIndex })
   }
   if (new Set(moves.map(m => m.toIndex)).size !== moves.length) return { ok: false, error: 'two moves go to the same place' }
-  return { ok: true, args: { listingId, moves, ...(captions.length ? { captions } : {}) } }
+  return { ok: true, args: { listingId, moves, ...(captions.length ? { captions } : {}), ...(remove.length ? { remove } : {}), ...(expectCount !== undefined ? { expectCount } : {}) } }
+}
+
+/** The photos left after a remove. Refuses (never guesses) an id not on the listing, a live row without expectCount
+ *  or whose count changed since the dry run, and a result under PR_MIN_LEFT. Pure. */
+export function prRemovePlan(remove: string[] | undefined, pics: PrPic[], expectCount: number | undefined, dry: boolean):
+  { ok: true; left: PrPic[]; removed: PrRow[] } | { ok: false; error: string } {
+  const ids = remove || []
+  if (!ids.length) return { ok: true, left: pics, removed: [] }
+  if (new Set(pics.map(p => p.id)).size !== pics.length || pics.some(p => !p.id)) return { ok: false, error: 'Guesty returned photos without unique ids; fix by hand' }
+  if (!dry && expectCount === undefined) return { ok: false, error: `a live remove needs expectCount = the photo count its dry run saw (${pics.length} now)` }
+  if (expectCount !== undefined && expectCount !== pics.length) return { ok: false, error: `the listing has ${pics.length} photos, not the ${expectCount} the dry run saw; dry-run again and check it` }
+  const missing = ids.filter(id => !pics.some(p => p.id === id))
+  if (missing.length) return { ok: false, error: 'not on this listing: ' + missing.join(', ') }
+  const drop = new Set(ids)
+  const left = pics.filter(p => !drop.has(p.id))
+  if (left.length < PR_MIN_LEFT) return { ok: false, error: `only ${left.length} photos would be left; at least ${PR_MIN_LEFT} stay` }
+  const removed = pics.map((p, i) => ({ n: i + 1, id: p.id, caption: p.caption.slice(0, 80) })).filter(r => drop.has(r.id))
+  return { ok: true, left, removed }
 }
 
 /** The new order of every photo id. Refuses (never guesses) when a photo is not found, a caption matches more than
@@ -351,7 +441,7 @@ export function luUnitAddress(addr: Record<string, any> | null | undefined, unit
   return { ok: true, address: { ...addr, apt: unit, full: next }, before: full, after: next }
 }
 
-export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address: Record<string, any> | null; changes: LuChange[] } | { ok: false; error: string } {
+export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address: Record<string, any> | null; terms: Record<string, any> | null; changes: LuChange[] } | { ok: false; error: string } {
   const now = (f: LuField) => String((f === 'title' ? live.title : live.sections[f as LuSection]) || '')
   const text: Partial<Record<LuField, string>> = { ...a.set }
   for (const r of a.replace) {
@@ -390,7 +480,17 @@ export function luPlan(a: LuArgs, live: LuLive): { ok: true; text: Partial<Recor
     if (!u.ok) return u
     if (u.address) { address = u.address; changes.push({ field: 'unit', before: u.before, after: u.after }) }
   }
-  return { ok: true, text, amenities, accommodates, address, changes }
+  // The whole terms object as Guesty has it, with only minNights changed (a PUT may replace terms whole). Unreadable
+  // terms refuse, so maxNights is never wiped. A minimum above the live maximum refuses too.
+  let terms: Record<string, any> | null = null
+  if (a.minNights !== undefined) {
+    const lt = live.terms
+    if (!lt || typeof lt !== 'object' || Array.isArray(lt)) return { ok: false, error: 'the listing\'s stay terms could not be read from Guesty; minNights not changed' }
+    const max = Number(lt.maxNights)
+    if (Number.isFinite(max) && max > 0 && a.minNights > max) return { ok: false, error: `minNights ${a.minNights} is above the listing's maximum stay (${max})` }
+    if (Number(lt.minNights) !== a.minNights) { terms = { ...lt, minNights: a.minNights }; changes.push({ field: 'minNights', before: String(lt.minNights ?? ''), after: String(a.minNights) }) }
+  }
+  return { ok: true, text, amenities, accommodates, address, terms, changes }
 }
 
 /** A short readable diff for the result row (kept under 8 KB): the common start and end are cut to CTX characters
@@ -442,11 +542,12 @@ export function luUnitTaken(want: Record<string, any>, live: Record<string, any>
   return !!piece && !has(head, piece)
 }
 
-export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address?: Record<string, any> | null; changes?: LuChange[] }, live: LuLive): string[] {
+export function luMismatch(plan: { text: Partial<Record<LuField, string>>; amenities: string[] | null; accommodates: number | null; address?: Record<string, any> | null; terms?: Record<string, any> | null; changes?: LuChange[] }, live: LuLive): string[] {
   const out: string[] = []
   for (const f of Object.keys(plan.text) as LuField[]) { const got = String((f === 'title' ? live.title : live.sections[f as LuSection]) || ''); if (got.trim() !== String(plan.text[f]).trim()) out.push(f) }
   if (plan.amenities) { const want = plan.amenities.map(x => x.toLowerCase()).sort().join('|'), got = live.amenities.map(x => x.toLowerCase()).sort().join('|'); if (want !== got) out.push('amenities') }
   if (plan.accommodates !== null && live.accommodates !== plan.accommodates) out.push('accommodates')
+  if (plan.terms) { if (Number(live.terms?.minNights) !== Number(plan.terms.minNights)) out.push('minNights'); else if (String(live.terms?.maxNights ?? '') !== String(plan.terms.maxNights ?? '')) out.push('untouched maxNights') }
   if (plan.address) {
     if (!luUnitTaken(plan.address, live.address, plan.changes?.find(c => c.field === 'unit')?.before ?? null)) out.push('unit')
     else out.push(...luUntouchedChanged(plan.address, live.address || {}, ['apt', 'full']).map(x => x.replace('untouched ', 'untouched address.')))
@@ -640,6 +741,16 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (unit !== 'main' && !/^[a-z0-9]{4,12}$/.test(unit)) return { ok: false, error: "unit must be 'main' or a unit uid" }
       return { ok: true, args: { op, code, listingId, unit, replace: o.replace === true } }
     }
+    case 'owner_invite': {
+      // THE OWNER PORTAL INVITE FROM THE SERVER (Jon 2026-12-27: "update it when my Mac doesn't need to be online"). The
+      // same send as the Invite button on the onboarding page (emailMagicLink 'invite'), to one owner account on one
+      // record. Never standing: each row needs its own approval. expectEmail pins the address the approver saw.
+      const code = s(o.code), owner = s(o.owner) || 'p', expectEmail = s(o.expectEmail).toLowerCase()
+      if (!/^[a-f0-9]{14}$/.test(code)) return { ok: false, error: 'code must be an onboarding code' }
+      if (owner !== 'p' && !/^[a-z0-9]{4,12}$/.test(owner)) return { ok: false, error: "owner must be 'p' (the first owner) or a co-owner id" }
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/.test(expectEmail)) return { ok: false, error: 'expectEmail must be the owner email the approver saw' }
+      return { ok: true, args: { op, code, owner, expectEmail } }
+    }
     case 'training_seed':
       // Load the role course (Jon 12-14, card "load the courses as drafts"): the idempotent seedStarter, nothing else.
       return { ok: true, args: { op } }
@@ -724,6 +835,41 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const authorId = Number(o.authorId ?? o.author_id)
       if (!Number.isInteger(authorId) || authorId <= 0) return { ok: false, error: 'authorId must be the Breezeway person id the comment posts as (Breezeway needs an author)' }
       return { ok: true, args: { op, taskId, body, authorId } }
+    }
+    case 'photo_import_push': {
+      // NEW-UNIT PHOTOS FROM A SWIFTPIX / ARYEO DELIVERY (Jon 2026-12-23 "download the photos from Swift Pix ... and upload
+      // them via guesty or lighthouse"). Same push as the Photo import page, run on the server. Delivery order, no captions.
+      const listingId = s(o.listingId)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
+      const deliveryUrl = s(o.deliveryUrl)
+      if (!/^https:\/\/([a-z0-9-]+\.)*(swift-pix\.com|aryeo\.com)\//i.test(deliveryUrl) || deliveryUrl.length > 600) return { ok: false, error: 'deliveryUrl must be an https SwiftPix or Aryeo delivery link' }
+      let max = 100
+      if (o.max !== undefined && o.max !== null) { const v = Number(o.max); if (!Number.isInteger(v) || v < 1 || v > 100) return { ok: false, error: 'max must be a whole number 1-100' }; max = v }
+      // REPLACE (Ray 12-23: the download center served 525px copies): an explicit list of Aryeo CDN originals, in order,
+      // with captions. Only with replace:true, and the runner only swaps a set that an earlier import put there.
+      const replace = o.replace === true
+      const photos: { url: string; caption: string }[] = []
+      if (o.photos !== undefined && o.photos !== null) {
+        // Without replace, photos fill an EMPTY listing from the originals (Ray 12-23, Salato 306: 74 photos).
+        if (!Array.isArray(o.photos) || o.photos.length < 1 || o.photos.length > 100) return { ok: false, error: 'photos must list 1-100 { url, caption }' }
+        for (const [i, p] of o.photos.entries()) {
+          const u = aryeoOriginal(p?.url) || guestyAsset(p?.url)
+          if (!u) return { ok: false, error: `photos[${i}].url must be an https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg original, or a sibling's https://assets.guesty.com/f/<id>/v1 building photo` }
+          if (photos.some(x => x.url === u)) return { ok: false, error: `photos[${i}] repeats a photo` }
+          const caption = s(p?.caption)
+          if (caption.length > 200) return { ok: false, error: `photos[${i}].caption is over 200 characters` }
+          photos.push({ url: u, caption })
+        }
+      }
+      if (replace && !photos.length) return { ok: false, error: 'replace:true needs photos (the Aryeo originals, in order)' }
+      // REPLACE ANY (Ray/Jon 12-24, Bunkhouse: the live photos were added by hand in Guesty, so no import "owns" them).
+      // Swaps whatever is live; the dry run's liveSet hash (expectSet) is what pins exactly which set goes.
+      if (o.replaceAny !== undefined && typeof o.replaceAny !== 'boolean') return { ok: false, error: 'replaceAny must be true or false' }
+      const replaceAny = o.replaceAny === true
+      if (replaceAny && !replace) return { ok: false, error: 'replaceAny needs replace:true' }
+      const expectSet = o.expectSet === undefined || o.expectSet === null ? '' : s(o.expectSet)
+      if (expectSet && (!replace || !/^[0-9a-f]{16}$/.test(expectSet))) return { ok: false, error: 'expectSet is the 16-hex liveSet from the replace dry run' }
+      return { ok: true, args: { op, listingId, deliveryUrl, max, replace, photos, expectSet, ...(replaceAny ? { replaceAny } : {}) } }
     }
     case 'guesty_rooms_set': {
       // BEDS PER BEDROOM ON ONE LISTING (Jon 2026-12-18, Amrit 1101 "master looks like a king ... second bedroom has two
@@ -1183,6 +1329,13 @@ export const SLACK_REF = /^slack:[CDG][A-Z0-9]{6,}:\d{9,11}\.\d{6}$/
 
 /** A Jon-approval reference: the id of the message or card where he said yes. */
 export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
+/** LISTING CHANGES ARE MADE IN THIS PROJECT ONLY (Jon 12-23 "Yes, that works fine for me"): another chat queued a
+ *  second Salato 306 title, copy and photo set under its own approval, so a live listing write must cite a yes given in
+ *  the Agents project, whose message ids all start with this prefix. A speed bump against a parallel chat, not a
+ *  security control: the runner still needs an approver and a cmsg_ ref like any live row. */
+export const LISTING_OPS: readonly string[] = ['guesty_listing_create', 'guesty_listing_set', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'guesty_rooms_set', 'photo_import_push']
+export const PROJECT_REF_PREFIX = 'cmsg_01TLkxVSaMyT8E9pjAAXLsWq'
+export const LISTING_REF_REASON = 'listing changes are handled in the Agents project only (Jon 12-23): this approval_ref is not a yes given there, so ask Jon in that project and cite his message'
 
 /** May this row run now? Dry rows always may. A live row needs an approver who passes `isApprover` (the superadmin
  *  list, lib/access isSuperadmin), a cmsg_ reference to that yes, and room in this run's live budget.
@@ -1202,6 +1355,7 @@ export function mayRun(row: OpRow, liveSoFar: number, isApprover: (who: string) 
   if (!owner && !teamMate) return { run: false, status: 'blocked', reason: `approved_by "${who.slice(0, 80)}" is not an approver` }
   const ref = s(row.approval_ref)
   if (!(APPROVAL_REF.test(ref) || (teamMate && SLACK_REF.test(ref)))) return { run: false, status: 'blocked', reason: teamMate ? 'team approval needs approval_ref = slack:<channel>:<ts> of their yes, or a cmsg_ id' : 'live row needs approval_ref = the cmsg_ id of the yes' }
+  if (LISTING_OPS.includes(row.op) && !ref.startsWith(PROJECT_REF_PREFIX)) return { run: false, status: 'blocked', reason: LISTING_REF_REASON }
   if (liveSoFar >= MAX_LIVE_PER_RUN) return { run: false, status: null, reason: 'live budget for this run is used; next run' }
   return st ? { run: true, standing: { by: who, ref: s(row.approval_ref) } } : { run: true }
 }

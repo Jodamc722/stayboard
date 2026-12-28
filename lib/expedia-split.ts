@@ -24,9 +24,9 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { rollupBuilding } from './optimize-score'
 import { logAdmin } from './activity'
 import {
-  SPLIT_SETTINGS_KEY, SPLIT_LOG_KEY, LOG_MAX, cleanSettings, planSplit, taxBody, checkFees, verifyFolio, auditSplit, wasSplit,
+  SPLIT_SETTINGS_KEY, SPLIT_LOG_KEY, LOG_MAX, cleanSettings, planSplit, planRepair, REPAIR_ALLOW, taxBody, checkFees, verifyFolio, auditSplit, wasSplit,
   splitByOf, proposeCleaning, typeKey, lineOf, folioTotal, isSplit, cents,
-  type SplitSettings, type SplitInput, type Plan, type Refusal, type AuditRow, type FeeProposal, type Line,
+  type SplitSettings, type SplitInput, type Plan, type Refusal, type AuditRow, type FeeProposal, type Line, type RepairPlan,
 } from './expedia-split-rules'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -204,6 +204,137 @@ async function liveListingFee(listingId: string): Promise<number | null> {
     const n = Number(l?.prices?.cleaningFee)
     return Number.isFinite(n) ? n : null
   } catch { return null }
+}
+
+/**
+ * REPAIR, DRY RUN ONLY (2026-12-23): what it takes to bring an already-split folio to the net rule, read live from
+ * Guesty. Writes nothing. runRepair below writes, only for ids in REPAIR_ALLOW.
+ */
+export async function repairDryRun(id: string): Promise<{ ok: boolean; reason?: string; plan?: RepairPlan; liveAllowed: boolean }> {
+  const liveAllowed = REPAIR_ALLOW.indexOf(id) >= 0
+  if (!/^[a-f0-9]{24}$/.test(id)) return { ok: false, reason: 'not a Guesty reservation id', liveAllowed: false }
+  const settings = await getSplitSettings()
+  let live: SplitInput & { raw: any }
+  try { live = await readLive(id, 'Unassigned', null) } catch (e: any) { return { ok: false, reason: 'could not read the booking from Guesty: ' + str(e?.message).slice(0, 200), liveAllowed } }
+  const plan = planRepair(live, settings)
+  return plan.ok ? { ok: true, plan, liveAllowed } : { ok: false, reason: plan.reason, liveAllowed }
+}
+
+/**
+ * THE LIVE REPAIR (Jon, 2026-12-23, on 84ZI0: "Go ahead and adjust this folio"). Only for ids in REPAIR_ALLOW.
+ * `fingerprint` is the dry run the person saw; the live folio must still match it. The folio before is saved on the
+ * log first. Two passes, each planned against the live folio: (1) the Revenue Fee and Cleaning fee lines, then a
+ * re-read; (2) whatever the re-read still needs (automatic taxes to $0, the Tourism Tax to what makes the folio equal
+ * what was paid). Then a re-read that must show nothing left to change, the same total paid, and balance $0.
+ * Any refusal from Guesty stops at once; nothing further is sent.
+ */
+export async function runRepair(id: string, fingerprint: string, by: string, resume = false): Promise<SplitResult> {
+  const now = () => new Date().toISOString()
+  const entry: LogEntry = { at: now(), by, reservationId: id, code: '', status: 'refused', reason: null, plan: null, before: null, after: null, balanceAfter: null, ops: [] }
+  const finish = async (status: LogEntry['status'], reason: string | null, live?: any): Promise<SplitResult> => {
+    entry.status = status; entry.reason = reason ? 'repair: ' + reason : 'repair to the net rule'
+    let folio: SplitResult['folio']
+    if (live) {
+      const ls: Line[] = (Array.isArray(live.invoiceItems) ? live.invoiceItems : []).map(lineOf)
+      entry.after = lineView(ls); entry.balanceAfter = cents(Number(live.balanceDue) || 0)
+      folio = { lines: entry.after, balanceDue: entry.balanceAfter, totalPaid: cents(Number(live.totalPaid) || 0), total: folioTotal(ls) }
+    }
+    await writeLog(entry)
+    if (entry.ops.length) await pullReservationsByIds([id]).catch(() => 0)
+    return { ok: status === 'done', status, reason, entry, folio }
+  }
+  if (!/^[a-f0-9]{24}$/.test(id)) return finish('refused', 'not a Guesty reservation id')
+  if (REPAIR_ALLOW.indexOf(id) < 0) return finish('refused', 'the live repair is only open for the booking Jon named')
+  const stops = (await readLog()).filter(e => e.reservationId === id && e.status === 'stopped')
+  if (stops.length) {
+    // RESUME (2026-12-23, 84ZI0): a person who has looked at the folio may resume a REPAIR that stopped. Only
+    // repair stops qualify (never a split's); the fingerprint below still pins the folio they looked at.
+    // Never resume over a run that may still be live (Vic, PR 614): an in-flight marker younger than 3 minutes
+    // (maxDuration 120 s plus a margin) blocks.
+    const live = stops.find(e => /in flight/.test(e.reason || '') && Date.now() - Date.parse(e.at) < 180_000)
+    if (live) return finish('refused', 'a repair of this booking started at ' + live.at.slice(0, 16) + ' may still be running; wait 3 minutes and look again')
+    if (!resume || stops.some(e => !/^repair/.test(e.reason || ''))) return finish('refused', 'an earlier change to this booking stopped (' + stops[0].at.slice(0, 16) + '); a person must check it in Guesty first')
+    const ats = new Set(stops.map(e => e.at))
+    const cur = await readLog()
+    await setSetting(SPLIT_LOG_KEY, { entries: cur.map(e => e.reservationId === id && e.status === 'stopped' && ats.has(e.at) ? { ...e, status: 'refused' as const, reason: (e.reason || '') + ' [cleared to resume by ' + by + ' ' + entry.at.slice(0, 16) + ']' } : e) }, by)
+  }
+  const settings = await getSplitSettings()
+  const read = async () => { try { return await readLive(id, 'Unassigned', null) } catch { return null } }
+
+  const live = await read()
+  if (!live) return finish('refused', 'could not read the booking from Guesty')
+  entry.code = live.code
+  entry.before = lineView((live.money.invoiceItems || []).map(lineOf))
+  const p0 = planRepair(live, settings)
+  if (!p0.ok) return finish('refused', p0.reason)
+  entry.plan = { revenueFee: p0.revenueFee, cleaning: p0.cleaning, service: p0.service, plug: 0, totalPaid: p0.totalPaid }
+  if (p0.fingerprint !== fingerprint) return finish('refused', 'the booking changed in Guesty since the dry run; run it again and look')
+  if (p0.clean) return finish('refused', 'nothing to change: the folio is already on the net rule', live.money)
+
+  // RUN LOCK (Vic, PR 613): a 'stopped' entry marked in flight goes on the log BEFORE any write, so a second click,
+  // tab or person is refused by the prior-stop check above. A clean finish logs 'done' on top; if the run dies
+  // half way, the in-flight entry stays and a person must check the folio before anyone runs it again.
+  await writeLog({ ...entry, status: 'stopped', reason: 'repair: in flight (started ' + entry.at.slice(0, 16) + ' by ' + by + ')', ops: [] })
+  const lock = (await readLog()).filter(e => e.reservationId === id && e.status === 'stopped')
+  if (lock.length !== 1 || lock[0].at !== entry.at || lock[0].by !== by) return finish('refused', 'another repair of this booking started at the same time; a person checks it in Guesty')
+
+  const write = async (step: number, label: string, body: any): Promise<boolean> => {
+    const { path, ...rest } = body
+    const op: LogOp = { step, label, method: 'POST', path, body: rest, ok: false, status: '', at: now() }
+    entry.ops.push(op)
+    try { await guestyWrite(path, rest); op.ok = true; op.status = 'ok'; return true }
+    catch (e: any) { op.status = str(e?.message).slice(0, 400); return false }
+  }
+  // Pass 1: the two fee lines.
+  let step = 1
+  for (const c of p0.changes) {
+    if (c.tax) continue
+    if (!(await write(step++, c.line + ' ' + c.now.toFixed(2) + ' -> ' + c.target.toFixed(2), c.body))) return finish('stopped', 'Guesty refused ' + c.line + '; nothing further was changed', (await read())?.money)
+  }
+  // Guesty can take a few seconds to show an adjustment (84ZI0, 2026-12-23: the Cleaning fee read 147.85 right
+  // after an accepted +2.15, and 150.00 seconds later). Re-read until the fee lines are as planned, up to ~10 s.
+  let mid = await read()
+  for (let i = 0; i < 4 && mid; i++) {
+    const t = planRepair(mid, settings)
+    if (t.ok && !t.changes.some(c => !c.tax)) break
+    await new Promise(r => setTimeout(r, 2500))
+    mid = await read()
+  }
+  if (!mid) return finish('stopped', 'could not read the booking back after the fee lines; check it in Guesty')
+  const p1 = planRepair(mid, settings)
+  if (!p1.ok) return finish('stopped', 'after the fee lines: ' + p1.reason, mid.money)
+  if (p1.changes.some(c => !c.tax)) return finish('stopped', 'after the fee lines they are not as planned: ' + p1.changes.filter(c => !c.tax).map(c => c.line + ' reads ' + c.now.toFixed(2) + ', expected ' + c.target.toFixed(2)).join('; '), mid.money)
+  // Pass 2: the taxes, against the folio Guesty actually holds now.
+  for (const c of p1.changes) {
+    if (Math.abs(c.delta) > settings.plugMax + 25 + 1e-9) return finish('stopped', c.line + ' would move by ' + c.delta.toFixed(2) + ', more than expected; a person should look', mid.money)
+    if (!(await write(step++, c.line + ' (' + c.origin.toLowerCase() + ') ' + c.now.toFixed(2) + ' -> ' + c.target.toFixed(2), c.body))) return finish('stopped', 'Guesty refused ' + c.line + '; nothing further was changed', (await read())?.money)
+  }
+  let fin = await read()
+  for (let i = 0; i < 4 && fin; i++) {
+    const t = planRepair(fin, settings)
+    if (t.ok && t.clean) break
+    await new Promise(r => setTimeout(r, 2500))
+    fin = await read()
+  }
+  if (!fin) return finish('stopped', 'could not read the booking back after the repair; check it in Guesty')
+  const p2 = planRepair(fin, settings)
+  const bal = cents(Number(fin.money?.balanceDue) || 0), paid = cents(Number(fin.money?.totalPaid) || 0)
+  const problems: string[] = []
+  if (!p2.ok) problems.push(p2.reason)
+  else if (!p2.clean) problems.push('still to change: ' + p2.changes.map(c => c.line + ' ' + c.now.toFixed(2) + ' -> ' + c.target.toFixed(2)).join('; '))
+  if (Math.abs(bal) > 0.005) problems.push('balance due is ' + bal.toFixed(2))
+  if (Math.abs(paid - p0.totalPaid) > 0.005) problems.push('total paid moved to ' + paid.toFixed(2))
+  if (problems.length) return finish('stopped', 'the folio does not match the net rule: ' + problems.join('; '), fin.money)
+  const res = await finish('done', null, fin.money)
+  await clearInFlight(id, entry.at)
+  return res
+}
+
+/** After a clean repair, the in-flight marker becomes a plain record so it no longer reads as a stop. */
+async function clearInFlight(id: string, at: string): Promise<void> {
+  const cur = await readLog()
+  const next = cur.map(e => e.reservationId === id && e.at === at && e.status === 'stopped' && /in flight/.test(e.reason || '') ? { ...e, status: 'refused' as const, reason: 'repair: in-flight marker, run finished' } : e)
+  await setSetting(SPLIT_LOG_KEY, { entries: next }, 'lighthouse')
 }
 
 export type SplitResult = { ok: boolean; status: LogEntry['status']; reason: string | null; entry: LogEntry; folio?: { lines: ReturnType<typeof lineView>; balanceDue: number; totalPaid: number; total: number } }

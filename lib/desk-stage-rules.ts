@@ -15,9 +15,11 @@ export const DESK_PUSH_MAX = 60
 
 export type StagePatch = { scheduled_date?: string; assignments?: number[]; scheduled_time?: string }
 export type StageState = { date: string; ids: number[]; time: string }
+/** `op: 'cancel'` (ops piece 1, 12-22): Push CANCELS the task in Breezeway (cancelBreezewayTask, read back) instead of
+ *  patching it. Never for a departure clean (those can only be unassigned). Its before/after are the same state. */
 export type StagedEntry = {
   taskId: string; listingId: string | null; name: string; kind: string; market: string
-  before: StageState; after: StageState; names: string[]; by: string; at: string
+  before: StageState; after: StageState; names: string[]; by: string; at: string; op?: 'cancel'
 }
 /** `fails`: the reason for each task that did not go (ops desk audit 12-22: the counts alone lost why), at most PUSH_FAIL_CAP. */
 export type PushFail = { taskId: string; name: string; reason: string }
@@ -37,7 +39,7 @@ export function readStaged(v: unknown): Record<string, StagedEntry> {
     const before = st(e.before), after = st(e.after)
     if (!before || !after) continue
     out[k] = { taskId: k, listingId: e.listingId ? String(e.listingId) : null, name: String(e.name || ''), kind: String(e.kind || ''), market: String(e.market || ''),
-      before, after, names: Array.isArray(e.names) ? e.names.map(String).slice(0, 3) : [], by: String(e.by || ''), at: String(e.at || '') }
+      before, after, names: Array.isArray(e.names) ? e.names.map(String).slice(0, 3) : [], by: String(e.by || ''), at: String(e.at || ''), ...(e.op === 'cancel' ? { op: 'cancel' as const } : {}) }
   }
   return out
 }
@@ -71,10 +73,50 @@ export function stageChange(store: Record<string, StagedEntry>, x: { taskId: str
   return { store: out, staged: true }
 }
 
+/** A task the cancel may never touch: a departure clean (unassign only; deleting stays admin-only in Classic). */
+export const CANCEL_REFUSED_KINDS = ['departures', 'strips']
+/** Stage a CANCEL: replaces any staged move of the task (the task is going away, so a move would be moot). */
+export function stageCancel(store: Record<string, StagedEntry>, x: { taskId: string; listingId: string | null; name: string; kind: string; market: string; mirror: StageState; by: string; at: string }, cap = DESK_STAGED_CAP): Record<string, StagedEntry> {
+  const out = { ...store }
+  delete out[x.taskId]
+  const keys = Object.keys(out).sort((a, b) => out[a].at.localeCompare(out[b].at))
+  for (const k of keys.slice(0, Math.max(0, keys.length - cap + 1))) delete out[k]
+  out[x.taskId] = { taskId: x.taskId, listingId: x.listingId, name: x.name, kind: x.kind, market: x.market, before: x.mirror, after: x.mirror, names: [], by: x.by, at: x.at, op: 'cancel' }
+  return out
+}
+/** Take back a staged cancel (Undo before Push). A staged move is left alone. */
+export function unstageCancel(store: Record<string, StagedEntry>, taskId: string): { store: Record<string, StagedEntry>; removed: boolean } {
+  if (store[taskId]?.op !== 'cancel') return { store, removed: false }
+  const out = { ...store }; delete out[taskId]
+  return { store: out, removed: true }
+}
+
+/** Tasks the BOARD cancelled on Push (app_settings desk_cancelled, Vic 589): only these can be reopened from the board,
+ *  never a task staff or Upkeep cancelled in Breezeway. Kept 14 days. */
+export const DESK_CANCELLED_KEY = 'desk_cancelled'
+export const CANCELLED_KEEP_DAYS = 14
+export type CancelledMap = Record<string, { by: string; at: string }>
+export function readCancelled(v: unknown, now = Date.now()): CancelledMap {
+  const out: CancelledMap = {}
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  for (const [k, e] of Object.entries(v as Record<string, any>)) {
+    const t = Date.parse(String(e?.at || ''))
+    if (/^\d{1,15}$/.test(k) && Number.isFinite(t) && now - t < CANCELLED_KEEP_DAYS * 86400000) out[k] = { by: String(e?.by || ''), at: String(e.at) }
+  }
+  return out
+}
+export function recordCancelled(v: unknown, ids: string[], by: string, at: string, now = Date.now()): CancelledMap {
+  const out = readCancelled(v, now)
+  for (const id of ids) out[id] = { by, at }
+  return out
+}
+
 /** The entries a Push takes: one market (or All), optionally only some tasks, oldest first, at most DESK_PUSH_MAX. */
-export function pushBatch(store: Record<string, StagedEntry>, market: string, taskIds?: string[] | null): StagedEntry[] {
+export function pushBatch(store: Record<string, StagedEntry>, market: string, taskIds?: string[] | null, withCancels = false): StagedEntry[] {
   const want = taskIds && taskIds.length ? new Set(taskIds) : null
+  // Staged cancels are the owner's preview (/ops) only: the team's desk Push leaves them alone (Vic rule for creates, 12-19).
   return Object.values(store)
+    .filter(e => withCancels || e.op !== 'cancel')
     .filter(e => (market === 'All' || e.market === market || (market === 'NorthAll' && (e.market === 'Broward' || e.market === 'North'))) && (!want || want.has(e.taskId)))
     .sort((a, b) => a.at.localeCompare(b.at))
     .slice(0, DESK_PUSH_MAX)

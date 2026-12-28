@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getAccess, getRoles, hasVr, hideUsers, isSuperadmin, resolveLevels } from '@/lib/access'
 import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { ITEMS, GRANTS, LOG, accessFor, admitForItem, logAccess, vaultAccessFor } from '@/lib/vault'
+import { ITEMS, GRANTS, LOG, accessFor, admitForItem, logAccess, openWindow, vaultAccessFor } from '@/lib/vault'
 import { snapshotVault } from '@/lib/vault-backup'
 import { BANK } from '@/lib/vault-rules'
 
@@ -36,9 +36,9 @@ export async function GET(req: NextRequest) {
   if (!access.allowed) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   if (!isVrLogin(access)) return hotelOnlyRes()
   const me = String(access.email || '')
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   if (req.nextUrl.searchParams.get('people')) {
-    const va = await vaultAccessFor(me, isSuperadmin(access.email))
-    if (!va || !va.enabled) return NextResponse.json({ ok: false, error: 'You do not have vault access.' }, { status: 403 })
     try { return NextResponse.json({ ok: true, people: (await team()).filter(p => p.email !== me.toLowerCase()) }) }
     catch { return NextResponse.json({ ok: false, error: 'Could not load the team.' }, { status: 500 }) }
   }
@@ -69,6 +69,8 @@ export async function POST(req: NextRequest) {
   if (!access.allowed) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   if (!isVrLogin(access)) return hotelOnlyRes()
   const me = String(access.email || '')
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
 
   const b = await req.json().catch(() => ({} as any))
   const id = str(b.id, 60).trim()
@@ -124,6 +126,8 @@ export async function DELETE(req: NextRequest) {
   if (!access.allowed) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   if (!isVrLogin(access)) return hotelOnlyRes()
   const me = String(access.email || '')
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const id = str(req.nextUrl.searchParams.get('id'), 60).trim()
   const who = email(req.nextUrl.searchParams.get('email'))
   if (!id || !who) return NextResponse.json({ ok: false, error: 'Which item, and whose access?' }, { status: 400 })

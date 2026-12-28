@@ -28,7 +28,8 @@ import 'server-only'
 import { getNoService, skipsInspectionsIn } from './no-service'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting, setSetting } from './app-settings'
-import { buildingOf } from './segments'
+import { buildingOf, marketKnown } from './segments'
+import { autoPickOk } from './home-market'
 import { isBuildingHome } from './building-home'
 import { lighthouseCreatedIds, removeOwnDuplicate } from './own-tasks'
 import { isTaskDone, isTaskGone } from './task-categories'
@@ -540,6 +541,8 @@ export async function planPrograms(day = ymdET(new Date()), only?: string): Prom
     const base = { programId: p.id, placeId: place.id, label: place.label, kind: place.kind, schedule: scheduleLine(place), homeId: r.homeId, where: r.where }
     const mine = new Set(r.homeIds.concat(r.homeId != null ? [r.homeId] : []))
     const here = tasks.filter(t => mine.has(Number(t.home_id)))
+    const team = place.people && place.people.length ? place.people : p.people
+    const market = marketKnown(place.ref, null, r.where || place.label)
     // Cleaners there today.
     const cleaners: Person[] = []
     let cleanToday = false
@@ -550,7 +553,8 @@ export async function planPrograms(day = ymdET(new Date()), only?: string): Prom
       if (!p.addCleaners) continue
       for (const a of (Array.isArray(t.assignees) ? t.assignees : []) as any[]) {
         const id = Number(a?.id)
-        if (Number.isFinite(id) && !NOT_A_PERSON.test(str(a?.name)) && !cleaners.some(c => c.id === id) && !p.people.some(x => x.id === id)) cleaners.push({ id, name: str(a?.name) })
+        // Not the standing team again (a place's own team counts), and nobody out of their home market (lib/home-market).
+        if (Number.isFinite(id) && !NOT_A_PERSON.test(str(a?.name)) && !cleaners.some(c => c.id === id) && !team.some(x => x.id === id) && autoPickOk(a?.name, market)) cleaners.push({ id, name: str(a?.name) })
       }
     }
     // THIS PROGRAM'S TASKS FOR THE PLACE (2026-11-18). Found by the homes at the place, AND by the
@@ -602,7 +606,6 @@ export async function planPrograms(day = ymdET(new Date()), only?: string): Prom
     const filed = keptT && keptT.crt ? etDay(/[zZ]|[+-]\d\d:?\d\d$/.test(keptT.crt) ? keptT.crt : keptT.crt + 'Z') : ''
     const dueDay = place.afterDays && lastDone ? shift(lastDone, place.afterDays) : filed
     const late = dueDay ? Math.max(0, dayNum(day) - dayNum(dueDay)) : 0
-    const people = place.people && place.people.length ? place.people : p.people
     let action: PlacePlan['action'] = 'none', note = ''
     if (r.homeId == null && !todayT && !carry) { action = 'skip'; note = place.kind === 'unit' ? 'unit not in Breezeway' : 'no Breezeway property at this building yet' }
     else if (todayT) { action = 'add'; note = 'today’s task is on the board' }
@@ -613,7 +616,7 @@ export async function planPrograms(day = ymdET(new Date()), only?: string): Prom
     else if (due) { action = 'create'; note = 'due — ' + why }
     else note = 'not today'
     if (!scheduled && !todayT && !carry && place.afterDays && lastDone && action === 'none' && note === 'not today') note = `done ${lastDone} — next on ${shift(lastDone, place.afterDays)}`
-    plans.push({ ...base, due, why, people, cleaners, today: todayT, carry, extras, late, title: lateTitle(taskTitle(p, place), late), action, note })
+    plans.push({ ...base, due, why, people: team, cleaners, today: todayT, carry, extras, late, title: lateTitle(taskTitle(p, place), late), action, note })
   }
   // The newest FINISHED task of each program in the look-back window (the Upkeep board's "last done").
   const last: Record<string, LastDone> = {}
