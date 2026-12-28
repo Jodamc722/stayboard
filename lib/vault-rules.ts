@@ -88,8 +88,8 @@ export function accessChangeProblem(o: { byOwner: boolean; self: boolean; target
   return null
 }
 
-/** The bank details form (built 2026-12-22) stays out of the Vault's screens until Jon says to turn it on. */
-export const BANK_ENTRY = false
+/** The bank details form (built 2026-12-22). Jon said to turn it on, 2026-12-28. */
+export const BANK_ENTRY = true
 
 // ── The log, in words (Jon, 2026-12-23: "a log of whose access it and whatever they copy … or open up") ─────
 const FIELD_WORDS: Record<string, string> = {
