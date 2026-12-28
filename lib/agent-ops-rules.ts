@@ -39,7 +39,7 @@ export type CleanArgs =
   | { op: 'bz_task_comment'; taskId: number; body: string; authorId: number }
   | { op: 'photo_import_push'; listingId: string; deliveryUrl: string; max: number
       /** replace (Ray 12-23, Gale 2008): swap a set an earlier import loaded for these Aryeo originals, in this order */
-      replace: boolean; photos: { url: string; caption: string }[]
+      replace: boolean; photos: { url: string; caption: string; mirror?: true; enhance?: true }[]
       /** the dry run's liveSet; a live replace refuses without it or when the live set changed */ expectSet: string
       /** replace whatever is live, not only an earlier import's set (Jon 12-24, Bunkhouse); still pinned by expectSet */ replaceAny?: boolean }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
@@ -842,13 +842,15 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const listingId = s(o.listingId)
       if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
       const deliveryUrl = s(o.deliveryUrl)
-      if (!/^https:\/\/([a-z0-9-]+\.)*(swift-pix\.com|aryeo\.com)\//i.test(deliveryUrl) || deliveryUrl.length > 600) return { ok: false, error: 'deliveryUrl must be an https SwiftPix or Aryeo delivery link' }
+      // An explicit photo list made only of a sibling's Guesty photos (Jon 12-28, Elser 4313) has no delivery behind it.
+      const listOnly = !deliveryUrl && Array.isArray(o.photos) && o.photos.length > 0 && o.photos.every((p: any) => !!guestyAsset(p?.url))
+      if (!listOnly && (!/^https:\/\/([a-z0-9-]+\.)*(swift-pix\.com|aryeo\.com)\//i.test(deliveryUrl) || deliveryUrl.length > 600)) return { ok: false, error: 'deliveryUrl must be an https SwiftPix or Aryeo delivery link (it may be left out only when every photo is a sibling listing\'s Guesty photo)' }
       let max = 100
       if (o.max !== undefined && o.max !== null) { const v = Number(o.max); if (!Number.isInteger(v) || v < 1 || v > 100) return { ok: false, error: 'max must be a whole number 1-100' }; max = v }
       // REPLACE (Ray 12-23: the download center served 525px copies): an explicit list of Aryeo CDN originals, in order,
       // with captions. Only with replace:true, and the runner only swaps a set that an earlier import put there.
       const replace = o.replace === true
-      const photos: { url: string; caption: string }[] = []
+      const photos: { url: string; caption: string; mirror?: true; enhance?: true }[] = []
       if (o.photos !== undefined && o.photos !== null) {
         // Without replace, photos fill an EMPTY listing from the originals (Ray 12-23, Salato 306: 74 photos).
         if (!Array.isArray(o.photos) || o.photos.length < 1 || o.photos.length > 100) return { ok: false, error: 'photos must list 1-100 { url, caption }' }
@@ -858,7 +860,13 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
           if (photos.some(x => x.url === u)) return { ok: false, error: `photos[${i}] repeats a photo` }
           const caption = s(p?.caption)
           if (caption.length > 200) return { ok: false, error: `photos[${i}].caption is over 200 characters` }
-          photos.push({ url: u, caption })
+          // MIRROR / ENHANCE (Jon 12-28, Elser 4313: "use 4306's photos ... enhance them ... mirror them"): a sibling's
+          // photo is flipped left-right and/or given a light brightness/colour lift when Lighthouse re-hosts it, so a
+          // same-model unit does not show the exact same picture. Only on a sibling's Guesty photo; never on a delivery.
+          for (const k of ['mirror', 'enhance'] as const) if (p?.[k] !== undefined && typeof p[k] !== 'boolean') return { ok: false, error: `photos[${i}].${k} must be true or false` }
+          const edit = { ...(p?.mirror === true ? { mirror: true as const } : {}), ...(p?.enhance === true ? { enhance: true as const } : {}) }
+          if (Object.keys(edit).length && !guestyAsset(u)) return { ok: false, error: `photos[${i}]: mirror and enhance are only for a sibling listing's Guesty photo` }
+          photos.push({ url: u, caption, ...edit })
         }
       }
       if (replace && !photos.length) return { ok: false, error: 'replace:true needs photos (the Aryeo originals, in order)' }

@@ -107,11 +107,12 @@ export type PushOut = { ok: true; count: number; own: number; amenity: number; f
 export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awaited<ReturnType<typeof unitOf>>>; own: string[]; amenity: string[]; who: string
   /** captions in the same order as own (agent op replace, Ray 12-23); default none */ captions?: string[]
   /** scale any photo whose long edge is bigger down to this many px, as JPEG (full-size originals) */ longEdge?: number
-  /** every photo must load, or nothing is written (a replace never leaves a short set) */ strict?: boolean }): Promise<PushOut> {
+  /** every photo must load, or nothing is written (a replace never leaves a short set) */ strict?: boolean
+  /** per photo, same order as own (agent op, Jon 12-28): flip left-right and/or a light lift; needs longEdge */ edits?: ({ mirror?: boolean; enhance?: boolean } | undefined)[] }): Promise<PushOut> {
   const { listingId, u } = x
   // A sibling's building photo (agent op, checked by the runner) is Guesty's own asset URL, which has no file extension.
   const { guestyAsset } = await import('@/lib/agent-ops-rules')
-  const pairs = x.own.map((v, i) => ({ url: imageUrl(v) || guestyAsset(v), caption: String(x.captions?.[i] || '') })).filter(p => p.url).slice(0, MAX_IMPORT) as { url: string; caption: string }[]
+  const pairs = x.own.map((v, i) => ({ url: imageUrl(v) || guestyAsset(v), caption: String(x.captions?.[i] || ''), edit: x.edits?.[i] })).filter(p => p.url).slice(0, MAX_IMPORT) as { url: string; caption: string; edit?: { mirror?: boolean; enhance?: boolean } }[]
   const own = pairs.map(p => p.url)
   if (!own.length) return { ok: false, status: 400, error: 'Pick at least one of the unit’s photos.' }
   const b = { amenity: x.amenity }
@@ -135,7 +136,11 @@ export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awai
       if (edge) {
         try {
           const sharp = (await import('sharp')).default
-          const img = sharp(bytes, { limitInputPixels: 80_000_000 }).rotate()
+          let img = sharp(bytes, { limitInputPixels: 80_000_000 }).rotate()
+          const ed = pairs[k].edit
+          if (ed?.mirror) img = img.flop()
+          // A light lift only (no colour shift, no HDR look): a touch brighter and richer, gently sharpened.
+          if (ed?.enhance) img = img.modulate({ brightness: 1.04, saturation: 1.06 }).sharpen({ sigma: 0.6 })
           const m = await img.metadata()
           // Always re-encode (Vic 12-23): sharp drops EXIF, so no GPS from the photographer's camera reaches a public listing.
           const big = Math.max(m.width || 0, m.height || 0) > edge
