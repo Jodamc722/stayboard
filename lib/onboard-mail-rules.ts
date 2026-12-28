@@ -28,7 +28,7 @@ export const SALES_TEAM = ['ryan@stay-hospitality.com', 'nicholas@stay-hospitali
  * addresses they sign in to Lighthouse with. Palm Beach has no supervisor on the roster yet, so nobody is added there.
  */
 // Karla (admin) and Bernadette (field support) are copied too (Jon, 2026-12-10).
-export const INTRO_TEAM = [...SALES_TEAM, 'eric@stay-hospitality.com', 'karla@stay-hospitality.com', 'bernadette@stay-hospitality.com']
+export const INTRO_TEAM = [...SALES_TEAM, 'eric@stay-hospitality.com', 'bernadette@stay-hospitality.com']
 export const AREA_SUPERVISORS: Record<'miami' | 'broward', string[]> = {
   miami: ['rhyosenis575@gmail.com'],
   broward: ['guillermo.stayhospitality@gmail.com'],
