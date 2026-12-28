@@ -32,6 +32,7 @@ import { addDays, bucketWords, dayLabel, prevIndex, trailing, nightsAhead, ahead
 import type { GmHome as GmData } from '@/lib/gm-home'
 import { KpiTable, Fact, Row, LIST, ListingsTable, OnboardTable, Change, TargetMark, chip, fmtDay } from '@/components/GmParts'
 import { GmBoard } from '@/components/GmBoard'
+import { LaborPerClean } from '@/components/LaborPerClean'
 import { TrendChart, TrendKey, Spark, Meter, Bar, Split, type TrendPoint } from '@/components/GmCharts'
 
 type Block<T> = { d: T | null; last: T | null; err: string | null; loading: boolean }
@@ -372,6 +373,9 @@ export function GmHome({ dateLabel, desk = false }: { dateLabel: string; desk?: 
         <button type="button" className={chip(editing && view === 'kpis')} onClick={() => { if (view === 'kpis' && editing) setEditing(false); else { setView('kpis'); setEditing(true) } setTMsg(null) }} title="Type a target for any KPI; it is saved for everyone who opens this dashboard">{editing && view === 'kpis' ? 'Done setting targets' : 'Set targets'}</button>
         <IconBtn title="Reload every number" onClick={reload}>{busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}</IconBtn>
       </LeanHead>
+
+      {/* THE MOST IMPORTANT KPI, FIRST (Jon 2026-12-28): labor cost per clean by market, on its own KPI week, whatever tab or range is on. */}
+      <div className="mb-3"><LaborPerClean /></div>
 
       {/* FILTERS (not on the desk: it has no range or market) */}
       {view !== 'desk' ? (<>

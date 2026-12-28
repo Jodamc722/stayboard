@@ -11,6 +11,7 @@ import { OpsScheduleDay } from '@/components/OpsV3Schedule'
 import { CrewCard } from '@/components/OpsV3Board'
 import { OpsDeskToday, RoutinesWeek } from '@/components/OpsDeskToday'
 import { DashColumn } from '@/components/OnePageDash'
+import { LaborPerClean } from '@/components/LaborPerClean'
 import { kpiWeek } from '@/lib/one-page-dash-rules'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, LABEL, Box, useDay, useStage, StageNote } from '@/components/ops-v3-ui'
 import { inspOrder, arrivalWord, isClean, type V3Tile, type V3Person } from '@/lib/ops-v3-rules'
@@ -80,6 +81,9 @@ export function OpsV3() {
           <input type="date" value={date} onChange={e => e.target.value && setDate(e.target.value)} aria-label="Day" className="h-8 rounded-full border border-white/30 bg-transparent px-3 text-[12.5px] font-semibold text-white [color-scheme:dark]" />
         </div>
       </header>
+
+      {/* THE MOST IMPORTANT KPI, FIRST (Jon 2026-12-28): the same card as the Ops desk preview and the GM page. */}
+      <LaborPerClean focus={m === 'All' ? null : m === 'Miami' ? ['miami'] : sub === 'Broward' ? ['broward'] : sub === 'Both' ? ['broward', 'westpalm', 'boynton', 'north'] : ['westpalm', 'boynton', 'north']} />
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative max-w-full">

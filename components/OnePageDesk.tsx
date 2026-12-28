@@ -18,6 +18,7 @@ import { SECTIONS, sectionTypes, type Section } from '@/lib/one-page-byprop-rule
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { DeskPushBar } from '@/components/DeskPushBar'
 import { OnePageDash } from '@/components/OnePageDash'
+import { LaborPerClean } from '@/components/LaborPerClean'
 import { MarketTeam } from '@/components/MarketTeam'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
 import { DeskInspections, DeskNewProps } from '@/components/OnePageTabs'
@@ -139,6 +140,9 @@ export function OnePageDesk({ defaultMarket = 'All', defaultTab = 'dashboard' }:
           {OP_MARKETS.map(x => <button key={x} onClick={() => setM(x)} aria-pressed={m === x} className={pill(m === x)} style={m === x ? { background: SAND } : undefined}>{opMarketLabel(x)}</button>)}
         </div>
       </header>
+
+      {/* THE MOST IMPORTANT KPI, FIRST (Jon 2026-12-28): labor cost per clean for the KPI week, for the market picked above. */}
+      <LaborPerClean focus={m === 'All' ? null : m === 'Miami' ? ['miami'] : sub === 'Broward' ? ['broward'] : sub === 'Both' ? ['broward', 'westpalm', 'boynton', 'north'] : ['westpalm', 'boynton', 'north']} />
 
       {/* RETHINK (Jon 12-18 20:42Z): Dashboard, Today, Schedule first; the less used tabs sit under More. */}
       <div className="relative self-start max-w-full flex items-center gap-1">

@@ -6,6 +6,8 @@
 
 const num = (v: unknown): number | null => { const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; return Number.isFinite(n) ? n : null }
 const arr = (v: unknown): any[] => { if (Array.isArray(v)) return v; if (typeof v === 'string') { try { const j = JSON.parse(v); return Array.isArray(j) ? j : [] } catch { return [] } } return [] }
+/** A list as the feed carries it: an array, or the JSON text of one. */
+export const drrList = arr
 export const unitKey = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
 
 /** units[] → unit name (lowercased) → budget minutes for one clean. Units without a budget are left out. */

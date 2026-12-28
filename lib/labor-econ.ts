@@ -41,6 +41,7 @@ import { getOpsPresets, getSetting } from './app-settings'
 import { CLEAN_RATES_KEY, resolveCleanRates, priceClean } from './clean-rates'
 import { vendorRegex, vendorAccountOf, inHouseSince, type VendorBuilding } from './ops-presets'
 import { marketLaborShares, type MarketShares } from './market-labor-rules'
+import { kpiAreaOf, type HkLedger } from './labor-week-rules'
 import { nameMatches, nameMatchesRoster } from './homebase'
 import { getSalaried, weeklyCost, annualCost, windowCost, rateLabel, type SalaryRow } from './salary'
 import { getCrew, type Dept, type DeptSource, DEPTS, DEPT_LABEL } from './crew'
@@ -295,6 +296,8 @@ export type LaborEcon = {
   pnl?: any
   /** How the departure-clean denominator was built, as its parts. */
   cleanAudit?: { scope: string; counted: number; countedThisMarket: number; closed: number; openCounted: number; movedExcluded: number; noAssignee: number; noCheckout: number; noCheckoutExamples: { unit: string; day: string; who: string; task: string }[]; vendorCleanerCleans: number; midStay: number; midStayNoCharge: number; midStayExamples: { unit: string; day: string; who: string; task: string; charge: number }[]; rule: string }
+  /** The counted cleans and the housekeepers' clocked days behind the buckets (lib/labor-week-rules). */
+  hkLedger: HkLedger
   /** Per person, day by day — the color behind every aggregate. Wages carry the day's agency share. */
   personDays?: Record<string, { d: string; cleans: number; depCleans: number; fee: number; feeAll: number; billable: number; hours: number; wages: number; hops: number; margin: number }[]>
   /** Daily housekeeping series (credited cleans, net fees, loaded HK wages) for trend charts. */
@@ -439,7 +442,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   // `vendorUntil` is the day a former vendor building came in house: work before it stays the vendor's,
   // work from it on is ours and sits in its market.
   const VENDOR_RE = vendorRegex(presets.vendorBuildings)
-  type ListingInfo = { market: string; name: string; vendor: boolean; vendorUntil: string | null; is17: boolean; bot: boolean; bedrooms: number | null; travelKey: string; listingFee: number; expCost: number; expHours: number }
+  type ListingInfo = { market: string; area: string; name: string; vendor: boolean; vendorUntil: string | null; is17: boolean; bot: boolean; bedrooms: number | null; travelKey: string; listingFee: number; expCost: number; expHours: number }
   const lmap: Record<string, ListingInfo> = {}
   const vendorOnDay = (li: ListingInfo | undefined, day: string): boolean => !!li && (li.vendor || (!!li.vendorUntil && !!day && day < li.vendorUntil))
   const marketOnDay = (li: ListingInfo, day: string): string => (vendorOnDay(li, day) ? 'vendor' : li.market)
@@ -462,6 +465,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     const travelKey = String(l.building || '').trim().toLowerCase().replace(/\s*(#|no\.?\s*)?\d+$/, '').trim()
     lmap[String(l.id)] = {
       market: vendor ? 'vendor' : marketOf(l.building, l.address_city, name).toLowerCase(),
+      area: kpiAreaOf(marketOf(l.building, l.address_city, name), l.building, name, l.address_city),
       name, vendor, vendorUntil: vendor ? null : (inHouseSince(presets.vendorBuildings, String(l.building || '')) || inHouseSince(presets.vendorBuildings, name)), is17, bot,
       bedrooms: Number.isFinite(beds) ? beds : null,
       travelKey,
@@ -1527,12 +1531,12 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     const li = lmap[String(t.reference_property_id)]
     const day = cleanLandedDay(t)
     const mk = li ? (vendorOnDay(li, day) ? 'vendor-inhouse' : li.market) : 'unassigned'
-    return { who: doer(t), day, market: mk, fee: feeByTask[String(t.id)] || 0, charged: false, onb: false, expCost: li ? li.expCost : 0, expHours: li ? li.expHours : 0 }
+    return { id: String(t.id), unit: li ? li.name : '', area: li && mk === li.market ? li.area : mk, who: doer(t), day, market: mk, fee: feeByTask[String(t.id)] || 0, charged: false, onb: false, expCost: li ? li.expCost : 0, expHours: li ? li.expHours : 0 }
   }).concat(chargedCleanTasks.map(t => {
     const li = lmap[String(t.reference_property_id)]
     const day = etDay(t.finished_at)
     const mk = li ? (vendorOnDay(li, day) ? 'vendor-inhouse' : li.market) : 'unassigned'
-    return { who: doer(t), day, market: mk, fee: chargeOfRaw(t), charged: true, onb: isOnboardingCleanName(t.name), expCost: 0, expHours: 0 }
+    return { id: String(t.id), unit: li ? li.name : '', area: li && mk === li.market ? li.area : mk, who: doer(t), day, market: mk, fee: chargeOfRaw(t), charged: true, onb: isOnboardingCleanName(t.name), expCost: 0, expHours: 0 }
   })))
     .filter(r => !!r.who)
     // A DEPARTURE CLEAN COUNTS BECAUSE IT WAS DONE, NOT BECAUSE ITS FEE MATCHED.
@@ -1540,7 +1544,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
     // while leaving the housekeeper's whole wage in the numerator — the single biggest reason
     // cost per clean read high. A CHARGED cleaning task still needs its charge, because the
     // charge is the only thing that makes it a countable job rather than housekeeping admin.
-    .filter(r => !r.charged || r.fee > 0) as { who: string; day: string; market: string; fee: number; charged: boolean; onb: boolean; expCost: number; expHours: number }[]
+    .filter(r => !r.charged || r.fee > 0) as { id: string; unit: string; area: string; who: string; day: string; market: string; fee: number; charged: boolean; onb: boolean; expCost: number; expHours: number }[]
 
   // DEPARTURE CLEANS, AND PRICED ONBOARDING CLEANS, IN COST PER CLEAN (Jon, 2026-08-17: "just departure";
   // 2026-12-02: onboarding cleans "should count" — see isOnboardingCleanName).
@@ -1629,6 +1633,18 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
       b.hours = round2(b.hours + p.hours * shares[m].hours)
       bucketNames[m] = bucketNames[m] || {}; bucketNames[m][p.name] = true
     }
+  }
+  // THE SAME CLEANS AND CLOCKED DAYS, ROW BY ROW (Jon, 2026-12-28): what the KPI week card opens into. The
+  // counted cleans are the ones just counted above and the days are the ones just split, so
+  // lib/labor-week-rules can cut the week finer (West Palm apart from Boynton, day by day, by person) and
+  // still add up to these buckets.
+  const hkLedger: HkLedger = {
+    cleans: cleanRecs.filter(r => !r.charged || r.onb).map(r => ({ id: r.id, day: r.day, who: r.who, byHk: !!hkNames[r.who], area: r.area, unit: r.unit, expCost: r.expCost })),
+    people: peopleAll.filter(p => p.dept === 'housekeeping' && (hkCleansByPersonDay[p.name] || p.payroll > 0 || p.hours > 0)).map(p => ({
+      name: p.name, home: p.market && p.market !== 'unassigned' ? p.market : 'unassigned', hours: p.hours, payroll: p.payroll,
+      agency: p.agency || null, salaried: !!p.salaried,
+      days: Object.keys(ledgerW[p.name] || {}).sort().map(day => ({ day, hours: ledgerW[p.name][day].hours, wages: ledgerW[p.name][day].wages })),
+    })),
   }
   // the vendor bucket: revenue and a clean count, never a cost per clean
   if (market === 'all' || market === 'vendor') {
@@ -2552,6 +2568,7 @@ export async function laborEconomics(opts: { from: string; to: string; market?: 
   return {
     from, to, market,
     people,
+    hkLedger,
     personDays,
     daily,
     cleanAudit,
