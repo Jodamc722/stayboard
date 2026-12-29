@@ -63,6 +63,16 @@ export function guestyAsset(u: unknown): string | null {
   const m = x.pathname.match(/^\/f\/([A-Z0-9]{20,40})\/v1$/)
   return m ? `https://assets.guesty.com/f/${m[1]}/v1` : null
 }
+/** A photo the owner or Jon sent that was saved to Jon's Google Drive (Jon 12-29, W 1406: "Nick just emailed me some
+ *  photos ... get those uploaded immediately"). The canonical form is https://drive.google.com/file/d/<id>. The server
+ *  reads it with the Google read grant, and it must be a JPEG, PNG or WebP. Never mirrored or enhanced: it is the unit's own photo. */
+export function driveFile(u: unknown): string | null {
+  const x = httpsUrl(u)
+  if (!x || x.hostname.toLowerCase() !== 'drive.google.com') return null
+  const m = x.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{20,80})(?:\/(?:view|edit))?\/?$/)
+  return m ? `https://drive.google.com/file/d/${m[1]}` : null
+}
+export const driveFileId = (u: string): string => u.replace(/^https:\/\/drive\.google\.com\/file\/d\//, '')
 /** True when every picture on the listing is one Lighthouse hosted for THIS listing (unit-photos/<listingId>/...), so a
  *  replace can only take out photos an earlier import put there. An empty list is false (nothing to replace). */
 export function onlyOurPhotos(pictures: unknown, listingId: string): boolean {
@@ -843,8 +853,8 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a 24-character Guesty id' }
       const deliveryUrl = s(o.deliveryUrl)
       // An explicit photo list made only of a sibling's Guesty photos (Jon 12-28, Elser 4313) has no delivery behind it.
-      const listOnly = !deliveryUrl && Array.isArray(o.photos) && o.photos.length > 0 && o.photos.every((p: any) => !!guestyAsset(p?.url))
-      if (!listOnly && (!/^https:\/\/([a-z0-9-]+\.)*(swift-pix\.com|aryeo\.com)\//i.test(deliveryUrl) || deliveryUrl.length > 600)) return { ok: false, error: 'deliveryUrl must be an https SwiftPix or Aryeo delivery link (it may be left out only when every photo is a sibling listing\'s Guesty photo)' }
+      const listOnly = !deliveryUrl && Array.isArray(o.photos) && o.photos.length > 0 && o.photos.every((p: any) => !!guestyAsset(p?.url) || !!driveFile(p?.url))
+      if (!listOnly && (!/^https:\/\/([a-z0-9-]+\.)*(swift-pix\.com|aryeo\.com)\//i.test(deliveryUrl) || deliveryUrl.length > 600)) return { ok: false, error: 'deliveryUrl must be an https SwiftPix or Aryeo delivery link (it may be left out only when every photo is a sibling listing\'s Guesty photo or a Drive photo)' }
       let max = 100
       if (o.max !== undefined && o.max !== null) { const v = Number(o.max); if (!Number.isInteger(v) || v < 1 || v > 100) return { ok: false, error: 'max must be a whole number 1-100' }; max = v }
       // REPLACE (Ray 12-23: the download center served 525px copies): an explicit list of Aryeo CDN originals, in order,
@@ -855,8 +865,8 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         // Without replace, photos fill an EMPTY listing from the originals (Ray 12-23, Salato 306: 74 photos).
         if (!Array.isArray(o.photos) || o.photos.length < 1 || o.photos.length > 100) return { ok: false, error: 'photos must list 1-100 { url, caption }' }
         for (const [i, p] of o.photos.entries()) {
-          const u = aryeoOriginal(p?.url) || guestyAsset(p?.url)
-          if (!u) return { ok: false, error: `photos[${i}].url must be an https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg original, or a sibling's https://assets.guesty.com/f/<id>/v1 building photo` }
+          const u = aryeoOriginal(p?.url) || guestyAsset(p?.url) || driveFile(p?.url)
+          if (!u) return { ok: false, error: `photos[${i}].url must be an https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg original, a sibling's https://assets.guesty.com/f/<id>/v1 building photo, or an https://drive.google.com/file/d/<id> photo` }
           if (photos.some(x => x.url === u)) return { ok: false, error: `photos[${i}] repeats a photo` }
           const caption = s(p?.caption)
           if (caption.length > 200) return { ok: false, error: `photos[${i}].caption is over 200 characters` }

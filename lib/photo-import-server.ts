@@ -111,8 +111,8 @@ export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awai
   /** per photo, same order as own (agent op, Jon 12-28): flip left-right and/or a light lift; needs longEdge */ edits?: ({ mirror?: boolean; enhance?: boolean } | undefined)[] }): Promise<PushOut> {
   const { listingId, u } = x
   // A sibling's building photo (agent op, checked by the runner) is Guesty's own asset URL, which has no file extension.
-  const { guestyAsset } = await import('@/lib/agent-ops-rules')
-  const pairs = x.own.map((v, i) => ({ url: imageUrl(v) || guestyAsset(v), caption: String(x.captions?.[i] || ''), edit: x.edits?.[i] })).filter(p => p.url).slice(0, MAX_IMPORT) as { url: string; caption: string; edit?: { mirror?: boolean; enhance?: boolean } }[]
+  const { guestyAsset, driveFile, driveFileId } = await import('@/lib/agent-ops-rules')
+  const pairs = x.own.map((v, i) => ({ url: imageUrl(v) || guestyAsset(v) || driveFile(v), caption: String(x.captions?.[i] || ''), edit: x.edits?.[i] })).filter(p => p.url).slice(0, MAX_IMPORT) as { url: string; caption: string; edit?: { mirror?: boolean; enhance?: boolean } }[]
   const own = pairs.map(p => p.url)
   if (!own.length) return { ok: false, status: 400, error: 'Pick at least one of the unit’s photos.' }
   const b = { amenity: x.amenity }
@@ -130,7 +130,10 @@ export async function pushUnitPhotos(x: { listingId: string; u: NonNullable<Awai
   await Promise.all(Array.from({ length: edge ? 4 : 6 }, async () => {
     while (next < own.length) {
       const k = next++
-      const f = await grab(own[k], edge ? 60_000 : 25_000, /^image\/(jpeg|jpg|png|webp)/, edge ? 2 * MAX_IMAGE_BYTES : MAX_IMAGE_BYTES)
+      // A Drive photo (Jon 12-29, W 1406) is read with the Google read grant; everything else is fetched by URL.
+      const f = driveFile(own[k])
+        ? await (await import('@/lib/agreement-import')).fetchDriveImage(driveFileId(own[k]), edge ? 2 * MAX_IMAGE_BYTES : MAX_IMAGE_BYTES)
+        : await grab(own[k], edge ? 60_000 : 25_000, /^image\/(jpeg|jpg|png|webp)/, edge ? 2 * MAX_IMAGE_BYTES : MAX_IMAGE_BYTES)
       if (!f.ok) { failed.push('photo ' + (k + 1) + ': ' + f.error); continue }
       let bytes = f.bytes, type = f.type
       if (edge) {
