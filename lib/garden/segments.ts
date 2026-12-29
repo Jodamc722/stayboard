@@ -92,7 +92,7 @@ export async function segmentRooms(): Promise<{ rooms: SegRoom[]; botanica: Set<
   const db = supabaseAdmin()
   const [{ data }, units, kept] = await Promise.all([
     db.from('garden_rooms').select('id,name,room_type,blocked,status,rt:raw->>roomTypeName').or('raw->>isVirtual.is.null,raw->>isVirtual.eq.false').order('name'),
-    botanicaListings().catch(() => []),
+    botanicaListings({ history: true }).catch(() => []),
     hotelKeptRooms(),
   ])
   const botanica = new Set<string>(), listingRoom: Record<string, string> = {}

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { deskUnit, deskBuilding, unitOnly } from '@/lib/segments'
 import { toMin, DAY_START, type V3Task, type V3Stay, type UnitState } from '@/lib/ops-v3-rules'
+import { idsAfterDrop } from '@/lib/one-page-move-rules'
 
 export const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480', RED = '#B42318'
 export const getJson = (u: string) => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -56,7 +57,7 @@ export function useDay(api: string, markets: string[] | null, date: string, relo
   const isToday = date === todayET()
   // A past day reads as all happened, a future day as nothing yet; the done flags carry the rest.
   const nowMin = isToday ? now : date < todayET() ? 24 * 60 : toMin(DAY_START)!
-  const tasks: LTask[] = useMemo(() => (cc ? cc.tasks.filter(t => !markets || markets.includes(t.market)).map(t => ({ ...t, unit: deskUnit(t.unit, t.building), building: deskBuilding(t.building, t.unit), short: unitOnly(t.unit, t.building) })) : []), [cc, markets])
+  const tasks: LTask[] = useMemo(() => (cc ? cc.tasks.filter(t => !markets || markets.includes(t.market)).map(t => ({ ...t, name: t.shortName && t.shortName !== t.name ? t.shortName : t.name, unit: deskUnit(t.unit, t.building), building: deskBuilding(t.building, t.unit), short: unitOnly(t.unit, t.building) })) : []), [cc, markets])
   const people = cc ? Object.keys(cc.onShift).filter(p => !markets || tasks.some(t => t.assignees.includes(p))) : []
   return { cc, stays, roster, tasks, people, nowMin, isToday, shiftMin: cc ? cc.shiftMin : 480 }
 }
@@ -67,22 +68,43 @@ export type Staged = Record<string, { state: 'busy' | 'staged' | 'check' | 'erro
  *  matches is an error, never a guess (Vic 12-19). */
 export function useStage(roster: { id: number; name: string }[], tasks: V3Task[], onStaged: () => void) {
   const [staged, setStaged] = useState<Staged>({})
+  // The last change that staged, with the move's own undo (piece 1: an Undo toast on every change, like Week).
+  const [last, setLast] = useState<{ taskId: string; person: string; undo: { taskId: string; date: string; assigneeIds: number[]; time?: string } | null; at: number } | null>(null)
   const idOf = (name: string): number | 'many' | null => {
     for (const t of tasks) { const i = t.assignees.indexOf(name); if (i >= 0 && t.assigneeIds?.[i]) return t.assigneeIds[i] }
     const k = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim()
     const hits = roster.filter(p => k(p.name) === k(name))
     return hits.length === 1 ? hits[0].id : hits.length > 1 ? 'many' : null
   }
-  const give = async (taskId: string, person: string, confirm = false): Promise<boolean> => {
+  /** Give `taskId` to `person`. HELPERS STAY (ops desk audit 12-22: it sent [id] only, so a reassign dropped the
+   *  helpers): the person it moves FROM (`from`, else the task's lead) is swapped for the new one, the rest are kept. */
+  const give = async (taskId: string, person: string, confirm = false, from?: string | null): Promise<boolean> => {
     const id = idOf(person)
     if (id === 'many' || id == null) { setStaged(s => ({ ...s, [taskId]: { state: 'error', person, msg: id === 'many' ? `Two people are named ${person}. Assign in Classic.` : 'No Breezeway id for this person.' } })); return false }
+    const t = tasks.find(x => x.id === taskId)
+    const prev = (t?.assigneeIds || []).filter((n): n is number => typeof n === 'number' && n > 0)
+    const fromName = from === undefined ? t?.assignees[0] ?? null : from
+    const fromIdx = fromName ? (t?.assignees || []).indexOf(fromName) : -1
+    const fromId = fromIdx >= 0 ? t?.assigneeIds?.[fromIdx] ?? null : null
+    // Ids missing for some assignees (an older mirror row): send just the new person rather than guess the rest.
+    const ids = t && prev.length === t.assignees.length ? idsAfterDrop(prev, fromId ?? null, id) : [id]
     setStaged(s => ({ ...s, [taskId]: { state: 'busy', person } }))
-    const res = await fetch('/api/one-page/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId, assigneeIds: [id], confirm }) }).catch(() => null)
+    const res = await fetch('/api/one-page/move', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId, assigneeIds: ids, confirm }) }).catch(() => null)
     const j = res ? await res.json().catch(() => null) : null
-    if (res?.ok && j?.ok) { setStaged(s => ({ ...s, [taskId]: { state: 'staged', person } })); onStaged(); return true }
+    if (res?.ok && j?.ok) { setStaged(s => ({ ...s, [taskId]: { state: 'staged', person } })); setLast({ taskId, person, undo: j.undo || null, at: Date.now() }); onStaged(); return true }
     if (res?.status === 409 && j?.needsConfirm) { setStaged(s => ({ ...s, [taskId]: { state: 'check', person, msg: String(j.reason || 'Check this day first.') } })); return false }
     setStaged(s => ({ ...s, [taskId]: { state: 'error', person, msg: res?.status === 409 ? String(j?.reason || 'The task guard blocked it.') : 'Could not stage it. Try again.' } }))
     return false
   }
-  return { staged, give, idOf }
+  return { staged, give, idOf, last, setStaged }
+}
+
+/** The one line under a staged change: staged, staging, the guard's check with "Give anyway", or why it failed. */
+export function StageNote({ st, onAnyway }: { st?: Staged[string]; onAnyway: () => void }) {
+  if (!st) return null
+  const first = (n: string) => n.split(/\s+/)[0]
+  if (st.state === 'staged') return <span className="text-[12px] font-semibold" style={{ color: NAVY }}>Staged for {first(st.person)} · Push to send</span>
+  if (st.state === 'check') return <span className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>{st.msg}<button onClick={onAnyway} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Give anyway</button></span>
+  if (st.state === 'error') return <span className="text-[12px]" style={{ color: RED }}>{st.msg}</span>
+  return <span className="text-[12px]" style={{ color: SLATE }}>Staging…</span>
 }

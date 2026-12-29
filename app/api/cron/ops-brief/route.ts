@@ -281,10 +281,30 @@ async function send(req: NextRequest) {
     if (!to.length) { out.push({ variant: 'vendor:' + g.key, skipped: 'no recipients' }); continue }
     if (done('vendor:' + g.key)) { out.push({ variant: 'vendor:' + g.key, skipped: ALREADY }); continue }
     try {
-      const b = await buildVendorBrief(g.key)
-      const r = await sendGmail({ fromEmail, to, cc: ccFor(cfg, to), subject: b.subject, html: b.html, source: 'ops-brief' })
-      out.push({ variant: 'vendor:' + g.key, to: to.length, subject: b.subject, counts: b.counts, sent: r.ok, error: r.error })
-      if (r.ok) await stampBriefSent('vendor:' + g.key, today)
+      // WHO SEES REVENUE. The Garden Hotel email can end with revenue and pace, but only for the addresses on app_settings
+      // 'garden_brief_revenue' ({ to: [...] }) that are also on the email's own list. Empty or missing = nobody.
+      const rs = g.key === 'botanica' ? await getSetting<any>('garden_brief_revenue', null).catch(() => null) : null
+      const may = new Set((Array.isArray(rs?.to) ? rs.to : []).map((x: any) => String(x || '').trim().toLowerCase()))
+      const revTo = to.filter(x => may.has(x.trim().toLowerCase()))
+      const b = await buildVendorBrief(g.key, { revenue: revTo.length > 0 })
+      const withRev = b.htmlWithRevenue && revTo.length ? revTo : []
+      const gotIt = done('vendor:' + g.key + ':revenue') ? revTo : []
+      const plain = to.filter(x => !withRev.includes(x) && !gotIt.includes(x))
+      // Two sends, each stamped, so a re-run after one failed never doubles the other. The copied list goes on the plain one.
+      let ok = true
+      if (withRev.length && !done('vendor:' + g.key + ':revenue')) {
+        const r = await sendGmail({ fromEmail, to: withRev, subject: b.subject, html: b.htmlWithRevenue!, source: 'ops-brief' })
+        out.push({ variant: 'vendor:' + g.key + ':revenue', to: withRev.length, subject: b.subject, counts: b.counts, sent: r.ok, error: r.error })
+        if (r.ok) await stampBriefSent('vendor:' + g.key + ':revenue', today); else ok = false
+      }
+      const cc = ccFor(cfg, to)
+      if ((plain.length || cc.length) && !done('vendor:' + g.key + ':plain')) {
+        const r = await sendGmail({ fromEmail, to: plain.length ? plain : cc, cc: plain.length ? cc : [], subject: b.subject, html: b.html, source: 'ops-brief' })
+        out.push({ variant: 'vendor:' + g.key, to: plain.length || cc.length, subject: b.subject, counts: b.counts, sent: r.ok, error: r.error })
+        if (r.ok && revTo.length) await stampBriefSent('vendor:' + g.key + ':plain', today)
+        if (!r.ok) ok = false
+      }
+      if (ok) await stampBriefSent('vendor:' + g.key, today)
     } catch (e: any) {
       out.push({ variant: 'vendor:' + g.key, to: to.length, sent: false, error: 'build failed: ' + String(e?.message || e) })
     }

@@ -18,6 +18,7 @@ import { MULTI_ASSIGN_KEY, readMultiAssign } from './crew-share'
 import { endOfDay, noCleans, paceCheck, otherStaff, displayNames, inPersonCheck, personMarket, PERSON_DEFAULTS, type PersonDay, type PersonTask, type PersonThresholds, type StaffDay } from './hk-kpi-people'
 import { quietSettings, stashDm } from './jon-digest'
 import { nowUrgent } from './jon-digest-rules'
+import { sayLine } from './eve/teammate-voice'
 import { evaluate, newItems, mayPost, inCalibrationSlot, rollupText, recipientFor, teamOf, isSlackUserId, etMinutes, overHours, DEFAULT_THRESHOLDS, type HkClean, type HkItem, type HkSettings, type HkMode, type HkTeam, type HoursRow } from './hk-kpi-rules'
 
 export const HK_KPI_KEY = 'hk_kpi_alerts'
@@ -377,7 +378,17 @@ export async function hkPass(nowMs = Date.now()) {
       }
       if (calib ? !fresh.length : !mayPost(fresh, last, nowMs)) { results.push({ market: m, items: fresh.length, posted: false }); continue }
       // The Eve translator tag goes last on every Slack message (Jon 12-12); the "Jon's AI assistant (Hazel, …)" opener is added by lib/slack-label.
-      const text = rollupText(m, nowMs, fresh, r.otherTracked, calib ? 'en' : 'both') + (calib ? '' : '\n' + TRANSLATOR_TAG)
+      // READ LIVE FIRST (Jon 12-27: "verify by Breezeway, not just Lighthouse"). The figures above come from a copy that can
+      // be half an hour old; a clean that has started or finished since is not worth anyone's attention.
+      const turnIds = fresh.filter(i => /^\d{6,12}$/.test(i.key)).map(i => i.key)
+      if (turnIds.length) {
+        const { liveTasks } = await import('./eve/still-open')
+        const live = await liveTasks(turnIds)
+        const holds = fresh.filter(i => { const x = live[i.key]; return !x || x.state === 'open' || (x.state === 'running' && !i.notStarted) })
+        if (!holds.length) { results.push({ market: m, items: fresh.length, posted: false, reason: 'checked live: already under way or done, or Breezeway did not answer' }); continue }
+        fresh.splice(0, fresh.length, ...holds)
+      }
+      const text = calib ? fresh.map(i => sayLine(m + ': ' + i.en)).join('\n') : rollupText(m, nowMs, fresh, r.otherTracked, 'both') + '\n' + TRANSLATOR_TAG
       const { draft } = await import('./slack-queue')
       const q = await draft({ eventKey: 'hk_kpi', groupKey: `hk_kpi:${m}:${day}:${Math.floor(now / 30)}`, dmUserIds: [to], body: text, summary: `Housekeeping KPI · ${m} · ${fresh.length} item${fresh.length === 1 ? '' : 's'}`, itemCount: fresh.length })
       if (!q.ok) { results.push({ market: m, items: fresh.length, posted: false, reason: q.reason }); continue }

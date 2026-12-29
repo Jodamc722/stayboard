@@ -12,7 +12,7 @@ import { CrewCard } from '@/components/OpsV3Board'
 import { OpsDeskToday, RoutinesWeek } from '@/components/OpsDeskToday'
 import { DashColumn } from '@/components/OnePageDash'
 import { kpiWeek } from '@/lib/one-page-dash-rules'
-import { NAVY, SAND, SLATE, RED, getJson, todayET, LABEL, Box, useDay, useStage } from '@/components/ops-v3-ui'
+import { NAVY, SAND, SLATE, RED, getJson, todayET, LABEL, Box, useDay, useStage, StageNote } from '@/components/ops-v3-ui'
 import { inspOrder, arrivalWord, isClean, type V3Tile, type V3Person } from '@/lib/ops-v3-rules'
 
 // SPEED (audit 12-21, C): the other tabs load only when opened (ScheduleBoard alone is ~1,900 lines).
@@ -26,6 +26,10 @@ const DeskInventory = dynamic(() => import('@/components/OnePageUpkeep').then(m 
 const DeskInspections = dynamic(() => import('@/components/OnePageTabs').then(m => m.DeskInspections), { loading: () => ld })
 const DeskNewProps = dynamic(() => import('@/components/OnePageTabs').then(m => m.DeskNewProps), { loading: () => ld })
 const OpenClose = dynamic(() => import('@/components/OpenClose').then(m => m.OpenClose), { loading: () => ld })
+// GE LOG per market on the Schedule tab (Jon 12-29): suggested work on top, departures first, assignments staged for Push.
+// GE LOG IS THE DEFAULT Schedule view (Jon 12-29 16:53Z "implement that in the office preview"): one per market, unassigned
+// cleans by building then unit. The Scheduler's own GE Log and the /plan desk are unchanged (Jon 16:54Z).
+const DeskGeLog = dynamic(() => import('@/components/DeskGeLog').then(m => m.DeskGeLog), { loading: () => ld })
 const ScheduleAdd = dynamic(() => import('@/components/OpsV3Schedule').then(m => m.ScheduleAdd), { loading: () => ld })
 
 type Mk = 'All' | 'Miami' | 'North'
@@ -50,7 +54,7 @@ export function OpsV3() {
   const [more, setMore] = useState(false)
   const [adding, setAdding] = useState(false)
   const [date, setDate] = useState(todayET())
-  const [sched, setSched] = useState<'day' | 'classic' | 'week' | 'property'>('day')
+  const [sched, setSched] = useState<'day' | 'gelog' | 'classic' | 'week' | 'property'>('gelog')
   const [bump, setBump] = useState(0)
   // SPEED (audit D): one scope object per market pick, so the day's task filter isn't rebuilt every render.
   const sc = useMemo(() => scopeOf(m, sub), [m, sub])
@@ -66,7 +70,7 @@ export function OpsV3() {
     <div className="flex flex-col gap-4 pb-20 sm:pb-0">
       <header className="rounded-2xl px-5 py-4 text-white flex flex-wrap items-center gap-4" style={{ background: NAVY }}>
         <div className="min-w-0">
-          <div className="text-[11px] uppercase tracking-[0.2em] text-white/70">Ops board · owner preview</div>
+          <div className="text-[12px] text-white/70">Ops board · owner preview</div>
           <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&display=swap" />
           <h1 className="text-[22px] leading-tight" style={{ fontFamily: '"Julius Sans One", var(--font-ui), sans-serif' }}>{m === 'All' ? 'All markets' : m === 'Miami' ? 'Miami' : sub === 'Both' ? 'Broward' : sub === 'Broward' ? 'Broward only' : `Broward · ${sub}`}</h1>
           {m === 'North' ? <div className="mt-1.5 inline-flex gap-1" role="group" aria-label="Broward area">
@@ -98,19 +102,19 @@ export function OpsV3() {
       </div>
 
       {tab === 'today' && <OpsDeskToday day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />}
-      {tab === 'week' && <div className="flex flex-col gap-4"><RoutinesWeek api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} />)}</div>}
+      {tab === 'week' && <div className="flex flex-col gap-4"><RoutinesWeek api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} onStaged={onStaged} />)}</div>}
       {tab === 'maintenance' && <div className="flex flex-col gap-4"><Maintenance day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />{perDesk(d => <DeskUpkeep key={d} market={d} />)}</div>}
-      {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
+      {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} date={date} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
+          {(['gelog', 'day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'gelog' ? 'GE Log' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
         </div>
           <button onClick={() => setAdding(v => !v)} aria-expanded={adding} className="ml-auto h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>+ Add tasks</button>
         </div>
         {adding ? <ScheduleAdd key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} onClose={() => setAdding(false)} /> : null}
         {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
-        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} /> : <OnePageByProperty key={d} market={d} />)}
+        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} reload={pushed} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'gelog' ? <DeskGeLog key={d + date} market={d} staged onStaged={onStaged} /> : sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} onStaged={onStaged} /> : <OnePageByProperty key={d} market={d} ops={{ onStaged, refresh: pushed }} />)}
       </div>}
       {tab === 'inspections' && <div className="flex flex-col gap-3">
         <InspectionsDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} />
@@ -161,6 +165,7 @@ function InspectionsDay({ api, markets, date, onStaged }: { api: string; markets
           </select> : null}
           <a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-lg border px-3 text-[12.5px] font-semibold" style={{ borderColor: NAVY, color: NAVY }}>Open</a>
           <span className="w-[86px] text-right text-[12px]" style={{ color: tag.color, fontWeight: tag.bold ? 700 : 600 }}>{wait && state !== 'late' ? 'Waiting on clean' : tag.label}</span>
+          {c && st && st.state !== 'staged' && st.state !== 'busy' ? <div className="basis-full"><StageNote st={st} onAnyway={() => give(c.id, st.person, true)} /></div> : null}
         </li>
       })}</ul>}
       {done.length ? <div className="border-t border-line pt-2">
@@ -186,13 +191,17 @@ function Maintenance({ day, api, desks, date, onStaged }: { day: ReturnType<type
 // ready by check-in, hours per turn against KPI, inspections, departures to assign, the team, maintenance billed vs
 // clocked); the second column can switch to the last full KPI week. Eric's DRR scorecard keeps its own window below.
 const DASH_MARKET: Record<string, string> = { All: 'All', Miami: 'Miami', Broward: 'Broward', North: 'NorthAll', PalmBeach: 'North' }
-function Dashboard({ api, onTab }: { api: string; onTab: (t: string) => void }) {
+// THE DESK DATE DRIVES THE KPI TAB (Dana 12-29: it always showed today and Eric's window whatever day was picked). The day
+// column is the picked day and the KPI weeks are the picked day's week and the one before. Eric's scorecard keeps its own
+// window (Jon 12-29 17:04Z: KPIs come from Eric's app), and says so when the picked day is outside it.
+function Dashboard({ api, date, onTab }: { api: string; date: string; onTab: (t: string) => void }) {
   const [second, setSecond] = useState<'week' | 'lastweek'>('week')
-  const today = todayET()
+  const realToday = todayET()
+  const today = date || realToday
   const md = (ymd: string, wd = false) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { ...(wd ? { weekday: 'short' as const } : {}), month: 'short', day: 'numeric' })
   const wk = kpiWeek(today), prev = kpiWeek(new Date(Date.parse(wk.from + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10))
   const dm = DASH_MARKET[api] || 'All'
-  const weekTitle = second === 'week' ? `KPI week · ${md(wk.from, true)} – ${md(wk.to, true)}${today < wk.to ? ' (so far)' : ''}` : `Last KPI week · ${md(prev.from, true)} – ${md(prev.to, true)}`
+  const weekTitle = second === 'week' ? `KPI week · ${md(wk.from, true)} – ${md(wk.to, true)}${realToday < wk.to ? ' (so far)' : ''}` : `Last KPI week · ${md(prev.from, true)} – ${md(prev.to, true)}`
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -202,17 +211,17 @@ function Dashboard({ api, onTab }: { api: string; onTab: (t: string) => void }) 
         </div>
       </div>
       <div className="flex flex-col gap-6 xl:flex-row xl:items-start">
-        <DashColumn key={'t' + dm} title={`Today · ${md(today, true)}`} market={dm} preset="today" from="" to="" onTab={onTab} compact noDrr />
-        <DashColumn key={second + dm} title={weekTitle} market={dm} preset={second} from="" to="" onTab={onTab} compact noDrr />
+        <DashColumn key={'t' + dm + today} title={`${today === realToday ? 'Today' : 'Day'} · ${md(today, true)}`} market={dm} preset={today === realToday ? 'today' : 'custom'} from={today} to={today} onTab={onTab} compact noDrr />
+        <DashColumn key={second + dm + today} title={weekTitle} market={dm} preset={today === realToday ? second : 'custom'} from={second === 'week' ? wk.from : prev.from} to={second === 'week' ? wk.to : prev.to} onTab={onTab} compact noDrr />
       </div>
       <details className="rounded-2xl border border-line bg-white p-4">
         <summary className="cursor-pointer text-[14px] font-bold text-ink">Eric&apos;s KPI scorecard <span className="font-normal" style={{ color: SLATE }}>· its own date window, from the DRR</span></summary>
-        <div className="mt-3"><EricScorecard api={api} /></div>
+        <div className="mt-3"><EricScorecard api={api} date={today} /></div>
       </details>
     </div>
   )
 }
-function EricScorecard({ api }: { api: string }) {
+function EricScorecard({ api, date }: { api: string; date: string }) {
   const [d, setD] = useState<{ tiles: V3Tile[]; people: V3Person[]; source: { from: string | null; to: string | null; syncedAt: string | null; staffing: boolean } | null } | null | false>(null)
   useEffect(() => { getJson('/api/ops-v3/kpi?market=' + api).then(j => setD(j && j.ok ? j : false)) }, [api])
   if (d === false) return <Box><p className="text-[13px] text-slate-600">Could not read Eric&apos;s KPI feed.</p></Box>
@@ -222,6 +231,7 @@ function EricScorecard({ api }: { api: string }) {
   const v = (n: number | null, suf = '') => (n == null ? '—' : n + suf)
   return (
     <div className="flex flex-col gap-4">
+      {d.source.from && d.source.to && (date < d.source.from || date > d.source.to) ? <p className="rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] font-semibold" style={{ color: NAVY }}>Eric&apos;s scorecard covers {f(d.source.from)} – {f(d.source.to)}, so it doesn&apos;t include {f(date)}. The day and week columns above follow the date you picked.</p> : null}
       <p className="text-[12.5px]" style={{ color: SLATE }}>Eric&apos;s KPI scorecard · {f(d.source.from)} – {f(d.source.to)}{d.source.syncedAt ? ` · synced ${new Date(d.source.syncedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}{d.source.staffing ? '' : ' · staffing not read, everyone counted'}</p>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
         {d.tiles.map(t => (

@@ -16,7 +16,7 @@ import { maskMoneyStrings } from '@/lib/eve/redact'
 import { runFixAgent } from '@/lib/fix/agent'
 import { canUseEve } from '@/lib/eve/run'
 import { applyData, undoData } from '@/lib/fix/apply'
-import { cleanApis, statusAfter, type Proposal, type DataProposal } from '@/lib/fix/rules'
+import { cleanApis, isSealedPage, statusAfter, type Proposal, type DataProposal } from '@/lib/fix/rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
   if (op === 'create') {
     const message = str(b.message, 3000)
     if (!message) return NextResponse.json({ error: 'Say what looks wrong.' }, { status: 400 })
-    const picked = b.picked && typeof b.picked === 'object' ? { text: str(b.picked.text, 300), label: str(b.picked.label, 200), context: str(b.picked.context, 800) } : null
+    const picked = !isSealedPage(b.pagePath) && b.picked && typeof b.picked === 'object' ? { text: str(b.picked.text, 300), label: str(b.picked.label, 200), context: str(b.picked.context, 800) } : null
     const { data, error } = await db.from('fix_requests').insert({
       reporter: access.email, page_path: str(b.pagePath, 300) || null, page_label: str(b.pageLabel, 120) || null,
       picked, apis: cleanApis(b.apis), message, thread: [{ role: 'user', text: message, at: now }], status: 'investigating',

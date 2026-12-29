@@ -18,11 +18,11 @@ async function run(req: NextRequest) {
   if (!gate.ok) return gate.res
   const dryRun = req.nextUrl.searchParams.get('dry') === '1'
   const r = await runPrograms({ dryRun })
-  // Unfinished onboarding cleans from an earlier day move to today (Jon, 2026-11-19).
+  // Unfinished onboarding tasks from an earlier day move to today (Jon, 2026-11-19 and 12-29).
   let onboarding: Awaited<ReturnType<typeof rollOnboardingCleans>> | { ok: false; error: string }
   try { onboarding = await rollOnboardingCleans({ dryRun }) } catch (e: any) { onboarding = { ok: false, error: String(e?.message || e).slice(0, 160) } }
   const rolled = 'moved' in onboarding ? onboarding.moved.length : 0
-  // Every new listing gets its onboarding clean, and the finished one its charge (Jon, 2026-12-21).
+  // Every new listing gets its onboarding clean, walkthrough and problem checks (Jon, 2026-12-21 and 12-29).
   let newCleans: OnbAutoResult | { ok: false; error: string }
   try { newCleans = await runOnboardingAuto({ dryRun }) } catch (e: any) { newCleans = { ok: false, error: String(e?.message || e).slice(0, 160) } }
   const newN = 'filed' in newCleans ? newCleans.filed.length + newCleans.charged.length : 0

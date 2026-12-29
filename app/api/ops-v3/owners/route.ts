@@ -1,11 +1,14 @@
-// OPS DESK ROUND 2 · Field brief "Owner arrivals this week" (owner-only preview /ops). GET ?market=All|Miami|Broward|North|PalmBeach&date=
-// → { ok, owners: [{ listingId, unit, checkIn, nights }] }: confirmed OWNER stays (Guesty source 'owner') that begin in the 7 days
-// from the day, in the market's live listings, soonest first. No names, contacts or notes: the unit and the dates only.
+// OPS DESK ROUND 2 · Field brief "Owners" (owner-only preview /ops). GET ?market=All|Miami|Broward|North|PalmBeach&date=
+// → { ok, owners: [{ listingId, unit, checkIn, nights, kind, inHouse }], blocksRead }: owner STAYS (Guesty source 'owner') AND
+// owner BLOCKS on the Guesty calendar (piece 2, ops desk audit 12-22: an owner who blocks the dates never shows as a booking),
+// that begin in the 7 days from the day OR are already under way on it (inHouse), in the market's live listings. In house
+// first, then soonest. Same loader as the calendar (lib/multical-data loadMultiCal). No names, contacts, labels or notes: the
+// unit and the dates only. blocksRead false = Guesty's calendar didn't answer, so blocks may be missing (said on the card).
 // Read-only; the rail's "Add both" stages the prep tasks through /api/ops-v3/add (task guard, Push sends).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
-import { supabaseAdmin } from '@/lib/supabase-admin'
-import { liveListings } from '@/lib/multical-data'
+import { liveListings, loadMultiCal } from '@/lib/multical-data'
+import { ownerRows } from '@/lib/ops-today-rules'
 import { deskUnit } from '@/lib/segments'
 
 export const dynamic = 'force-dynamic'
@@ -23,14 +26,15 @@ export async function GET(req: NextRequest) {
   const day = /^\d{4}-\d{2}-\d{2}$/.test(str(sp.get('date'))) ? str(sp.get('date')) : todayET()
   try {
     const units = new Map((await liveListings()).filter(u => !SCOPE[market] || SCOPE[market]!.includes(u.market)).map(u => [u.listingId, u]))
-    const { data, error } = await supabaseAdmin().from('guesty_reservations').select('listing_id,check_in,nights')
-      .eq('source', 'owner').eq('status', 'confirmed').gte('check_in', day).lte('check_in', add(day, 7) + 'T23:59:59').order('check_in').limit(200)
-    if (error) throw error
-    const owners = ((data || []) as any[]).filter(r => units.has(str(r.listing_id))).map(r => {
-      const u = units.get(str(r.listing_id))!
-      return { listingId: str(r.listing_id), unit: deskUnit(u.unit, u.building), checkIn: str(r.check_in).slice(0, 10), nights: Number(r.nights) || null }
+    const ids = Array.from(units.keys())
+    // A week ahead plus up to two weeks back, so a stay or block that began before the day still shows as in house.
+    const cal = ids.length ? await loadMultiCal({ start: add(day, -14), days: 22, listingIds: ids, maxDays: 22 }) : { stays: [], blocks: [], unsure: [] as string[] }
+    const blocksRead = !cal.unsure.some(u => /blocks could not be read/i.test(u))
+    const owners = ownerRows(cal.stays, cal.blocks, day, add(day, 7)).filter(r => units.has(r.listingId)).map(r => {
+      const u = units.get(r.listingId)!
+      return { listingId: r.listingId, unit: deskUnit(u.unit, u.building), checkIn: r.from, nights: r.nights || null, kind: r.kind, inHouse: r.inHouse }
     })
-    return NextResponse.json({ ok: true, day, owners })
+    return NextResponse.json({ ok: true, day, owners, blocksRead })
   } catch (e) {
     console.error('ops-v3 owners', e)
     return NextResponse.json({ ok: false, error: 'Could not read owner stays.' }, { status: 500 })

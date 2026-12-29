@@ -84,7 +84,8 @@ export async function GET(req: NextRequest) {
         // A row whose ids don't line up with its names can't be dragged safely (we'd drop someone): no ids, read-only.
         assigneeIds: ids.length === names.length ? ids : [], assignees: names.length ? names : (str(t.assignee_name) ? [str(t.assignee_name)] : []), market: place.market })
       const e = staged[str(t.id)], c = cards[cards.length - 1]
-      if (e && !done) { c.date = e.after.date; c.time = e.after.time || c.time; c.assigneeIds = e.after.ids; c.assignees = e.after.ids.map(id => roster[id] || 'Someone'); c.staged = true }
+      // A staged CANCEL (owner's /ops preview) is not a move: the card stays as Breezeway has it.
+      if (e && !done && e.op !== 'cancel') { c.date = e.after.date; c.time = e.after.time || c.time; c.assigneeIds = e.after.ids; c.assignees = e.after.ids.map(id => roster[id] || 'Someone'); c.staged = true }
       const sx = !done && c.kind === 'departures' && lid ? schedBy.get(lid + '|' + c.date) : null
       if (sx) {
         const hIds = Array.isArray(sx.helper_ids) ? sx.helper_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : []

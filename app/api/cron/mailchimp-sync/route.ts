@@ -14,6 +14,8 @@ import { loadContacts } from '@/lib/contacts-load'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
+/** "pat.k@example.test" → "p…@example.test" */
+const maskEmail = (e: string) => { const [u, d] = e.split('@'); return (u ? u[0] : '') + '…@' + (d || '') }
 
 async function run(req: NextRequest) {
   const gate = await requireCron(req)
@@ -33,6 +35,8 @@ async function run(req: NextRequest) {
     await setMailchimp({ ...now, lastAutoAt: new Date().toISOString(), lastAutoCount: count }, 'mailchimp-sync')
   }
   const blocked = result.errors.find(e => e.email === 'audience')
+  const isAddr = (e: { email: string }) => /@/.test(e.email)
+  const rejects = result.errors.filter(isAddr), runErrors = result.errors.filter(e => !isAddr(e))
   return NextResponse.json({
     ok: !blocked && !(result.failed && !count), ran: true, count,
     since, picked: picked.length, newStatus: result.newStatus,
@@ -41,7 +45,11 @@ async function run(req: NextRequest) {
     skipped: { restricted: result.skippedRestricted, notMailable: result.skippedNotMailable, unhappy: result.skippedUnhappy,
       unsubscribed: result.skippedUnsubscribed, cleaned: result.skippedCleaned, archived: result.skippedArchived,
       optedOutElsewhere: result.skippedOptedOutElsewhere },
-    ...(result.errors.length ? { error: result.errors.slice(0, 5).map(e => e.email + ': ' + e.reason).join(' | ') } : {}),
+    // A guest address Mailchimp rejects ("looks fake or invalid") is that guest's problem, not the run's: the rest went
+    // in. Those are counted and shown masked; only an error about the run itself marks the receipt failed (audit 12-29:
+    // one bad address failed 7 of 7 runs). Guest addresses never go into the receipt whole.
+    ...(rejects.length ? { rejected: rejects.length, rejectedSample: rejects.slice(0, 5).map(e => maskEmail(e.email) + ': ' + e.reason.replace(/\S+@\S+/g, '').trim().slice(0, 80)) } : {}),
+    ...(runErrors.length ? { error: runErrors.slice(0, 5).map(e => e.email + ': ' + e.reason).join(' | ') } : {}),
   })
 }
 const receipted = withRouteReceipt('mailchimp-sync', run)

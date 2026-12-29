@@ -180,3 +180,13 @@ export function blockedByEarlierPost(heldReason: string | null | undefined): boo
   if (h.startsWith(POST_FAILED)) return !retryable({ status: 502, error: h.slice(POST_FAILED.length) })
   return false
 }
+
+/**
+ * THE CHANNEL CLOSED THE REPLY WINDOW (2026-12-28). Vrbo re-sent two February reviews in December with
+ * rawReview.isEligibleForResponse = false: no reply can be posted, so none is drafted or queued. Only an explicit
+ * false closes it; a missing flag (Airbnb, Booking, older rows) means the channel did not say, and the post decides.
+ * Pass the value of raw->rawReview->isEligibleForResponse.
+ */
+export function replyWindowClosed(eligible: unknown): boolean {
+  return eligible === false || String(eligible).trim().toLowerCase() === 'false'
+}

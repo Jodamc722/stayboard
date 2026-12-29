@@ -78,3 +78,34 @@ export function stripBoltedOn(source: string, out: string): string {
 export function hasBoltedOn(source: string, out: string): boolean {
   return stripBoltedOn(source, out) !== String(out || '').trim()
 }
+
+// SHE CORRECTED HERSELF OUT LOUD (2026-12-27). Seven posts in ten days read "Gracias … Wait, let me correct that: the
+// message is in Spanish, so it should be translated into English." and then the translation. The model starts in the wrong
+// language, notices, explains, and starts again, and all of it was posted. What follows its last such remark is the
+// translation it meant; the rest is thinking and is never posted.
+// Only remarks ABOUT THE TRANSLATION count. "Wait for me at 402", "Let me fix the AC" and "Corrected code: 1234" are things
+// this team writes, and cutting them would lose the message.
+const SLIP = new RegExp('^["“*_(\\s]*(?:' + [
+  '(?:wait|hold on|hmm|oops|no)[,.!:;\\s—-]+(?:let me (?:correct|re|give|provide|try again|translate)|that(?:\'|’)?s? (?:is )?(?:not (?:quite )?(?:right|correct)|wrong)|i (?:need|have|should|made|translated|must)|correct(?:ing|ion)|the message is in|["“].{1,40}["”] is (?:likely|probably))',
+  '(?:actually|sorry)[,\\s]+let me (?:correct|re)', 'let me (?:correct (?:that|this|it|myself|my)|re-?(?:translate|phrase|do)|give (?:you )?the (?:correct|clean|final|right))',
+  'i (?:need|have) to correct (?:myself|my|that|this)', 'correct(?:ing|ion) (?:the|my|to|that|this)\\b.{0,80}:\\s*$', 'following (?:my|the) instructions\\b',
+  '(?:here is|here(?:\'|’)s|this is) (?:only |just )?the (?:correct|corrected|clean|final|translation)\\b', '(?:the )?(?:correct |corrected |final |clean )?(?:translation|output)\\s*:', 'traducci[oó]n\\s*:',
+].join('|') + ')', 'i')
+
+/** The translation without the model's remarks about it. `source` is the message: a remark its author wrote stays. */
+export function finalVersion(source: string, out: string): string {
+  const whole = String(out || '').trim()
+  // The author opened a line with "Wait," or "Espera,": then so does the translation, and nothing is cut on that word.
+  const theirs = String(source || '').split('\n').some(l => SLIP.test(l.trim()) || /^\s*(espera|esperen|un momento|perd[oó]n|correcci[oó]n|traducci[oó]n)(?![a-záéíóú])/i.test(l))
+  if (theirs) return whole
+  const lines = whole.split('\n')
+  let at = -1
+  for (let i = 0; i < lines.length; i++) if (SLIP.test(lines[i].trim())) at = i
+  if (at < 0) return whole
+  const after = lines.slice(at + 1).join('\n').trim()
+  if (after) return after
+  // "Translation: Help me with the codes" on one line, nothing under it.
+  const inline = /:\s*(\S[\s\S]*)$/.exec(lines[at])
+  if (inline && inline[1].trim().length > 2) return inline[1].trim()
+  return finalVersion(source, lines.slice(0, at).join('\n'))
+}

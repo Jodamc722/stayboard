@@ -98,11 +98,14 @@ export async function setLinkedRooms(rooms: string[], by: string): Promise<LinkS
   return patch(c => ({ rooms: ok, pending: Object.fromEntries(Object.entries(c.pending).filter(([r]) => ok.includes(r))), log: [{ at: new Date().toISOString(), room: ok.join(', ') || '—', what: 'linked rooms set', by }, ...c.log].slice(0, 120) }))
 }
 
-/** room number → the Guesty listing and the two Cloudbeds rooms. Only rooms that have a Botanica listing. */
-export async function roomMap(): Promise<Record<string, LinkedRoom>> {
-  const [units, { data }] = await Promise.all([botanicaListings(), supabaseAdmin().from('garden_rooms').select('id,name,room_type_id,virtual:raw->>isVirtual')])
+/** room number → the Guesty listing and the two Cloudbeds rooms. Only rooms that have a Botanica listing.
+ *  history: also rooms whose Guesty listing is now inactive (Botanica is Cloudbeds-only since Dec 8, so the port of a
+ *  Guesty booking must still find its virtual room; 6103, 12-23). An active listing always wins its room number. */
+export async function roomMap(opts: { history?: boolean } = {}): Promise<Record<string, LinkedRoom>> {
+  const [units, old, { data }] = await Promise.all([botanicaListings(), opts.history ? botanicaListings({ history: true }) : Promise.resolve([]), supabaseAdmin().from('garden_rooms').select('id,name,room_type_id,virtual:raw->>isVirtual')])
   const out: Record<string, LinkedRoom> = {}
   for (const u of units) { const n = num(u.name); if (n) out[n] = { room: n, listingId: u.id, listingName: u.name, virtualId: null, physicalId: null, virtualTypeId: null } }
+  for (const u of old) { const n = num(u.name); if (n && !out[n]) out[n] = { room: n, listingId: u.id, listingName: u.name, virtualId: null, physicalId: null, virtualTypeId: null } }
   for (const r of ((data || []) as any[])) { const o = out[s(r.name)]; if (!o) continue; if (r.virtual === 'true' || r.virtual === true) { o.virtualId = s(r.id); o.virtualTypeId = s(r.room_type_id) || s(r.id).replace(/-\d+$/, '') || null } else o.physicalId = s(r.id) }
   return out
 }

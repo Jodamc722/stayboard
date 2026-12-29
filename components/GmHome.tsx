@@ -31,6 +31,8 @@ import { KPIS, TABS, RANGES, kpiRows, signals, readout, rangeDates, fmtValue, ty
 import { addDays, bucketWords, dayLabel, prevIndex, trailing, nightsAhead, aheadShare, type Bucket, type Grain, type Num } from '@/lib/gm-series'
 import type { GmHome as GmData } from '@/lib/gm-home'
 import { KpiTable, Fact, Row, LIST, ListingsTable, OnboardTable, Change, TargetMark, chip, fmtDay } from '@/components/GmParts'
+import { GmBoard } from '@/components/GmBoard'
+import { MailInbox } from '@/components/MailInbox'
 import { TrendChart, TrendKey, Spark, Meter, Bar, Split, type TrendPoint } from '@/components/GmCharts'
 
 type Block<T> = { d: T | null; last: T | null; err: string | null; loading: boolean }
@@ -73,8 +75,12 @@ const CHANNEL: Record<string, string> = { airbnb2: 'Airbnb', airbnb: 'Airbnb', '
 /** The channel as a person says it. One Guesty has no name for here keeps its own, capitalised. */
 const channelWords = (raw: string): string => { const k = raw.trim().toLowerCase(); return CHANNEL[k] || (raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Unknown') }
 
-type View = 'dashboard' | 'kpis' | 'listings' | 'owners'
+type View = 'desk' | 'inbox' | 'dashboard' | 'kpis' | 'listings' | 'owners'
 const VIEWS: { key: View; label: string; hint: string }[] = [
+  // Jon only (the page passes desk=true for the owner's login; /api/gm/desk checks it again on every call).
+  { key: 'desk', label: 'Desk', hint: 'Your one board: email, your cards and the agent asks, by what is due' },
+  // Jon only, like the Desk (GM desk spec step 1, 12-29): his own Gmail, read live; /api/mail checks the login on every call.
+  { key: 'inbox', label: 'Inbox', hint: 'Your email: folders, search and attachments, read straight from Gmail' },
   { key: 'dashboard', label: 'Dashboard', hint: 'The business at a glance' },
   { key: 'kpis', label: 'All KPIs & targets', hint: 'Every KPI in a table, and where targets are set' },
   { key: 'listings', label: 'Listings', hint: 'New listings and the ones a guest cannot book' },
@@ -114,10 +120,11 @@ function Panel({ title, right, note, children, className }: { title: string; rig
   )
 }
 
-export function GmHome({ dateLabel }: { dateLabel: string }) {
+export function GmHome({ dateLabel, desk = false, mailbox = '' }: { dateLabel: string; desk?: boolean; mailbox?: string }) {
   const today = useMemo(() => todayET(), [])
+  const views = useMemo(() => VIEWS.filter(v => (v.key !== 'desk' || desk) && (v.key !== 'inbox' || (desk && !!mailbox))), [desk, mailbox])
   // ---- Filters. Remembered in the address (so a link opens the same view) and on the device. ----
-  const [view, setView] = useState<View>('dashboard')
+  const [view, setView] = useState<View>(desk ? 'desk' : 'dashboard')
   const [range, setRange] = useState<RangeKey>('30')
   const [cFrom, setCFrom] = useState('')
   const [cTo, setCTo] = useState('')
@@ -131,7 +138,7 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
       const sp = new URLSearchParams(window.location.search)
       const saved = JSON.parse(window.localStorage.getItem('gm:filters') || '{}') || {}
       const get = (k: string) => sp.get(k) ?? (typeof saved[k] === 'string' ? saved[k] : null)
-      const v = sp.get('tab'); if (v && VIEWS.some(x => x.key === v)) setView(v as View)
+      const v = sp.get('tab'); if (v && views.some(x => x.key === v)) setView(v as View)
       const r = get('range'); if (r && (RANGES.some(x => x.key === r) || r === 'custom')) setRange(r as RangeKey)
       const f = get('from'), t = get('to'); if (isYmd(f) && isYmd(t)) { setCFrom(f as string); setCTo(t as string) }
       const m = get('market'); if (m) setMarket(m)
@@ -364,12 +371,18 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
 
   return (
     <div>
-      <LeanHead title="GM dashboard" sub={dateLabel}>
+      {/* On a phone the Inbox tab starts at the mail: the title row and Set targets step aside (GM desk 12-29). */}
+      <div className={view === 'inbox' ? 'hidden md:block' : undefined}>
+      <LeanHead title="GM dashboard" sub={view === 'inbox' ? undefined : dateLabel}>
+        {view === 'inbox' ? null : <>
         <button type="button" className={chip(editing && view === 'kpis')} onClick={() => { if (view === 'kpis' && editing) setEditing(false); else { setView('kpis'); setEditing(true) } setTMsg(null) }} title="Type a target for any KPI; it is saved for everyone who opens this dashboard">{editing && view === 'kpis' ? 'Done setting targets' : 'Set targets'}</button>
         <IconBtn title="Reload every number" onClick={reload}>{busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}</IconBtn>
+        </>}
       </LeanHead>
+      </div>
 
-      {/* FILTERS */}
+      {/* FILTERS (not on the desk: it has no range or market) */}
+      {view !== 'desk' && view !== 'inbox' ? (<>
       <div className={CARD + ' px-3.5 py-2.5 mb-3 flex flex-wrap items-center gap-x-5 gap-y-2'}>
         <div className="flex flex-wrap items-center gap-1.5">
           {RANGES.map(r => <button key={r.key} type="button" className={chip(range === r.key)} onClick={() => setRange(r.key)}>{r.label}</button>)}
@@ -393,16 +406,20 @@ export function GmHome({ dateLabel }: { dateLabel: string }) {
       {gm.err && !gmD ? <div className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-[12.5px] mb-3">{gm.err}</div> : null}
       {gmD && gmD.degraded.length ? <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-900 px-3 py-2 text-[12.5px] mb-3">Could not read: {gmD.degraded.join(' · ')}</div> : null}
       {kpi.err && !kpi.loading ? <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-900 px-3 py-2 text-[12.5px] mb-3">Could not read this range just now: {kpi.err} <button type="button" className={linkCls} onClick={reload}>Try again</button></div> : null}
+      </>) : null}
 
       {/* VIEWS */}
       <div className="lh-tabs-strip inline-flex rounded-xl border border-line overflow-hidden text-[12.5px] max-w-full overflow-x-auto mb-4">
-        {VIEWS.map(v => (
+        {views.map(v => (
           <button key={v.key} type="button" onClick={() => setView(v.key)} aria-pressed={view === v.key} title={v.hint}
             className={`lh-tab px-3 py-1.5 font-semibold border-l border-line first:border-l-0 whitespace-nowrap ${view === v.key ? 'lh-tab-on bg-brand-600 text-white' : 'bg-white text-muted hover:text-ink'}`}>
             {v.label}
           </button>
         ))}
       </div>
+
+      {view === 'desk' ? <GmBoard /> : null}
+      {view === 'inbox' && mailbox ? <MailInbox mailbox={mailbox} needsYou /> : null}
 
       {/* ============================== DASHBOARD ============================== */}
       {view === 'dashboard' ? (

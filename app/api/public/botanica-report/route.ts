@@ -14,6 +14,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { linkGate } from '@/lib/passcode-gate'
+import { botanicaCode } from '@/lib/share-links'
 import { loadStays, inScope, roomsOn, sellableRooms } from '@/lib/garden/segments'
 import { BOTANICA_BASIS, BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
 
@@ -39,7 +40,7 @@ export async function GET(req: NextRequest) {
   // share_links row 'botanica-report' since 2026-09-18 — its own passcode, its own revoke.
   // Every figure here is owner money, so a signed-in teammate opens it on their login only with
   // dollar access; without it they are asked for the link's passcode like any visitor (B-5).
-  const gate = await linkGate('botanica-report', { kinds: ['botanica'], money: true })
+  const gate = await linkGate(botanicaCode(req.nextUrl.searchParams.get('k')), { kinds: ['botanica'], money: true })
   if (!gate.ok) return gate.res
   const debug = new URL(req.url).searchParams.get('debug') === '1'
   try {

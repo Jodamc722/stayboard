@@ -50,7 +50,7 @@ type NavSection = { title: string; items: NavItem[] }
 
 // One icon per desk (lib/desks.ts stays free of JSX). Settings (key `admin`) is the gear.
 const DESK_ICONS: Record<string, any> = {
-  gm: LayoutDashboard, today: Gauge, boards: KanbanSquare, eve: Sparkles, operations: ListChecks, guests: MessageSquare, properties: Building2,
+  gm: LayoutDashboard, today: Gauge, boards: KanbanSquare, eve: Sparkles, vault: Lock, operations: ListChecks, guests: MessageSquare, properties: Building2,
   owners: FileText, money: TrendingUp, admin: SettingsIcon,
 }
 // The phone's bottom bar: the four pages used most, then More (Jon, 2026-09-30: Today, the
@@ -446,8 +446,8 @@ export function Shell({ children, full = false }: { children: React.ReactNode; f
   }
   const vrNav = (onNavigate?: () => void) => {
     // GM home (2026-12-07) is a top row too, above Today, for whoever may open it.
-    const top = menu.filter(x => x.desk.key === 'gm' || x.desk.key === 'today' || x.desk.key === 'boards' || x.desk.key === 'eve')
-    const main = menu.filter(x => x.desk.key !== 'admin' && x.desk.key !== 'gm' && x.desk.key !== 'today' && x.desk.key !== 'boards' && x.desk.key !== 'eve')
+    const top = menu.filter(x => x.desk.key === 'gm' || x.desk.key === 'today' || x.desk.key === 'boards' || x.desk.key === 'eve' || x.desk.key === 'vault')
+    const main = menu.filter(x => x.desk.key !== 'admin' && x.desk.key !== 'gm' && x.desk.key !== 'today' && x.desk.key !== 'boards' && x.desk.key !== 'eve' && x.desk.key !== 'vault')
     const admin = menu.find(x => x.desk.key === 'admin')
     return (
       <>

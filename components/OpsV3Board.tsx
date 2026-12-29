@@ -10,20 +10,13 @@
 import { useEffect, useState } from 'react'
 import { departureQueue, depLine, crewQueue, suggestPerson, clock, type V3Stay, type DepRow, type CrewPerson } from '@/lib/ops-v3-rules'
 import { OpsAddTasks } from '@/components/OpsV3Add'
-import { NAVY, SAND, SLATE, RED, Box, getJson, type LTask, type Staged } from '@/components/ops-v3-ui'
+import { NAVY, SAND, SLATE, RED, Box, getJson, StageNote, type LTask, type Staged } from '@/components/ops-v3-ui'
 
 const first = (n: string) => String(n || '').split(/\s+/)[0]
 const unitLabel = (u: string) => u.replace(/\/\d+$/, '')
 const bzOpen = (id: string) => 'https://app.breezeway.io/task/' + encodeURIComponent(id)
 
 /** One staged-state line under a row, or nothing. */
-function StageNote({ st, onAnyway }: { st?: Staged[string]; onAnyway: () => void }) {
-  if (!st) return null
-  if (st.state === 'staged') return <span className="text-[12px] font-semibold" style={{ color: NAVY }}>Staged for {first(st.person)} · Push to send</span>
-  if (st.state === 'check') return <span className="flex flex-wrap items-center gap-2 text-[12px]" style={{ color: SLATE }}>{st.msg}<button onClick={onAnyway} className="rounded-lg px-2.5 py-1 text-[12px] font-semibold text-white" style={{ background: NAVY }}>Give anyway</button></span>
-  if (st.state === 'error') return <span className="text-[12px]" style={{ color: RED }}>{st.msg}</span>
-  return <span className="text-[12px]" style={{ color: SLATE }}>Staging…</span>
-}
 
 // ---------------------------------------------------------------- 1. DEPARTURES TO SCHEDULE
 const DEP_WORD: Record<DepRow['status'], string> = { toAssign: 'To assign', assigned: 'Assigned', cleaning: 'Cleaning', done: 'Done' }

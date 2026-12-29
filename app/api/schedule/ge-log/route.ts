@@ -203,6 +203,11 @@ export async function GET(req: NextRequest) {
 
     const rows: GeRow[] = []
     for (const c of cleans) {
+      // A CLEAN MOVED AWAY IS NOT TODAY'S WORK (Jon, 2026-12-23: "Vilma on the schedule shows 4 cleans and on ge
+      // log shows 5, Pelican 1 was moved for Thursday"). The board leaves a moved-away row out of everyone's count;
+      // here it still landed under the cleaner staged on it before the move. Its moved-in copy is drawn on the day
+      // the task now sits on, under whoever holds it there.
+      if (c.movedTo) continue
       const who = canonical(str((c.assignedNames || [])[0] || ''))
       const place = placeOf(who)
       const nights = num(c.nights)

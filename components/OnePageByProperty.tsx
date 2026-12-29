@@ -27,7 +27,9 @@ const dayName = (ymd: string, today: string) => {
   return new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric', timeZone: 'UTC' })
 }
 
-export function OnePageByProperty(p: { market: string; types?: TypeKey[] }) {
+/** `ops` (the /ops preview): the page's own Push bar is left out (the board's one bar shows), new tasks are STAGED
+ *  (Push sends them) and every staged change tells the board so its count updates. /plan passes nothing: unchanged. */
+export function OnePageByProperty(p: { market: string; types?: TypeKey[]; ops?: { onStaged: () => void; refresh?: number } }) {
   const [day, setDay] = useState('')
   const [week, setWeek] = useState<Week | null>(null)
   const [units, setUnits] = useState<PropUnit[] | null>(null)
@@ -47,7 +49,7 @@ export function OnePageByProperty(p: { market: string; types?: TypeKey[] }) {
       .then(r => r.json()).then((j: Week) => { setWeek(j); if (j.ok && !d) setDay(j.from) })
       .catch(() => setWeek({ ok: false, error: 'Could not load the day.' } as Week))
   }, [p.market])
-  useEffect(() => { load(day) }, [load, day, refresh])
+  useEffect(() => { load(day) }, [load, day, refresh, p.ops?.refresh])
   useEffect(() => {
     if (!day) return
     setUnits(null)
@@ -81,7 +83,7 @@ export function OnePageByProperty(p: { market: string; types?: TypeKey[] }) {
     setBusy(false)
     const text = [ok ? ok + ' staged, Push to send' : '', checks.length ? checks.length + ' need a check' : '', failed.length ? failed.length + ' not done (' + failed.slice(0, 3).join(' · ') + ')' : ''].filter(Boolean).join(' · ') || 'Nothing to change'
     setRes({ text, error: !ok && (failed.length > 0), checks: checks.length && !confirm ? checks : undefined, redo: body })
-    if (ok) { setRefresh(n => n + 1); setPanel('') }
+    if (ok) { setRefresh(n => n + 1); setPanel(''); p.ops?.onStaged() }
     return checks
   }
   const assign = () => { const id = Number(who); if (!id || !targets.length) return; void run(() => ({ assigneeIds: [id] }), targets) }
@@ -125,7 +127,7 @@ export function OnePageByProperty(p: { market: string; types?: TypeKey[] }) {
         <button onClick={() => setDay(addDays(day, 1))} className="rounded-md border border-line bg-white p-1" aria-label="Next day"><ChevronRight className="h-4 w-4" /></button>
         <span className="text-[12.5px]" style={{ color: SLATE }}>{groups[0]?.rows.length || 0} departure units · {groups[1]?.rows.length || 0} vacant</span>
       </div>
-      <DeskPushBar market={p.market} refresh={refresh} onPushed={() => setRefresh(n => n + 1)} />
+      {p.ops ? null : <DeskPushBar market={p.market} refresh={refresh} onPushed={() => setRefresh(n => n + 1)} />}
 
       {groups.map(g => {
         if (g.key === 'rest' && !g.rows.length) return null
@@ -143,7 +145,7 @@ export function OnePageByProperty(p: { market: string; types?: TypeKey[] }) {
         )
       })}
 
-      {panel === 'add' && ticked.length ? <OnePageBulk market={p.market} preselect={ticked.map(r => r.id)} date={day} /> : null}
+      {panel === 'add' && ticked.length ? <OnePageBulk market={p.market} preselect={ticked.map(r => r.id)} date={day} onStaged={p.ops?.onStaged} /> : null}
 
       {res ? <div className="rounded-xl border border-line bg-white px-3 py-2 text-[12.5px]" style={{ color: res.error ? RED : NAVY }}>
         {res.text}

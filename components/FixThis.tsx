@@ -7,6 +7,7 @@
 // All reports: /fixes.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
+import { isSealedPage } from '@/lib/fix/rules'
 import { Wrench, X, Crosshair, Send, Check, Undo2, Copy, Loader2, ExternalLink } from 'lucide-react'
 
 export function openFix() {
@@ -228,6 +229,7 @@ function describe(el: HTMLElement): { text: string; label: string; context: stri
 /** Mounted once in the Shell. Opens on openFix(). */
 export function FixHost({ pageLabel }: { pageLabel?: string | null }) {
   const path = usePathname()
+  const sealed = isSealedPage(path)   // the vault: describe it in words, nothing on the page is captured
   const [open, setOpen] = useState(false)
   const [picking, setPicking] = useState(false)
   const [picked, setPicked] = useState<{ text: string; label: string; context: string } | null>(null)
@@ -284,7 +286,7 @@ export function FixHost({ pageLabel }: { pageLabel?: string | null }) {
     if (!message.trim()) return
     setBusy(true); setErr('')
     try {
-      const j = await api('POST', { op: 'create', message: message.trim(), pagePath: (path || '') + (typeof location !== 'undefined' ? location.search : ''), pageLabel: pageLabel || document.title, picked, apis: pageApis() })
+      const j = await api('POST', { op: 'create', message: message.trim(), pagePath: (path || '') + (typeof location !== 'undefined' ? location.search : ''), pageLabel: pageLabel || document.title, picked: sealed ? null : picked, apis: pageApis() })
       setReq({ id: j.id, created_at: '', updated_at: '', reporter: null, page_path: path, page_label: pageLabel || null, picked, message, thread: [{ role: 'user', text: message.trim() }], status: 'investigating', finding: null, proposals: [], error: null })
     } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
   }
@@ -309,11 +311,11 @@ export function FixHost({ pageLabel }: { pageLabel?: string | null }) {
       <div className="flex-1 overflow-auto px-4 py-3 space-y-3 pb-safe">
         {!req ? (
           <>
-            <p className="text-[12.5px] text-muted">Point at the wrong number if you can, then say what is off or exactly what you want fixed. The agent checks the page, the data and the code, tells you why, and proposes the fix. Nothing changes until an admin approves it.</p>
-            <div className="flex items-center gap-2">
+            <p className="text-[12.5px] text-muted">{sealed ? 'Nothing on this page is captured. Leave out any code, password or account number, and' : 'Point at the wrong number if you can, then'} say what is off or exactly what you want fixed. The agent checks the page, the data and the code, tells you why, and proposes the fix. Nothing changes until an admin approves it.</p>
+            {!sealed && <div className="flex items-center gap-2">
               <button className={btn} onClick={() => { setOpen(false); setPicking(true) }}><Crosshair size={14} /> {picked ? 'Point again' : 'Point at it'}</button>
               {picked && <span className="text-[12px] text-ink truncate">“{picked.text.slice(0, 60) || '(empty)'}”</span>}
-            </div>
+            </div>}
             <textarea className={inp} rows={4} autoFocus value={message} onChange={e => setMessage(e.target.value)}
               placeholder="e.g. Messages waiting says 2 but the board shows 20. Or: set the clean fee on Elser 1615 to $150." />
             {err && <div className="text-[12.5px] text-rose-700">{err}</div>}

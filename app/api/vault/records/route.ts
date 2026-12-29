@@ -8,7 +8,7 @@
 // demand — nothing is duplicated, so the vault can never drift out of date.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
-import { checkVaultEntry, vaultAccessFor, codeFrom, logAccess, unlockValid, UNLOCK_COOKIE } from '@/lib/vault'
+import { keepOpen, logAccess, openWindow } from '@/lib/vault'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
@@ -20,6 +20,9 @@ const str = (v: any, m = 300) => (typeof v === 'string' ? v : v == null ? '' : S
 export async function GET(req: NextRequest) {
   const gate = await requireLevel('vault', 'view')
   if (!gate.ok) return gate.res
+  const me = String(gate.access.email || '')
+  const win = await openWindow(req, me, isSuperadmin(gate.access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const db = supabaseAdmin()
   const sp = req.nextUrl.searchParams
   const wantUrl = str(sp.get('sign'), 400)          // ?sign=<bucket>:<path> mints one signed link
@@ -29,19 +32,16 @@ export async function GET(req: NextRequest) {
     if (['salato-verify', 'reservation-docs'].indexOf(bucket) < 0 || !path) {
       return NextResponse.json({ ok: false, error: 'bad ref' }, { status: 400 })
     }
-    // Guest IDs and signed forms leave the vault only with the vault code, like every secret.
-    const me = String(gate.access.email || '')
+    // Guest IDs and signed forms open like every login: while the vault is open, with a line in the log first.
     const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null
-    const _va = await vaultAccessFor(me, isSuperadmin(gate.access.email))
-    const open = !!_va && _va.enabled && unlockValid(req.cookies.get(UNLOCK_COOKIE)?.value, me, _va.version)
-    if (!open) {
-      const codeGate = await checkVaultEntry({ code: codeFrom(req), email: me, ip, purpose: 'record ' + bucket , isSuperadmin: isSuperadmin(gate.access.email), access: _va })
-      if (!codeGate.ok) return NextResponse.json({ ok: false, error: codeGate.error, codeUnset: !!codeGate.codeUnset, wrongCode: !!codeGate.wrongCode, locked: true }, { status: codeGate.status })
-    }
     const s = await db.storage.from(bucket).createSignedUrl(path, TTL)
     if (!s.data?.signedUrl) return NextResponse.json({ ok: false, error: s.error?.message || 'could not sign' }, { status: 500 })
-    await logAccess({ itemId: null, email: me, action: 'download', detail: (open ? 'in unlock window · ' : 'code entered · ') + bucket + ':' + path.slice(0, 120), ip })
-    return NextResponse.json({ ok: true, url: s.data.signedUrl })
+    if (!(await logAccess({ itemId: null, email: me, action: 'download', detail: bucket + ':' + path.slice(0, 120), ip }))) {
+      return NextResponse.json({ ok: false, error: 'This could not be written to the log, so it was not opened. Try again.' }, { status: 503 })
+    }
+    const res = NextResponse.json({ ok: true, url: s.data.signedUrl })
+    keepOpen(res, me, win.access.version)
+    return res
   }
 
   try {

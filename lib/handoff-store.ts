@@ -90,19 +90,16 @@ function brief(body: string, max = 240): string {
 }
 
 function slackText(a: Alert, who: string): string {
-  const icon = a.severity === 'urgent' ? '🚨' : a.severity === 'warn' ? '⚠️' : '🔔'
   const link = `${APP_URL}/command?alert=${encodeURIComponent(a.id)}`
   // Eve's titles start with their own siren and usually name the unit already; one icon and one
   // mention of the unit is the point of condensing it.
   const title = String(a.title || '').replace(/^(?:[\u2190-\u2BFF\u2600-\u27BF\uFE0F\uD800-\uDFFF]|\s)+/, '').trim() || a.title
   const unit = a.unit && !title.toLowerCase().includes(String(a.unit).toLowerCase()) ? ` · ${a.unit}` : ''
-  const head = `${icon} *${title}*${unit}`
+  const head = `*${title}*${unit}`
   const b = brief(a.body)
   // QUIET (2026-10-07): Eve's alerts tell the room, they do not ask anyone to confirm anything and
   // they tag nobody. "Resolved" in Lighthouse closes it for everyone and says so in this thread.
-  // A quiet alert asks for no acknowledgement — but a safety matter is not "FYI" (independent audit
-  // 2026-10-10: "🚨 Safety/security … FYI, no reply needed").
-  if (isQuiet(a)) return [head, b, `<${link}|Open in Lighthouse>${a.severity === 'urgent' ? ' · act on it now and mark it Resolved there' : ' · FYI, no reply needed'}`].filter(Boolean).join('\n')
+  if (isQuiet(a)) return [who ? `${who} ${head}` : head, b, `<${link}|Open in Lighthouse>`].filter(Boolean).join('\n')
   return [head, b, `${who ? who + ' · ' : ''}<${link}|Open and confirm>`].filter(Boolean).join('\n')
 }
 
@@ -110,11 +107,13 @@ function slackText(a: Alert, who: string): string {
  * The cron's job (every 5 minutes, from /api/cron/eve-reminders): fire what is due, nag the people
  * who haven't confirmed, close what is done. Returns a short tally for the run log.
  */
-export async function runHandoffs(): Promise<{ fired: number; nagged: number; closed: number; notes: string[] }> {
+// `notes` = real failures (a Slack post or nag that errored). `info` = decisions working as meant: held for the 7am
+// window, or not posted because the guest's report is old or answered (audit 12-29: a 6-day-old lockout failed every run).
+export async function runHandoffs(): Promise<{ fired: number; nagged: number; closed: number; notes: string[]; info: string[] }> {
   const alerts = await readAlerts()
   const now = Date.now()
   let fired = 0, nagged = 0, closed = 0
-  const notes: string[] = []
+  const notes: string[] = [], info: string[] = []
   let changed = false
   const { postToChannel, postThreadReply } = await import('./slack')
   // NOTHING BETWEEN 8PM AND 7AM ET (Jon, 2026-11-05) from Eve's alerts: the bell has it at once, the
@@ -122,26 +121,41 @@ export async function runHandoffs(): Promise<{ fired: number; nagged: number; cl
   // hourly nags wait for the morning.
   const { inPostWindow } = await import('./eve/room-gate')
   const open = inPostWindow(new Date(now))
-  const post = async (a: Alert) => {
-    const extra = (a.slackMentions || []).map(id => '<@' + id + '>').join(' ')
-    const r = await postToChannel(a.channel!, slackText(a, isQuiet(a) ? extra : [await mentionsFor(a.recipients || []), extra].filter(Boolean).join(' ')))
+  /** Posts it, or decides not to. True = not yet: look again on the next tick. */
+  const post = async (a: Alert): Promise<boolean> => {
+    // Nobody who has left is tagged, and a guest's report is read again first (Jon 12-27). Ten of thirteen lockout alerts
+    // held overnight in December went out at 7am about a guest who was long inside.
+    const here = await import('./eve/still-open')
+    const tags = (await here.stillHere(a.slackMentions || [])).map(id => '<@' + id + '>')
+    let text: string | null = null
+    if (a.source === 'eve') {
+      try {
+        const g = await here.guestReport(String(a.dedupe || ''), a.title, tags)
+        if (g && !g.post) { if (!g.again) info.push(a.title + ': not posted, ' + g.why); return !!g.again }
+        text = g ? g.text : null
+      } catch { /* not checked: a safety report goes out as it was written */ }
+    }
+    const extra = tags.join(' ')
+    const r = await postToChannel(a.channel!, text || slackText(a, isQuiet(a) ? extra : [await mentionsFor(a.recipients || []), extra].filter(Boolean).join(' ')))
     if (r.ok) { a.slackTs = r.ts || null; a.slackError = null } else { a.slackError = r.error || 'failed'; notes.push(a.title + ': ' + a.slackError) }
     // ONE SHARED COUNT (Jon, 2026-11-05): Eve's alerts are recorded in the said-registry, so they count
     // toward the room's daily cap for her other posts. They are never held BY the cap — a safety post goes.
     if (r.ok && a.source === 'eve') { try { const { noteSaid } = await import('./eve/room-gate'); await noteSaid({ channel: a.channel!, text: a.title + ' ' + a.body, by: 'cron:eve-alerts', ts: r.ts || null, summary: a.title }) } catch { /* best effort */ } }
+    return false
   }
   for (const a of alerts) {
     if (a.slackHeld && a.channel && isOpen(a) && open) {
-      await post(a); a.slackHeld = false; changed = true; fired++
+      const waiting = await post(a)
+      if (!waiting) { a.slackHeld = false; changed = true; fired++ }
       continue
     }
     if (isDue(a, now)) {
       a.recipients = await recipientsFor(a)
       a.firedAt = new Date(now).toISOString()
-      if (a.channel && a.source === 'eve' && !open) { a.slackHeld = true; notes.push(a.title + ': Slack post held until 7am ET') }
+      if (a.channel && a.source === 'eve' && !open) { a.slackHeld = true; info.push(a.title + ': Slack post held until 7am ET') }
       // A quiet alert tags nobody — unless it was raised WITH names (a safety matter tags Jon and
       // Roberto in the one customer-care post rather than getting a second post in #leadership).
-      else if (a.channel) await post(a)
+      else if (a.channel) a.slackHeld = await post(a)
       fired++; changed = true
       continue
     }
@@ -155,7 +169,7 @@ export async function runHandoffs(): Promise<{ fired: number; nagged: number; cl
     if (shouldClose(a, now)) { a.closedAt = new Date(now).toISOString(); a.closedBy = 'auto'; closed++; changed = true }
   }
   if (changed) await writeAlerts(alerts, 'cron')
-  return { fired, nagged, closed, notes }
+  return { fired, nagged, closed, notes, info }
 }
 
 /**

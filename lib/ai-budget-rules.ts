@@ -20,8 +20,10 @@ export type AiBudget = {
    * Optional: a stored budget without it uses DEFAULT_BUDGET's.
    */
   nightlyShare?: number
+  /** The GM desk's background jobs' share of the automatic allowance (0-1; 0 = no lane). Optional: DEFAULT_BUDGET's. */
+  deskShare?: number
 }
-export const DEFAULT_BUDGET: AiBudget = { automaticUsd: 5, totalUsd: 9, monthUsd: 250, on: true, paused: false, perTaskHour: 40, nightlyShare: 0.5 }
+export const DEFAULT_BUDGET: AiBudget = { automaticUsd: 5, totalUsd: 9, monthUsd: 250, on: true, paused: false, perTaskHour: 40, nightlyShare: 0.5, deskShare: 0.4 }
 
 // REVIEW REPLIES ARE NEVER CAPPED (Jon, 2026-11-09: "never not let me respond to reviews"). A reply
 // costs a fraction of a cent; a review left unanswered costs bookings. Only the manual Pause stops
@@ -65,6 +67,18 @@ export const AUTO_TWIN: Readonly<Record<string, string>> = { 'guest-reply': 'gue
 /** The nightly learning jobs the reserve applies to: the learning pass, the reflection and its corrections, the learning audit's probes. */
 export const NIGHTLY: ReadonlySet<string> = new Set(['learn', 'eve-brain', 'eve-correction', 'probe-writer', 'probe-judge'])
 
+/** THE GM DESK HAS ITS OWN LANE (Dana 12-28 recon: on Dec 24 and 25 the desk's sorting and checking used up the $5
+ *  automatic allowance by late morning, and call notes failed 56 times). The desk's background jobs may use deskShare
+ *  of the automatic allowance ($2 of $5 by default); past that they wait for midnight and the rest stays for call
+ *  notes and the other daytime jobs. Jon's own draft edits (gm-desk-edit) are not in the lane. */
+export const DESK: ReadonlySet<string> = new Set(['gm-desk-sort', 'gm-desk-audit', 'gm-desk-draftcheck'])
+export function deskAllowance(b: AiBudget): number {
+  const share = Number(b.deskShare ?? DEFAULT_BUDGET.deskShare)
+  const auto = Number(b.automaticUsd)
+  if (!Number.isFinite(share) || !Number.isFinite(auto) || share <= 0 || share >= 1 || auto <= 0) return 0
+  return auto * share
+}
+
 /** Dollars of the automatic allowance the night shift may use today; 0 when the reserve is off. */
 export function nightlyAllowance(b: AiBudget): number {
   const share = Number(b.nightlyShare ?? DEFAULT_BUDGET.nightlyShare)
@@ -94,6 +108,8 @@ export type SpendState = {
   nightly?: number
   /** Today's spend by automatic jobs only (not INTERACTIVE, not NEVER_CAPPED). Absent (an old cache entry) = `day`. */
   auto?: number
+  /** Today's spend by the GM desk's background jobs (DESK). Absent (an old cache entry) = the lane does not apply. */
+  desk?: number
 }
 /** True when a task's spend counts toward the automatic cap: a job nobody is waiting on. */
 export const countsAsAutomatic = (task: string) => !INTERACTIVE.has(task) && !NEVER_CAPPED.has(task)
@@ -117,6 +133,10 @@ export function decideBudget(task: string, s: SpendState): BudgetVerdict {
   // Eve chat ($3) and a one-off photo re-tag ($2.12) used up the $5 by 1 PM ET and call notes stopped for the evening.
   // People's calls still count toward the $9 total above.
   if (!INTERACTIVE.has(task) && Number(s.auto ?? s.day) >= b.automaticUsd) return { blocked: `Automatic AI jobs hit today's $${b.automaticUsd} cap — paused until midnight.` }
+  const desk = deskAllowance(b)
+  if (desk > 0 && DESK.has(task) && Number(s.desk) >= desk) {
+    return { blocked: `The GM desk used its share of today's automatic AI allowance ($${desk.toFixed(2)} of $${b.automaticUsd}) — the rest is kept for call notes and the other daytime jobs.` }
+  }
   const night = nightlyAllowance(b)
   if (night > 0 && NIGHTLY.has(task) && Number(s.nightly) >= night) {
     return { blocked: `Nightly learning used its share of today's automatic AI allowance ($${night.toFixed(2)} of $${b.automaticUsd}) — the rest is kept for the daytime jobs.` }

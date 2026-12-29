@@ -46,14 +46,7 @@ export function pickLines(rows: DigestLine[], max = DIGEST_MAX_LINES): { lines: 
   return { lines: all.slice(0, max), more: Math.max(0, all.length - max) }
 }
 
-/** The DM text. The "Jon's AI assistant (…)" opener is added by lib/slack-label; English only (Jon reads it alone). */
-export function digestText(o: { slotMin: number; lines: DigestLine[]; more: number; boardUrl?: string }): string {
-  const h = Math.floor(o.slotMin / 60), label = (h % 12 || 12) + (h < 12 ? ' AM' : ' PM')
-  const head = `*${label} check-in · ${o.lines.length + o.more} item${o.lines.length + o.more === 1 ? '' : 's'}, worst first*`
-  const body = o.lines.map(l => '• ' + l.line.replace(/\s*\n\s*/g, ' ').slice(0, 220))
-  const tail = o.more ? [`_+${o.more} more on the board${o.boardUrl ? ': ' + o.boardUrl : ''}_`] : []
-  return [head, ...body, ...tail].join('\n')
-}
+// The words of the DM: lib/eve/teammate-voice checkinText (2026-12-27).
 
 // ── 2. Email bundle ────────────────────────────────────────────────────────────────────────────────────────────────
 

@@ -15,7 +15,7 @@ import { minsOf } from '@/lib/one-page-today-rules'
 import { dashRange, DASH_PRESET_KEYS, dashRoll, type DashPreset, type DashTask } from '@/lib/one-page-dash-rules'
 import { getTimecardsCached } from '@/lib/homebase-labor'
 import { nameMatchesRoster } from '@/lib/person-name'
-import { kpiDays, fullNamesByFirst, budgetWord, hrs, missingWord } from '@/lib/one-page-kpi-rules'
+import { kpiDays, fullNamesByFirst, budgetWord, hrs, missingWord, otherTaskMin } from '@/lib/one-page-kpi-rules'
 import { getDrrKpi } from '@/lib/drr-kpi'
 import { getStaffing } from '@/lib/staffing-derived'
 import { buildingHome } from '@/lib/segments'
@@ -165,14 +165,24 @@ export async function GET(req: NextRequest) {
       }
       let cSum = 0, cleaners = 0, unmatched = 0, idMatched = 0, nameMatched = 0
       const unmatchedNames: string[] = []
+      // ID MATCHES CLAIM THEIR CARDS FIRST (Dana 12-29: a "Jessica" row showed Yessica's 207 h through the loose name match).
+      // A Homebase card that belongs to someone by id is never handed to another row by name, and a row that matched by id
+      // takes no name matches on top.
+      const byIdOf = new Map<string, typeof cards>()
+      const claimed = new Set<string>()
+      if (cards) for (const row of out.team) {
+        const ids = hbIdsByFirst[row.name]
+        const byId = ids && ids.size ? cards.filter(c => (c.userIds || []).some((u: string) => ids.has(u))) : []
+        byIdOf.set(row.name, byId); for (const c of byId) claimed.add(c.name)
+      }
+      const freeRoster = roster.filter(n => !claimed.has(n))
       for (const row of out.team) {
         const bm = budget.get(row.name) ?? 0
         let clocked: number | null = null
         if (cards) {
-          const ids = hbIdsByFirst[row.name]
-          const byId = ids && ids.size ? cards.filter(c => (c.userIds || []).some((u: string) => ids.has(u))) : []
+          const byId = byIdOf.get(row.name) || []
           const hit = new Set<string>(byId.map(c => c.name))
-          for (const full of fulls[row.name] || []) { const m = nameMatchesRoster(full, roster); if (m) hit.add(m) }
+          if (!byId.length) for (const full of fulls[row.name] || []) { const m = nameMatchesRoster(full, freeRoster); if (m) hit.add(m) }
           clocked = hit.size ? Math.round(60 * cards.filter(c => hit.has(c.name)).reduce((a, c) => a + (c.hours || 0), 0)) : null
           if (byId.length) idMatched++; else if (hit.size) nameMatched++
           if (bm && clocked == null) unmatchedNames.push((fulls[row.name] || [row.name])[0].split(/\s+/).map((w, i) => i ? w.charAt(0) + '.' : w).join(' '))
@@ -188,12 +198,18 @@ export async function GET(req: NextRequest) {
       console.log('[desk-hours] ' + JSON.stringify({ market, from, to, cards: cards ? cards.length : null, missing: clockedMissing.length, team: out.team.length, idMatched, nameMatched, unmatched: unmatchedNames.length }))
       // Cleaners only: people with departure cleans assigned. Inspectors and maintenance are on their own rows, not in the sum.
       const live = to >= today ? ' so far' : ''
-      const w = cards ? budgetWord(cSum, budgetAll) : null
+      // A PARTLY READ RANGE IS NOT A NUMBER (Dana 12-29: Miami Nov 15-Dec 28 read "632 / 1,119 h, 486 h left" with four weeks
+      // of punches missing). Any missing date blanks the headline; the partial total moves to the sub line, labelled.
+      const partial = !!cards && clockedMissing.length > 0
+      const w = cards && !partial ? budgetWord(cSum, budgetAll) : null
+      // Context only (Jon 12-29 17:04Z): the housekeepers' timed inspections and other tasks, never in the budget.
+      const otherMin = otherTaskMin(tasks, new Set(out.team.map(r => r.name)))
       const sub = !budgetAll ? 'No departure cleans scheduled'
         : !cards ? `${hrs(budgetAll)} budget · Homebase still loading, refresh in a minute`
-        : [`${hrs(cSum)} clocked${live} of ${hrs(budgetAll)} budget`, w?.text || '', unmatched ? `${unmatched} not found in Homebase` : '',
-           clockedMissing.length ? `Homebase partly read, missing ${missingWord(clockedMissing)}, retrying` : ''].filter(Boolean).join(' · ')
-      out.tiles.splice(2, 0, { key: 'clocked', label: 'Cleaning hours: clocked vs KPI budget', tab: 'team', value: `${cards ? hrs(cSum) : '—'} / ${hrs(budgetAll)}`, sub, strong: !!w?.over,
+        : partial ? [`Hours still loading: Homebase missing ${missingWord(clockedMissing)}, retrying`, `${hrs(cSum)} read so far of ${hrs(budgetAll)} budget`].join(' · ')
+        : [`${hrs(cSum)} clocked${live} of ${hrs(budgetAll)} budget`, w?.text || '', unmatched ? `${unmatched} not found in Homebase` : ''].filter(Boolean).join(' · ')
+      const subAll = otherMin ? `${sub} · Other tasks: ${hrs(otherMin)} (not in the KPI)` : sub
+      out.tiles.splice(2, 0, { key: 'clocked', label: 'Cleaning hours: clocked vs KPI budget', tab: 'team', value: `${cards && !partial ? hrs(cSum) : '—'} / ${hrs(budgetAll)}`, sub: subAll, strong: !!w?.over,
         what: `KPI hours of every departure clean scheduled · ${cleaners} ${cleaners === 1 ? 'cleaner' : 'cleaners'} clocked` })
     }
     // ERIC'S SCORECARD (Jon 12-18 22:37Z: "pull the data directly from Erick's app"; KPI per person AND per team). The DRR's own

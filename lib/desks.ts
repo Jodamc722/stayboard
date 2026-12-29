@@ -118,6 +118,15 @@ export const DESKS: Desk[] = [
     ],
   },
   {
+    // Its own tab (Jon, 2026-12-23: "make it accessible and viewable on the tabs and should be simple"). It was in Jump only.
+    // Drawn for whoever's role opens the page; what is inside still needs the owner to let them in, and their PIN.
+    key: 'vault', label: 'Vault',
+    blurb: 'Logins and passwords: open it with your PIN, search, copy. Every open and copy is logged.',
+    views: [
+      { to: '/vault', label: 'Vault', hint: 'Logins and passwords: open it with your PIN, search, copy. Every open and copy is logged' },
+    ],
+  },
+  {
     key: 'operations', label: 'Operations',
     blurb: 'The field: the ops board, the cleaning schedule and week plan, Open & Close, maintenance, blocked units, upkeep and Tasks & Projects.',
     views: [
@@ -273,13 +282,12 @@ export const DESKS: Desk[] = [
     // SETTINGS, BEHIND THE GEAR. The key stays `admin`; the one row is Users & admin (/users), which
     // holds people, roles and every setting. The other admin pages are in Jump.
     key: 'admin', label: 'Settings',
-    blurb: 'People and roles and every setting — plus, from Jump, the business brain, system health, share links, the vault and API keys.',
+    blurb: 'People and roles and every setting — plus, from Jump, the business brain, system health, share links and API keys.',
     views: [
       { to: '/users', label: 'Users & admin', hint: 'People, roles and every setting' },
       { to: '/brain', label: 'Business brain', hint: 'Which apartments need a decision, what keeps failing, owners, and data gaps', jump: true },
       { to: '/system-health', label: 'Health', hint: 'Is everything working: syncs, feeds and the daily self-audit', jump: true },
       { to: '/links', label: 'Share links', hint: 'Every share link and passcode in one list', jump: true },
-      { to: '/vault', label: 'Vault', hint: 'Credentials and paperwork, revealed after unlock', jump: true },
       { to: '/fixes', label: 'Fixes', hint: 'Wrong numbers reported with the Fix button: what the agent found, and data or code fixes waiting for an admin to approve', jump: true },
       { to: '/api-keys', label: 'API keys', hint: 'Your personal read-only keys for the API', jump: true },
     ],

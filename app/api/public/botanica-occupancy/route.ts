@@ -32,6 +32,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { linkGate } from '@/lib/passcode-gate'
+import { botanicaCode } from '@/lib/share-links'
 import { isBotanicaSource, BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
 
 export const dynamic = 'force-dynamic'
@@ -91,7 +92,7 @@ function toCsv(header: string[], rows: any[][]): string {
 export async function GET(req: NextRequest) {
   // Revenue is in every view (stays, nights, daily, raw), so the same money gate as the report: a
   // signed-in teammate without dollar access is asked for the link's passcode (2026-09-28, B-5).
-  const gate = await linkGate('botanica-report', { kinds: ['botanica'], money: true })
+  const gate = await linkGate(botanicaCode(req.nextUrl.searchParams.get('k')), { kinds: ['botanica'], money: true })
   if (!gate.ok) return gate.res
   const sp = req.nextUrl.searchParams
   const today = ymd(new Date())

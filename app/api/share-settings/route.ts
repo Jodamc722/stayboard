@@ -39,8 +39,10 @@ export async function POST(req: NextRequest) {
     // VAULT code (row id=6) — asked on every reveal in the vault. Admins only may set it, and the
     // change itself is written to the vault log: everyone's next reveal will need the new code.
     if (body.vaultCode !== undefined) {
+      // It opens the vault on the owner's login only (lib/vault checkVaultEntry), so it is the owner's to set.
+      if (!isSuperadmin(user.email)) return NextResponse.json({ ok: false, error: 'Only the owner can change the vault code.' }, { status: 403 })
       const vc = String(body.vaultCode || '').trim()
-      if (vc.length < 4) return NextResponse.json({ ok: false, error: 'Vault code must be at least 4 characters.' }, { status: 400 })
+      if (vc.length < 6) return NextResponse.json({ ok: false, error: 'Vault code must be at least 6 characters.' }, { status: 400 })
       const r = await saveCredential('vault', vc)
       if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: 500 })
       await logAccess({ itemId: null, email: user.email, action: 'code-set', detail: 'vault code changed', ip: req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || null })
