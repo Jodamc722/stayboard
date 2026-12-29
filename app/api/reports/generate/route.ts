@@ -50,7 +50,13 @@ import { picUrls } from '@/lib/pic-url'
 import { computeScore, ratingToStars, isBeachListing } from '@/lib/optimize-score'
 import { getStaff } from '@/lib/staffing'
 import { marketOf } from '@/lib/segments'
-import { requireLevel } from '@/lib/access'
+import { requireLevel, getAccess } from '@/lib/access'
+import { atLeast } from '@/lib/features'
+import { readRecord } from '@/lib/owner-onboard-server'
+import type { OORecord } from '@/lib/owner-onboard'
+import { homeWhere } from '@/lib/owner-onboard-where'
+import { applyProgress } from '@/lib/onboarding-progress'
+import { recordListings, recordForListings, progressOf, notMigrated } from '@/lib/onboarding-reports'
 import { modelFor } from '@/lib/ai-models'
 import { aiFetch } from '@/lib/ai-usage'
 import { pageRows } from '@/lib/db-page'
@@ -203,7 +209,8 @@ export async function POST(req: NextRequest) {
   }
   // A SALES DECK NEEDS NO SCOPE (2026-10-27): the prospect's property is usually not on our
   // account yet, so that deck is allowed through on a name alone and validates its own input.
-  if (kind !== 'sales' && !listingIds.length && !buildings.length) {
+  // Nor does an onboarding report made from the owner's onboarding page: that says which owner, and checks access itself.
+  if (kind !== 'sales' && !(kind === 'onboarding' && str(body?.ooCode)) && !listingIds.length && !buildings.length) {
     return NextResponse.json({ error: 'listingIds or buildings required' }, { status: 400 })
   }
 
@@ -452,10 +459,23 @@ export async function POST(req: NextRequest) {
   }
 
   if (kind === 'onboarding') {
-    const { listings, scopeLabel: autoLabel } = await resolveScope(listingIds, buildings)
-    const scopeLabel = scopeLabelIn || autoLabel
+    // THE OWNER'S ONBOARDING FEEDS THE REPORT (Jon, 2026-12-29). Made from the onboarding page it says which owner
+    // (ooCode); made here, the units say it, when exactly one onboarding has them all. Either way the maker needs
+    // Owner onboarding access, because the report then carries what is on that page.
+    let oo: OORecord | null = null
+    const ooAccess = await getAccess().then(a => !!a.allowed && atLeast(a.levels['owner-onboarding'], 'edit')).catch(() => false)
+    if (str(body?.ooCode)) {
+      if (!ooAccess) return NextResponse.json({ error: 'You need Owner onboarding access to make a report from an onboarding.' }, { status: 403 })
+      oo = await readRecord(str(body.ooCode))
+      if (!oo || oo.archived) return NextResponse.json({ error: 'That onboarding is not active.' }, { status: 404 })
+    }
+    const askedIds = oo ? recordListings(oo) : listingIds
+    const { listings, scopeLabel: autoLabel } = askedIds.length || buildings.length ? await resolveScope(askedIds, oo ? [] : buildings) : { listings: [], scopeLabel: '' }
     const ids0 = listings.map(l => l.id)
-    if (!ids0.length) return NextResponse.json({ error: 'Pick at least one unit to onboard.' }, { status: 400 })
+    // No listing in Guesty yet is fine from an onboarding: the report has the progress, and no listing slide.
+    if (!ids0.length && !oo) return NextResponse.json({ error: 'Pick at least one unit to onboard.' }, { status: 400 })
+    if (!oo && ooAccess) oo = await recordForListings(ids0).catch(() => null)
+    const scopeLabel = scopeLabelIn || (oo ? homeWhere(oo).subject : '') || autoLabel || 'Your home'
     const db0 = supabaseAdmin()
 
     // The full rows — we need `raw` for the channel links, the description and the photos, which
@@ -605,7 +625,7 @@ export async function POST(req: NextRequest) {
       scopeLabel,
       asOf,
       market,
-      ownerName: str(body?.ownerName) || ownerFullName,
+      ownerName: str(body?.ownerName) || oo?.custom.ownerName || ownerFullName,
       ownerEmail,
       ownerPhone,
       goLive: str(body?.goLive),
@@ -632,13 +652,23 @@ export async function POST(req: NextRequest) {
       }
     } catch { /* blank tiles; the editor's Change chip still works */ }
 
+    // WHERE THEY ARE UP TO: the onboarding's own progress, as a slide (lib/onboarding-progress).
+    let content0: any = content
+    if (oo) {
+      try { content0 = applyProgress(content, await progressOf(oo)) } catch { /* the report's Update progress button reads it again */ }
+      if (!cards.length) content0.omit = Array.from(new Set([...(content0.omit || []), 'listings']))
+    }
+
     const code0 = makeCode()
     const title0 = scopeLabel + ' \u2014 Owner Onboarding \u2014 ' + prettyDate(asOf)
-    const { data: ins0, error: err0 } = await supabaseAdmin().from('owner_reports').insert({
+    const row0 = {
       code: code0, title: title0, scope_label: scopeLabel, listing_ids: ids0,
       period_start: pStart, period_end: pStart, as_of: asOf,
-      theme, status: 'draft', content, created_by: user.email || null,
-    }).select('id, code').limit(1)
+      theme, status: 'draft', content: content0, created_by: user.email || null,
+    }
+    const put0 = (r: any) => supabaseAdmin().from('owner_reports').insert(r).select('id, code').limit(1)
+    let { data: ins0, error: err0 } = await put0(oo ? { ...row0, oo_code: oo.code } : row0)
+    if (err0 && oo && notMigrated(err0.message)) ({ data: ins0, error: err0 } = await put0(row0))   // before migration 260
     if (err0) return NextResponse.json({ error: err0.message }, { status: 500 })
     return NextResponse.json({ ok: true, id: (ins0 || [])[0]?.id, code: code0, aiUsed: false })
   }

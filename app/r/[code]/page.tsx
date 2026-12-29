@@ -22,6 +22,7 @@ const ReportView = nextDynamic(() => import('@/components/ReportView').then(m =>
 const SalesMagazine = nextDynamic(() => import('@/components/SalesMagazine').then(m => m.SalesMagazine))
 const CalcReportPage = nextDynamic(() => import('@/components/CalcReportPage').then(m => m.CalcReportPage))
 import { publicContent } from '@/lib/calc-report'
+import { OnboardingReportBar } from '@/components/OnboardingReports'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,9 +30,11 @@ export async function generateMetadata({ params }: { params: { code: string } })
   const code = String(params.code || '')
   const base = { robots: { index: false, follow: false } }
   if (!/^[0-9a-f]{12,32}$/i.test(code)) return base
-  const { data } = await supabaseAdmin().from('owner_reports').select('title, scope_label, content').eq('code', code).limit(1)
+  const { data } = await supabaseAdmin().from('owner_reports').select('*').eq('code', code).limit(1)
   const rep = (data || [])[0] as any
   if (!rep) return base
+  // a report connected to an owner's onboarding says nothing about itself in a link preview
+  if (rep.oo_code) return { ...base, title: 'Owner onboarding · Stay Hospitality' }
   // A SALES PACKAGE SHARES LIKE A MAGAZINE (Jon, 2026-11-11: "that should be shareable like a link"):
   // pasted into a text or an email, the link shows the building, a line about it and the cover photo.
   const ct: any = rep.content || {}
@@ -57,6 +60,20 @@ export async function generateMetadata({ params }: { params: { code: string } })
   return { ...base, title, description: 'Owner performance review prepared by Stay Hospitality.' }
 }
 
+function InYourPortal() {
+  return (
+    <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: '#F7F5F0', padding: 24, font: '400 15px/1.55 Inter,system-ui,sans-serif', color: '#3A3B40' }}>
+      <div style={{ maxWidth: 440 }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/stay-logo.png" alt="Stay Hospitality" style={{ height: 26, marginBottom: 28 }} />
+        <h1 style={{ fontSize: 28, lineHeight: 1.15, color: '#121316', margin: '0 0 10px', fontWeight: 600 }}>Reports are in your owner portal</h1>
+        <p style={{ margin: '0 0 20px' }}>Sign in to see your onboarding and any report we have shared with you.</p>
+        <a href="/portal" style={{ display: 'inline-flex', alignItems: 'center', height: 48, padding: '0 22px', borderRadius: 99, background: '#14161B', color: '#fff', fontWeight: 600, textDecoration: 'none' }}>Go to my owner portal</a>
+      </div>
+    </main>
+  )
+}
+
 export default async function PublicReportPage({ params, searchParams }: { params: { code: string }; searchParams?: { view?: string } }) {
   const code = String(params.code || '')
   if (!/^[0-9a-f]{12,32}$/i.test(code)) notFound()
@@ -74,6 +91,10 @@ export default async function PublicReportPage({ params, searchParams }: { param
   const supabase = createClient()
   const { data: { user } } = await supabase.auth.getUser()
   const unlocked = hasEditCookie()
+  // AN OWNER'S ONBOARDING REPORT IS READ IN THEIR PORTAL (Jon, 2026-12-29). Once a report is connected to an onboarding
+  // this link is the team's working copy, drafts included, so it opens for the team only. Everyone else is pointed to
+  // the portal, where the owner finds the approved copy after signing in. Reports that are not connected are unchanged.
+  if ((rep as any).oo_code && !user && !unlocked) return <InYourPortal />
   // THE PROJECTION PAGE (lib/calc-report): its own layout. The team edits it in place; everyone else reads it.
   if (String((rep.content as any)?.meta?.kind || '') === 'calc') {
     const team = !!user
@@ -118,6 +139,8 @@ export default async function PublicReportPage({ params, searchParams }: { param
     isReview ? (frozenSplit ? Promise.resolve(ct.buildingSplit || null) : reportBuildingSplit(rep).catch(() => null)) : Promise.resolve(null),
   ])
   const view = <ReportView initial={rep} canEdit={!!user || unlocked} isTeam={!!user} gallery={gallery} listingTable={listingTable} recs={recs} delta={delta} buildingSplit={buildingSplit} today={etToday()} />
+  // The team approves an onboarding report from the report itself (components/OnboardingReports).
+  if (docKind === 'onboarding' && user && (rep as any).oo_code) return <>{view}<OnboardingReportBar code={String((rep as any).oo_code)} id={String(rep.id)} version={String((rep as any).updated_at || '')} /></>
   if (docKind !== 'sales') return view
   // One control for the deck's four presentations, the same one the magazine carries (components/DeckViewSwitch).
   return (

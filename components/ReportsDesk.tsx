@@ -13,6 +13,8 @@ import { SalesCmaEditor } from '@/components/SalesCmaEditor'
 import { LeanHead, Pill, Tag, LeanTabs, LeanList, LeanRow, LeanEmpty, IconBtn, Tip } from '@/components/lean'
 import { NoteSlidesEditor, NoteSlidesPanel } from '@/components/report/NoteSlidesEditor'
 import { cleanNoteSlides, type NoteSlide } from '@/lib/report-notes'
+import { reportState } from '@/lib/onboarding-progress'
+import { reportTag } from './OnboardingReports'
 
 type StatementPick = {
   id: string; ownerId: string; ownerName: string; month: string; label: string
@@ -27,6 +29,8 @@ type ReportRow = {
   created_by?: string | null
   /** Share-link sessions by people who are NOT signed in — i.e. the owner, not the team. */
   views?: number; last_viewed?: string | null
+  /** The owner onboarding it is connected to, and where its approval stands (lib/onboarding-progress). */
+  oo_code?: string | null; approval?: string | null; approved_at?: string | null
 }
 
 type DocKind = 'review' | 'projection' | 'onboarding' | 'sales'
@@ -500,7 +504,8 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
   // SHARE IN ONE TAP. On a phone this opens the system share sheet (Messages, Mail, WhatsApp);
   // on a desktop it copies the owner link. Either way the row confirms it for a moment.
   async function share(r: ReportRow) {
-    const url = window.location.origin + '/r/' + r.code
+    // a report connected to an onboarding is read in the owner's portal; its own link opens for the team only
+    const url = window.location.origin + (r.oo_code ? '/join/' + r.oo_code + '?tab=reports' : '/r/' + r.code)
     const flash = () => { setCopiedId(r.id); window.setTimeout(() => setCopiedId(c => (c === r.id ? '' : c)), 1800) }
     const nav: any = navigator
     const phone = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
@@ -1114,6 +1119,7 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
             const rk = kindOfRow(r)
             const k = KIND_TAG[rk]
             const sent = String(r.status) === 'sent'
+            const appr = r.oo_code ? reportTag(reportState(r)) : null
             const asOf = String(r.as_of || '').slice(0, 10)
             const pEnd = String(r.period_end || '').slice(0, 10)
             // A review cut while its period was still running is a snapshot of a moving number.
@@ -1136,19 +1142,21 @@ export function ReportsDesk({ scope = 'owners' }: { scope?: 'owners' | 'sales' }
                       as of {fmtDay(asOf, asOf.slice(0, 4) !== today.slice(0, 4))}
                     </Tag>
                   )}
-                  <Tag tone={sent ? 'brand' : 'slate'} title={sent ? 'Marked as sent to the owner' : 'Not marked as sent yet'}>{sent ? 'Sent' : 'Draft'}</Tag>
+                  {appr
+                    ? <Tag tone={appr.text.startsWith('In portal') ? 'emerald' : appr.text === 'Draft' ? 'slate' : 'amber'} title="Connected to an owner onboarding: the owner sees it in their portal once Jon approves it">{appr.text}</Tag>
+                    : <Tag tone={sent ? 'brand' : 'slate'} title={sent ? 'Marked as sent to the owner' : 'Not marked as sent yet'}>{sent ? 'Sent' : 'Draft'}</Tag>}
                   {r.views
                     ? <Tag tone="emerald" title={'Opened from the share link ' + r.views + ' time' + (r.views === 1 ? '' : 's') + ' by someone not signed in to Lighthouse. Slide-by-slide detail is in the report’s Views panel.'}>Opened {r.views}×{r.last_viewed ? ' · ' + ago(r.last_viewed, today) : ''}</Tag>
-                    : sent ? <Tag tone="amber" title="Sent, but nobody has opened the share link yet">Not opened</Tag> : null}
+                    : sent && !appr ? <Tag tone="amber" title="Sent, but nobody has opened the share link yet">Not opened</Tag> : null}
                 </>}
                 actions={<>
-                  <IconBtn title={copied ? 'Owner link ready' : 'Share the owner link'} tone={copied ? 'ok' : 'brand'} onClick={() => share(r)}>
+                  <IconBtn title={copied ? 'Owner link ready' : appr ? 'Share the owner’s portal link' : 'Share the owner link'} tone={copied ? 'ok' : 'brand'} onClick={() => share(r)}>
                     {copied ? <Check size={14} /> : <Share2 size={14} />}
                   </IconBtn>
-                  <IconBtn title={sent ? 'Marked sent — tap to set back to draft' : 'Mark as sent to the owner'} tone={sent ? 'ok' : undefined} disabled={busy}
+                  {appr ? null : <IconBtn title={sent ? 'Marked sent — tap to set back to draft' : 'Mark as sent to the owner'} tone={sent ? 'ok' : undefined} disabled={busy}
                     onClick={() => setStatus(r, sent ? 'draft' : 'sent')}>
                     <Send size={14} />
-                  </IconBtn>
+                  </IconBtn>}
                   {rk === 'review' && (
                     <button type="button" onClick={() => setNotesFor(notesFor && notesFor.id === r.id ? null : r)} title="Plain-text slides for the owner after the snapshot: Highlights, What we fixed, Plan for the season…"
                       className={'shrink-0 inline-flex items-center gap-1 rounded-lg border px-2 h-8 text-[12px] font-semibold ' + (notesFor && notesFor.id === r.id ? 'border-ink bg-ink text-white' : 'border-line bg-white text-ink hover:bg-app')}>
