@@ -57,7 +57,10 @@ export async function runOwnerPortalAuto(opts: { dry?: boolean; by?: string } = 
       if (!r || r.archived) continue
       records.push({
         code: r.code, ownerName: str(r.custom.ownerName), ownerEmail: str(r.custom.ownerEmail), ownerPhone: str(r.custom.ownerPhone), property: str(r.attach.property),
-        homes: unitsOf(r).map(h => ({ address: str(h.address), unit: str(h.unit), entity: h.entity })),
+        // A record whose owner hasn't filled in the home yet still counts by its attached listing (Salato 306, 12-29).
+        homes: unitsOf(r).length
+          ? unitsOf(r).map((h, i) => ({ address: str(h.address), unit: str(h.unit), entity: h.entity, listingId: str(h.listingId || (i === 0 ? r.attach?.listingId : '')) }))
+          : str(r.attach?.listingId) ? [{ address: '', unit: '', listingId: str(r.attach.listingId) }] : [],
         entities: (r.entities || []).map(e => ({ id: e.id, name: str(e.name), guestyEmail: str(e.guestyEmail) })),
       })
     }
