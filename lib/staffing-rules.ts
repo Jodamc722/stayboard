@@ -57,6 +57,8 @@ export function deriveStaffing(o: {
     if (a.market) { const m = markets.get(k) || {}; m[a.market] = (m[a.market] || 0) + 1; markets.set(k, m) }
     if (a.kind === 'departures') deps.set(k, (deps.get(k) || 0) + 1)
   }
+  const lastAssign = new Map<string, string>()
+  for (const a of o.assignments) { const k = keyOf(a.name), d = day(a.date); if (k && d && (!lastAssign.has(k) || d > lastAssign.get(k)!)) lastAssign.set(k, d) }
   const first = new Map<string, string>(), last = new Map<string, string>(), cardRole = new Map<string, string>()
   for (const c of o.cards) {
     const k = keyOf(c.name), d = day(c.date); if (!k || !d) continue
@@ -73,8 +75,21 @@ export function deriveStaffing(o: {
   }
   const find = <T extends { name: string }>(list: T[], k: string) => list.find(x => x.name === k) || list.find(x => o.same(x.name, k))
   const stale = addDays(o.today, -14)
+  const firstName = (n: string) => String(n || '').trim().split(/\s+/)[0].toLowerCase()
+  // DUPLICATE STAFF ROWS (Dana 12-29: Shaany). A person can have an old, inactive staff row under a former spelling that
+  // Breezeway still uses ("shaany espinoza") next to their active row ("Shaany Christian"). When the inactive match is
+  // still being assigned work (a Breezeway task or a planned shift in the last 14 days) and exactly ONE active staff row
+  // shares the first name, the active row is the person: its role counts and the old row no longer marks them gone.
+  const staffOf = (k: string): StStaff | undefined => {
+    const st = find(o.staff, k)
+    if (!st || st.active !== false) return st
+    const working = (lastAssign.get(k) || '') >= stale || planned.has(k)
+    if (!working) return st
+    const alt = o.staff.filter(x => x !== st && x.active !== false && firstName(x.name) === firstName(k))
+    return alt.length === 1 ? alt[0] : st
+  }
   return people.map(k => {
-    const st = find(o.staff, k), em = find(o.employees, k)
+    const st = staffOf(k), em = find(o.employees, k)
     const salaried = o.salaried.some(s => s === k || o.same(s, k))
     const m = markets.get(k) || {}
     const homeMarket = Object.entries(m).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || ''

@@ -104,7 +104,7 @@ export function OpsV3() {
       {tab === 'today' && <OpsDeskToday day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />}
       {tab === 'week' && <div className="flex flex-col gap-4"><RoutinesWeek api={sc.api} date={date} onStaged={onStaged} /><h2 className="text-[14px] font-semibold" style={{ color: SLATE }}>This week by cleaner</h2>{perDesk(d => <OnePageSchedule key={d} market={d} onStaged={onStaged} />)}</div>}
       {tab === 'maintenance' && <div className="flex flex-col gap-4"><Maintenance day={day} api={sc.api} desks={sc.desk} date={date} onStaged={onStaged} />{perDesk(d => <DeskUpkeep key={d} market={d} />)}</div>}
-      {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
+      {tab === 'kpis' && <Dashboard key={sc.api} api={sc.api} date={date} onTab={t => setTab(t === 'today' ? 'today' : t === 'team' ? 'team' : t === 'inspections' ? 'inspections' : t === 'newprops' ? 'newprops' : 'schedule')} />}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
@@ -191,13 +191,17 @@ function Maintenance({ day, api, desks, date, onStaged }: { day: ReturnType<type
 // ready by check-in, hours per turn against KPI, inspections, departures to assign, the team, maintenance billed vs
 // clocked); the second column can switch to the last full KPI week. Eric's DRR scorecard keeps its own window below.
 const DASH_MARKET: Record<string, string> = { All: 'All', Miami: 'Miami', Broward: 'Broward', North: 'NorthAll', PalmBeach: 'North' }
-function Dashboard({ api, onTab }: { api: string; onTab: (t: string) => void }) {
+// THE DESK DATE DRIVES THE KPI TAB (Dana 12-29: it always showed today and Eric's window whatever day was picked). The day
+// column is the picked day and the KPI weeks are the picked day's week and the one before. Eric's scorecard keeps its own
+// window (Jon 12-29 17:04Z: KPIs come from Eric's app), and says so when the picked day is outside it.
+function Dashboard({ api, date, onTab }: { api: string; date: string; onTab: (t: string) => void }) {
   const [second, setSecond] = useState<'week' | 'lastweek'>('week')
-  const today = todayET()
+  const realToday = todayET()
+  const today = date || realToday
   const md = (ymd: string, wd = false) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { ...(wd ? { weekday: 'short' as const } : {}), month: 'short', day: 'numeric' })
   const wk = kpiWeek(today), prev = kpiWeek(new Date(Date.parse(wk.from + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10))
   const dm = DASH_MARKET[api] || 'All'
-  const weekTitle = second === 'week' ? `KPI week · ${md(wk.from, true)} – ${md(wk.to, true)}${today < wk.to ? ' (so far)' : ''}` : `Last KPI week · ${md(prev.from, true)} – ${md(prev.to, true)}`
+  const weekTitle = second === 'week' ? `KPI week · ${md(wk.from, true)} – ${md(wk.to, true)}${realToday < wk.to ? ' (so far)' : ''}` : `Last KPI week · ${md(prev.from, true)} – ${md(prev.to, true)}`
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -207,17 +211,17 @@ function Dashboard({ api, onTab }: { api: string; onTab: (t: string) => void }) 
         </div>
       </div>
       <div className="flex flex-col gap-6 xl:flex-row xl:items-start">
-        <DashColumn key={'t' + dm} title={`Today · ${md(today, true)}`} market={dm} preset="today" from="" to="" onTab={onTab} compact noDrr />
-        <DashColumn key={second + dm} title={weekTitle} market={dm} preset={second} from="" to="" onTab={onTab} compact noDrr />
+        <DashColumn key={'t' + dm + today} title={`${today === realToday ? 'Today' : 'Day'} · ${md(today, true)}`} market={dm} preset={today === realToday ? 'today' : 'custom'} from={today} to={today} onTab={onTab} compact noDrr />
+        <DashColumn key={second + dm + today} title={weekTitle} market={dm} preset={today === realToday ? second : 'custom'} from={second === 'week' ? wk.from : prev.from} to={second === 'week' ? wk.to : prev.to} onTab={onTab} compact noDrr />
       </div>
       <details className="rounded-2xl border border-line bg-white p-4">
         <summary className="cursor-pointer text-[14px] font-bold text-ink">Eric&apos;s KPI scorecard <span className="font-normal" style={{ color: SLATE }}>· its own date window, from the DRR</span></summary>
-        <div className="mt-3"><EricScorecard api={api} /></div>
+        <div className="mt-3"><EricScorecard api={api} date={today} /></div>
       </details>
     </div>
   )
 }
-function EricScorecard({ api }: { api: string }) {
+function EricScorecard({ api, date }: { api: string; date: string }) {
   const [d, setD] = useState<{ tiles: V3Tile[]; people: V3Person[]; source: { from: string | null; to: string | null; syncedAt: string | null; staffing: boolean } | null } | null | false>(null)
   useEffect(() => { getJson('/api/ops-v3/kpi?market=' + api).then(j => setD(j && j.ok ? j : false)) }, [api])
   if (d === false) return <Box><p className="text-[13px] text-slate-600">Could not read Eric&apos;s KPI feed.</p></Box>
@@ -227,6 +231,7 @@ function EricScorecard({ api }: { api: string }) {
   const v = (n: number | null, suf = '') => (n == null ? '—' : n + suf)
   return (
     <div className="flex flex-col gap-4">
+      {d.source.from && d.source.to && (date < d.source.from || date > d.source.to) ? <p className="rounded-lg border border-line bg-white px-3 py-2 text-[12.5px] font-semibold" style={{ color: NAVY }}>Eric&apos;s scorecard covers {f(d.source.from)} – {f(d.source.to)}, so it doesn&apos;t include {f(date)}. The day and week columns above follow the date you picked.</p> : null}
       <p className="text-[12.5px]" style={{ color: SLATE }}>Eric&apos;s KPI scorecard · {f(d.source.from)} – {f(d.source.to)}{d.source.syncedAt ? ` · synced ${new Date(d.source.syncedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}{d.source.staffing ? '' : ' · staffing not read, everyone counted'}</p>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
         {d.tiles.map(t => (
