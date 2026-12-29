@@ -14,7 +14,7 @@ import { loadContacts } from '@/lib/contacts-load'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
-/** "kamilla.p@gmail.co" → "k…@gmail.co" */
+/** "pat.k@example.test" → "p…@example.test" */
 const maskEmail = (e: string) => { const [u, d] = e.split('@'); return (u ? u[0] : '') + '…@' + (d || '') }
 
 async function run(req: NextRequest) {
