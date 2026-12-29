@@ -42,6 +42,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { MessageSquare, ExternalLink, AlertTriangle, RefreshCw, Download, Plus, Check, Trash2, Send, Search } from 'lucide-react'
 import { openAddTask } from './AddTaskSheet'
 import CleanerPicker, { sameRosterPerson, type Person } from './CleanerPicker'
+import { unitLabel as segUnitLabel } from '@/lib/segments'
 import CommentThread from './CommentThread'
 
 type Row = {
@@ -89,7 +90,8 @@ function tint(v: string): string {
   let h = 0; for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0
   const cls = PALETTE[h % PALETTE.length]; tintCache.set(k, cls); return cls
 }
-const marketBar = (m: string) => /miami/i.test(m) ? 'border-sky-400' : /broward/i.test(m) ? 'border-violet-400' : /north/i.test(m) ? 'border-emerald-400' : 'border-neutral-300'
+// One brand bar for every market (Mia 12-29: Broward read as a different build in lilac).
+const marketBar = (_m: string) => 'border-[#0A175F]'
 // What the unit's calendar says about a day, in the words somebody scheduling needs to hear.
 const CAL_TONE: Record<string, string> = {
   vacant: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -105,7 +107,8 @@ const CAL_SAYS: Record<string, string> = {
   turn: 'that day is already a turn \u2014 a checkout and a check-in',
   occupied: 'a GUEST IS IN THE UNIT all that day',
 }
-const money = (n: number | null) => n == null ? '' : '$' + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+// Whole dollars on screen (Mia 12-29): $1,650, not $1,650.00. The CSV export keeps its own figures.
+const money = (n: number | null) => n == null ? '' : '$' + Math.round(n).toLocaleString('en-US')
 const prettyDate = (iso: string) => iso ? new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
 /** "2026-10-03 16:00" → "10/3/2026 16:00", the sheet's own format. */
 function cell(dt: string | null): string {
@@ -131,6 +134,12 @@ const statusTone = (v: string) => {
   return 'bg-white text-muted border-line'
 }
 const isOn = (v: string) => /work|on\s*call/i.test(String(v || ''))
+/** The unit as people say it (Mia 12-29): "17 West 410", "Arya 1012 · 2", "Pompano 906 · 8". No bedroom or type
+ *  suffix; the Guesty nickname stays on hover. */
+export function opsUnit(v: string): string {
+  const n = segUnitLabel(v, '') || String(v || '')
+  return n.replace(/\s+-\s+(\d+\s*(br|bd|b)\b.*|studio.*|stu\b.*|suite.*|full\b.*|\d+\s*bed.*)$/i, '').replace(/(\d)\/(\d{1,2})\b/, '$1 · $2').trim()
+}
 /** Short type words that fit the column (ops desk 12-29): full wording stays on hover. */
 export function shortType(v: string): string {
   const s = String(v || '').toLowerCase()
@@ -164,12 +173,12 @@ const COLS: { k: string; label: string; w: number; align?: string; full?: string
   { k: 'person', label: 'Team', w: 100, full: 'HK TEAM — who it is on; click to assign' },
   { k: 'hub', label: 'Hub', w: 92 },
   { k: 'taskType', label: 'Type', w: 108, full: 'What kind of work — checkout, inspection, PM, glitch, log line\u2026' },
-  { k: 'activity', label: 'Activities', w: 160, full: 'The task line, as Breezeway words it' },
-  { k: 'listing', label: 'Listing', w: 130 },
-  { k: 'beds', label: 'BR', w: 32, align: 'text-center', full: 'Bedrooms \u2014 how big the clean is' },
+  { k: 'activity', label: 'Activities', w: 130, full: 'The task line, as Breezeway words it' },
+  { k: 'listing', label: 'Listing', w: 128 },
+  { k: 'beds', label: 'BR', w: 28, align: 'text-center', full: 'Bedrooms \u2014 how big the clean is' },
   { k: 'reservation', label: 'Reservation', w: 118, full: 'RESERVATION NAME' },
-  { k: 'checkIn', label: 'In', w: 78, align: 'text-center', full: 'CHECK-IN DATE' },
-  { k: 'checkOut', label: 'Out', w: 78, align: 'text-center', full: 'CHECK-OUT DATE' },
+  { k: 'checkIn', label: 'In', w: 52, align: 'text-center', full: 'CHECK-IN DATE' },
+  { k: 'checkOut', label: 'Out', w: 52, align: 'text-center', full: 'CHECK-OUT DATE' },
   { k: 'notes', label: 'Notes', w: 110, full: 'Same-day turn, long stay, moved, guest in-house \u2014 the scheduler\u2019s own notes' },
   { k: 'nights', label: 'Nts', w: 38, align: 'text-center', full: 'NO. OF NIGHTS' },
   { k: 'fee', label: 'Cleaning', w: 70, align: 'text-right', full: 'Cleaning revenue on the checkout \u2014 the guest\u2019s fee, or the listing\u2019s where the channel bundled it (est.)' },
@@ -474,7 +483,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
           onKeyDown={e => { if (e.key === 'Enter' && dirty) renameTask(r, v) }}
           className="flex-1 min-w-[260px] border border-line rounded-md px-2 py-1 text-[11px] bg-white" />
         <button onClick={() => renameTask(r, v)} disabled={!dirty || !!busy[r.key]}
-          className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (dirty && !busy[r.key] ? 'bg-neutral-900 text-white hover:bg-neutral-800' : 'bg-neutral-100 text-neutral-400')}>
+          className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (dirty && !busy[r.key] ? 'bg-[#0A175F] text-white hover:bg-[#08124a]' : 'bg-neutral-100 text-neutral-400')}>
           Save
         </button>
         {dirty ? <span className="text-[10.5px] text-muted">The crew reads this line in the field app.</span> : null}
@@ -531,7 +540,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
           <input type="date" value={to} onChange={e => setTo(e.target.value)}
             className="border border-line rounded-md px-2 py-1 text-[11px] bg-white" />
           <button onClick={go} disabled={!!busy[r.key]}
-            className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (busy[r.key] ? 'bg-neutral-200 text-neutral-500' : 'bg-neutral-900 text-white hover:bg-neutral-800')}>
+            className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (busy[r.key] ? 'bg-neutral-200 text-neutral-500' : 'bg-[#0A175F] text-white hover:bg-[#08124a]')}>
             {busy[r.key] ? 'Moving\u2026' : 'Move'}
           </button>
           {pick ? (
@@ -549,7 +558,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
             {cal.map(d => (
               <button key={d.date} onClick={() => setTo(d.date)} title={(CAL_SAYS[d.status] || d.status) + (d.guest ? ' \u2014 ' + d.guest : '')}
                 className={'text-[10px] font-semibold px-1.5 py-1 rounded-md border tabular-nums ' + (CAL_TONE[d.status] || 'border-line text-muted')
-                  + (d.date === to ? ' ring-2 ring-offset-1 ring-neutral-900' : '')}>
+                  + (d.date === to ? ' ring-2 ring-offset-1 ring-[#0A175F]' : '')}>
                 {d.date.slice(5)}
               </button>
             ))}
@@ -641,7 +650,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
               cell is what people retype all morning, so here it is the thing you click. */}
           <div className={b ? 'opacity-50 pointer-events-none' : ''}>
             <CleanerPicker people={crew} scheduled={scheduledToday} value={null} existing={person ? shortName(person) : ''}
-              onChange={p => assign(r, p)} placeholder="—" disabled={r.kind === 'clean' && !r.taskId && !r.glitchId} />
+              onChange={p => assign(r, p)} placeholder="Assign" disabled={r.kind === 'clean' && !r.taskId && !r.glitchId} />
           </div>
         </td>
         <td className={TD + ' p-[3px]'}>{r.hub && r.hub !== '\u2014' ? pill(r.hub, '', shortHub(r.hub)) : null}</td>
@@ -649,10 +658,10 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
             to see what sort of day somebody is having; the line beside it is Breezeway's own
             wording, plain text, because a 90-character tag is not a tag. */}
         <td className={TD + ' p-[3px]'}>{r.kind === 'log'
-          ? <span className="block text-center text-[10.5px] font-semibold rounded-full border px-2 py-[2px] bg-neutral-900 text-white border-neutral-900" title="A line written on the log — Lighthouse only, not a Breezeway task">Log</span>
+          ? <span className="block text-center text-[10.5px] font-semibold rounded-full border px-2 py-[2px] bg-[#0A175F] text-white border-[#0A175F]" title="A line written on the log — Lighthouse only, not a Breezeway task">Log</span>
           : pill(r.taskType || 'Task', '', shortType(r.taskType || 'Task'))}</td>
         <td className={TD + ' truncate ' + (r.status === 'done' && r.kind === 'log' ? 'text-muted line-through' : 'text-ink/85')} title={r.activity + (r.entryNote ? ' \u2014 ' + r.entryNote : '')}>{r.activity}</td>
-        <td className={TD + ' text-center font-semibold text-ink truncate'} title={r.listing}>{r.listing}</td>
+        <td className={TD + ' text-center font-semibold text-ink truncate'} title={r.listing}>{opsUnit(r.listing)}</td>
         <td className={TD + ' text-center tabular-nums text-ink/70'} title={r.beds == null ? '' : r.beds === 0 ? 'Studio' : r.beds + ' bedroom' + (r.beds === 1 ? '' : 's')}>
           {r.beds == null ? '' : r.beds === 0 ? 'S' : r.beds}
         </td>
@@ -671,7 +680,10 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
           {(r.notes || []).length ? (
             <span className="inline-flex items-center gap-1">
               {(r.notes || []).slice(0, 2).map((n, i) => (
-                <span key={i} className={'text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full border whitespace-nowrap ' + noteTone(n.tone)}>{n.label}</span>
+                n.label === 'Same-day turn' && person
+                  // RED RULE (Mia 12-29): a turn is red only at risk (nobody on it). Covered, it is a navy dot.
+                  ? <span key={i} className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#0A175F] whitespace-nowrap"><span className="h-1.5 w-1.5 rounded-full bg-[#0A175F]" />Same-day turn</span>
+                  : <span key={i} className={'text-[9.5px] font-semibold px-1.5 py-0.5 rounded-full border whitespace-nowrap ' + noteTone(n.tone)}>{n.label}</span>
               ))}
               {(r.notes || []).length > 2 ? <span className="text-[9.5px] text-muted">+{(r.notes || []).length - 2}</span> : null}
             </span>
@@ -835,7 +847,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
           {totals.fee ? <span className="text-[#0A175F] font-semibold tabular-nums">{money(totals.fee)} cleaning</span> : null}
           {totals.hrs ? <span className="text-muted tabular-nums">{totals.hrs.toFixed(2).replace(/\.?0+$/, '')} h</span> : null}
           <button onClick={() => setAddFor(a => a ? null : { key: '', person: '', dept: team === 'all' ? 'housekeeping' : team })}
-            className={'ml-auto text-[12px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 ' + (addFor ? 'bg-neutral-100 text-ink' : 'bg-neutral-900 text-white hover:bg-neutral-800')}>
+            className={'ml-auto text-[12px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 ' + (addFor ? 'bg-neutral-100 text-ink' : 'bg-[#0A175F] text-white hover:bg-[#08124a]')}>
             <Plus size={13} /> Add task
           </button>
         </div>
@@ -845,13 +857,13 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
             <div className="inline-flex items-center gap-0.5 border border-line rounded-lg p-0.5 bg-white">
               {([['', 'All markets'] as const] as [string, string][]).concat(markets.map(m => [m, m] as [string, string])).map(([v, l]) => (
                 <button key={v || 'all'} onClick={() => setMarket(v)}
-                  className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (market === v ? 'bg-neutral-900 text-white' : 'text-neutral-600 hover:bg-neutral-100')}>{l}</button>
+                  className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (market === v ? 'bg-[#0A175F] text-white' : 'text-neutral-600 hover:bg-neutral-100')}>{l}</button>
               ))}
             </div>
           )}
           <div className="inline-flex items-center gap-0.5 border border-line rounded-lg p-0.5 bg-white">
             {([['dept', 'By department'], ['person', 'By team member']] as const).map(([v, l]) => (
-              <button key={v} onClick={() => setView(v)} className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (view === v ? 'bg-neutral-900 text-white' : 'text-neutral-600 hover:bg-neutral-100')}>{l}</button>
+              <button key={v} onClick={() => setView(v)} className={'text-[11px] font-semibold px-2 py-1 rounded-md ' + (view === v ? 'bg-[#0A175F] text-white' : 'text-neutral-600 hover:bg-neutral-100')}>{l}</button>
             ))}
           </div>
           <div className="ml-auto flex items-center gap-3">
@@ -1108,7 +1120,7 @@ function AddBar({ date, units, crew, scheduled, seedPerson, seedDept, onClose, o
           <input type="checkbox" checked={toBz} onChange={e => setToBz(e.target.checked)} /> Create in Breezeway
         </label>
         <button onClick={add} disabled={busy || !!missing} title={missing || undefined}
-          className="text-[12px] font-bold px-3 py-1.5 rounded-lg bg-neutral-900 text-white disabled:opacity-40 inline-flex items-center gap-1">
+          className="text-[12px] font-bold px-3 py-1.5 rounded-lg bg-[#0A175F] text-white disabled:opacity-40 inline-flex items-center gap-1">
           <Plus size={12} /> {busy ? 'Adding…' : toBz ? 'Create task' : 'Add to log'}
         </button>
         <button onClick={() => openAddTask({ unit: unit?.name || unitText || undefined, listingId: unit?.id, title: title.trim() || undefined, date, assigneeName: who?.name, dept: bzDept(dept), desc: note.trim() || undefined })}
