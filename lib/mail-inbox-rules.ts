@@ -20,6 +20,7 @@ export function folderQuery(folder: string, q: string): string {
   // 'needs' is the GM desk's own list (lib/mail-inbox); a search from it searches all mail.
   const base: Record<string, string> = {
     needs: '',
+    needs_older: '',
     inbox: 'in:inbox -category:promotions -category:social -category:forums',
     starred: 'is:starred',
     snoozed: 'in:snoozed',

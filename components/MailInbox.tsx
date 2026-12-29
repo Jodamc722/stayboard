@@ -37,6 +37,7 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
   const [q, setQ] = useState(''), [typed, setTyped] = useState('')
   const [items, setItems] = useState<MailListItem[]>([])
   const [next, setNext] = useState<string | null>(null)
+  const [olderN, setOlderN] = useState(0)
   const [loading, setLoading] = useState(false), [more, setMore] = useState(false)
   const [err, setErr] = useState('')
   const [open, setOpen] = useState<string | null>(null)
@@ -59,7 +60,7 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
       const j = await r.json().catch(() => null)
       if (my !== seq.current) return
       if (!r.ok || !j?.ok) { setErr(j?.error || 'Could not read your mail just now.'); if (!page) setItems([]); return }
-      setItems(x => (page ? [...x, ...j.items] : j.items)); setNext(j.next || null)
+      setItems(x => (page ? [...x, ...j.items] : j.items)); setNext(j.next || null); if (!page) setOlderN(Number(j.older) || 0)
     } catch { if (my === seq.current) setErr('Could not reach Lighthouse. Check your connection.') }
     finally { if (my === seq.current) { setLoading(false); setMore(false) } }
   }, [base, folder, q])
@@ -78,18 +79,18 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
   }, [open, mailbox])
 
   const pick = (f: string) => { setFolder(f); setQ(''); setTyped(''); setOpen(null) }
-  const label = q ? `Search: ${q}` : folders.find(f => f.key === folder)?.label || 'Inbox'
+  const label = q ? `Search: ${q}` : folder === 'needs_older' ? 'Older, still open' : folders.find(f => f.key === folder)?.label || 'Inbox'
 
   return (
     <div className="flex flex-col gap-2">
       {/* Phone: folder chips across the top. */}
       <div className={'flex gap-1.5 overflow-x-auto pb-1 md:hidden ' + (open ? 'hidden' : '')} role="group" aria-label="Folders">
-        {folders.map(f => <button key={f.key} onClick={() => pick(f.key)} aria-pressed={!q && folder === f.key} className={'shrink-0 h-9 rounded-full px-3.5 text-[13.5px] font-semibold border ' + (!q && folder === f.key ? 'text-white border-transparent' : 'bg-white border-line text-slate-700')} style={!q && folder === f.key ? { background: NAVY } : undefined}>{f.label}</button>)}
+        {folders.map(f => <button key={f.key} onClick={() => pick(f.key)} aria-pressed={!q && (folder === f.key || (f.key === 'needs' && folder === 'needs_older'))} className={'shrink-0 h-9 rounded-full px-3.5 text-[13.5px] font-semibold border ' + (!q && (folder === f.key || (f.key === 'needs' && folder === 'needs_older')) ? 'text-white border-transparent' : 'bg-white border-line text-slate-700')} style={!q && (folder === f.key || (f.key === 'needs' && folder === 'needs_older')) ? { background: NAVY } : undefined}>{f.label}</button>)}
       </div>
       <div className="grid grid-cols-1 md:grid-cols-[136px_minmax(300px,380px)_1fr] rounded-2xl border border-line bg-white overflow-hidden md:h-[calc(100vh-220px)] md:min-h-[520px]">
         {/* FOLDERS (desktop) */}
         <aside className="hidden md:flex flex-col gap-0.5 p-3 bg-[#F6F2EA] border-r border-line">
-          {folders.map(f => <button key={f.key} onClick={() => pick(f.key)} aria-current={!q && folder === f.key ? 'true' : undefined} className={'text-left rounded-lg px-3 py-2 text-[14px] ' + (!q && folder === f.key ? 'bg-[#E9E1D3] font-bold text-ink' : 'font-medium text-slate-700 hover:bg-white/60')}>{f.label}</button>)}
+          {folders.map(f => <button key={f.key} onClick={() => pick(f.key)} aria-current={!q && (folder === f.key || (f.key === 'needs' && folder === 'needs_older')) ? 'true' : undefined} className={'text-left rounded-lg px-3 py-2 text-[14px] ' + (!q && (folder === f.key || (f.key === 'needs' && folder === 'needs_older')) ? 'bg-[#E9E1D3] font-bold text-ink' : 'font-medium text-slate-700 hover:bg-white/60')}>{f.label}</button>)}
           <p className="mt-auto px-2 pt-3 text-[12px] leading-snug text-slate-500">{mailbox}<br />{note || 'Only you can see this inbox.'}</p>
         </aside>
         {/* LIST */}
@@ -102,7 +103,7 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
             </label>
             <button type="button" aria-label="Refresh" onClick={() => load(null)} className="h-10 w-10 grid place-items-center rounded-full border border-line text-slate-600 hover:text-ink"><RefreshCw size={15} /></button>
           </form>
-          {q ? <div className="px-4 pt-2 pb-1 text-[13px] font-semibold text-slate-600 truncate">{label}</div> : null}
+          {q || folder === 'needs_older' ? <div className="px-4 pt-2 pb-1 text-[13px] font-semibold text-slate-600 truncate">{label}</div> : null}
           <div className="flex-1 min-h-0 overflow-y-auto">
             {loading ? <p className="flex items-center gap-2 px-4 py-6 text-[14px] text-slate-500"><Loader2 size={15} className="animate-spin" /> Reading your mail…</p>
               : err ? <p className="m-3 rounded-xl border border-line bg-[#F6F2EA] px-3 py-3 text-[14px] text-ink">{err}</p>
@@ -124,6 +125,8 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
                   </button>
                 </li>))}
               </ul>}
+            {folder === 'needs' && !q && !next && !loading && !err && olderN ? <div className="py-3 text-center"><button onClick={() => { setOpen(null); setFolder('needs_older') }} className="text-[14px] font-semibold text-[#0A175F] hover:underline">Older, still open ({olderN})</button></div> : null}
+            {folder === 'needs_older' && !q ? <div className="py-2 text-center"><button onClick={() => { setOpen(null); setFolder('needs') }} className="text-[13px] text-slate-500 hover:underline">Back to Needs you</button></div> : null}
             {next && !loading && !err ? <div className="py-3 text-center"><button onClick={() => load(next)} disabled={more} className="text-[14px] font-semibold text-[#0A175F] hover:underline">{more ? 'Loading…' : 'Show more'}</button></div> : null}
           </div>
         </section>

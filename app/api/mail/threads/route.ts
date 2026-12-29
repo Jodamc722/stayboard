@@ -11,5 +11,5 @@ export async function GET(req: NextRequest) {
   if (!gate.ok) return gate.res
   const r = await listThreads(gate.mailbox, String(sp.get('folder') || 'inbox'), String(sp.get('q') || ''), sp.get('page'))
   if (!r.ok) return NextResponse.json({ ok: false, error: r.error }, { status: r.status === 401 || r.status === 403 ? 409 : 502 })
-  return NextResponse.json({ ok: true, mailbox: gate.mailbox, items: r.items, next: r.next, estimate: r.estimate }, { headers: { 'Cache-Control': 'no-store' } })
+  return NextResponse.json({ ok: true, mailbox: gate.mailbox, items: r.items, next: r.next, estimate: r.estimate, older: r.older || 0 }, { headers: { 'Cache-Control': 'no-store' } })
 }

@@ -4,7 +4,7 @@
 import 'server-only'
 import { accessTokenFor, forgetToken } from './gmail-send'
 import { listDesk } from './gm-desk'
-import { deskView, isArchivedRow } from './gm-desk-rules'
+import { deskView, isArchivedRow, isOlderOpen } from './gm-desk-rules'
 import { getGoogleReadGrant } from './google-read'
 import { folderQuery, listItem, readMessage, isGmailId, isPartId, type MailListItem, type MailMessage } from './mail-inbox-rules'
 
@@ -26,24 +26,27 @@ async function g(mailbox: string, path: string): Promise<{ ok: true; data: any }
 
 const why = (status: number) => (status === 401 || status === 403 ? RECONNECT : status === 404 ? 'That email is no longer there.' : status === 429 ? 'Gmail asked us to slow down. Try again in a moment.' : 'Gmail could not be read just now.')
 
-type ListOut = { ok: true; items: MailListItem[]; next: string | null; estimate: number } | { ok: false; error: string; status: number }
+type ListOut = { ok: true; items: MailListItem[]; next: string | null; estimate: number; older?: number } | { ok: false; error: string; status: number }
 
 /** NEEDS YOU (GM desk thread 12-29): exactly the emails the desk itself shows under For you, in the desk's order, as
  *  their Gmail threads. Same trim as the desk (lib/gm-desk-rules deskView): threads Jon wrote last with the next move on
  *  someone else, past-due rows with nothing to do, closed and filed mail and private rows all stay out. Archived-in-Gmail
  *  rows go last, as on the desk. Only for the mailbox the desk reads. Read only. */
-async function needsYou(mailbox: string, pageToken: string | null): Promise<ListOut> {
+async function needsYou(mailbox: string, pageToken: string | null, wantOlder = false): Promise<ListOut> {
   const grant = await getGoogleReadGrant().catch(() => null)
   if (!grant?.email || grant.email.toLowerCase() !== mailbox) return { ok: true, items: [], next: null, estimate: 0 }
   let rows: Awaited<ReturnType<typeof listDesk>>
   try { rows = await listDesk() } catch { return { ok: false, error: 'The desk list could not be read just now.', status: 502 } }
   const now = new Date()
   const mine = rows.filter(it => it.kind === 'email' && it.status === 'open' && it.source_key.startsWith('gmail:') && deskView(it, now, mailbox).view === 'needs_you')
-  const ordered = [...mine.filter(it => !isArchivedRow(it)), ...mine.filter(it => isArchivedRow(it))]
-  const all = Array.from(new Set(ordered.map(it => it.source_key.slice(6)).filter(isGmailId)))
+  // Older, still open (GM thread 12-29): a separate list behind one line, as on the desk. Archived rows go last in it.
+  const old = (it: typeof mine[number]) => isArchivedRow(it) || isOlderOpen(it, now)
+  const fresh = mine.filter(it => !old(it)), stale = [...mine.filter(it => old(it) && !isArchivedRow(it)), ...mine.filter(it => isArchivedRow(it))]
+  const ids = (l: typeof mine) => Array.from(new Set(l.map(it => it.source_key.slice(6)).filter(isGmailId)))
+  const all = ids(wantOlder ? stale : fresh), olderN = ids(stale).length
   const from = pageToken && /^[0-9]{1,4}$/.test(pageToken) ? Number(pageToken) : 0
   const items = await metaRows(mailbox, all.slice(from, from + 25))
-  return { ok: true, items, next: from + 25 < all.length ? String(from + 25) : null, estimate: all.length }
+  return { ok: true, items, next: from + 25 < all.length ? String(from + 25) : null, estimate: all.length, older: wantOlder ? 0 : olderN }
 }
 
 /** Metadata for a list of thread ids, five at a time, in the order given. Threads Gmail no longer has drop out. */
@@ -62,7 +65,7 @@ async function metaRows(mailbox: string, ids: string[]): Promise<MailListItem[]>
 
 /** One page of threads for a folder (25 a page), newest first, as list rows. */
 export async function listThreads(mailbox: string, folder: string, q: string, pageToken: string | null): Promise<ListOut> {
-  if (folder === 'needs' && !String(q || '').trim()) return needsYou(mailbox, pageToken)
+  if ((folder === 'needs' || folder === 'needs_older') && !String(q || '').trim()) return needsYou(mailbox, pageToken, folder === 'needs_older')
   const p = new URLSearchParams({ maxResults: '25', q: folderQuery(folder, q) })
   if (pageToken && /^[A-Za-z0-9_-]{1,120}$/.test(pageToken)) p.set('pageToken', pageToken)
   const list = await g(mailbox, '/threads?' + p.toString())
