@@ -42,7 +42,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { MessageSquare, ExternalLink, AlertTriangle, RefreshCw, Download, Plus, Check, Trash2, Send, Search } from 'lucide-react'
 import { openAddTask } from './AddTaskSheet'
 import CleanerPicker, { sameRosterPerson, type Person } from './CleanerPicker'
-import { unitLabel as segUnitLabel } from '@/lib/segments'
+import { unitLabel as segUnitLabel, buildingDisplay } from '@/lib/segments'
 import CommentThread from './CommentThread'
 
 type Row = {
@@ -155,6 +155,11 @@ export function shortType(v: string): string {
   return w[0] && w[0].length <= 11 ? w[0] : String(v || '').slice(0, 10)
 }
 /** The building's short name: "The Elser Hotel" -> "Elser", "17 West Las Olas" -> "17 West", "Surfside 1" stays. */
+/** A building header or chip in people's words (Mia 12-29): "906" -> "Pompano 906" via the unit's own name. */
+export function hubLabel(hub: string, listing?: string): string {
+  const d = buildingDisplay(hub, listing || '')
+  return d || shortHub(hub)
+}
 export function shortHub(v: string): string {
   const w = String(v || '').replace(/^the\s+/i, '').replace(/\b(hotel|residences?|tower|condos?|apartments?|building)\b/gi, '').trim().split(/\s+/).filter(Boolean)
   if (!w.length) return String(v || '')
@@ -636,6 +641,9 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
   // The house tables rule BETWEEN rows and never box every cell — a twelve-column grid in cell
   // borders reads as a spreadsheet screenshot rather than as this app.
   const TD = 'px-2 py-[5px] align-middle'
+  // One hub chip style for every building (Mia 12-29: 906 and Rustic read lilac while Eden was sand).
+  const hubChip = (v: string, label: string) =>
+    <span className="block text-center text-[10.5px] font-semibold rounded-full border px-1.5 py-[2px] truncate bg-[#F6F1E8] text-[#5B4A2E] border-[#E9E1D3]" title={v}>{label}</span>
   const pill = (v: string, extra = '', label = v) =>
     <span className={'block text-center text-[10.5px] font-semibold rounded-full border px-1.5 py-[2px] truncate ' + tint(v) + ' ' + extra} title={v}>{label}</span>
 
@@ -653,7 +661,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
               onChange={p => assign(r, p)} placeholder="Assign" disabled={r.kind === 'clean' && !r.taskId && !r.glitchId} />
           </div>
         </td>
-        <td className={TD + ' p-[3px]'}>{r.hub && r.hub !== '\u2014' ? pill(r.hub, '', shortHub(r.hub)) : null}</td>
+        <td className={TD + ' p-[3px]'}>{r.hub && r.hub !== '\u2014' ? hubChip(r.hub, hubLabel(r.hub, r.listing)) : null}</td>
         {/* TYPE then LINE. The type is a tag from a short closed set you can scan down a column
             to see what sort of day somebody is having; the line beside it is Breezeway's own
             wording, plain text, because a 90-character tag is not a tag. */}
@@ -744,7 +752,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
     return Array.from(m.entries())
       .map(([h, rs]) => ({ h, rs: rs.sort((a, b) => (isDep(a) ? 0 : 1) - (isDep(b) ? 0 : 1) || a.listing.localeCompare(b.listing, undefined, { numeric: true })), dep: rs.some(isDep) }))
       .sort((a, b) => (a.dep ? 0 : 1) - (b.dep ? 0 : 1) || a.h.localeCompare(b.h))
-      .map(g => ({ ...base, title: g.h, rows: g.rs }))
+      .map(g => ({ ...base, title: g.h === 'No building' ? g.h : hubLabel(g.h, g.rs[0]?.listing), rows: g.rs }))
   }
 
   function rowsFor(bandsIn: typeof shown): JSX.Element[] {

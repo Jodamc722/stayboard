@@ -21,6 +21,7 @@
 // an order, and people stop reading orders they did not agree to. Assign and schedule are one row
 // deeper: the engine's pick is a default, never a decision.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { opsUnit } from '@/components/GeLog'
 import {
   Lightbulb, Loader2, X, ChevronDown, ChevronRight, Wrench, Sparkles, ClipboardList,
   CalendarClock, Check, AlertTriangle, RefreshCw, Info,
@@ -254,7 +255,7 @@ function SugRow({ s, showUnit = true, defaultAssignee }: {
         </span>
         <div className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-2">
           <span className="block sm:inline text-[12.5px] font-bold text-ink sm:whitespace-nowrap">{s.label}</span>
-          {showUnit && <span className="block sm:inline text-[12px] text-muted truncate">{s.unit}</span>}
+          {showUnit && <span className="block sm:inline text-[12px] text-muted truncate">{opsUnit(s.unit)}</span>}
         </div>
         <span className="hidden sm:block text-[11px] text-muted whitespace-nowrap w-[58px] text-right tabular-nums">{s.minutes} min</span>
         <span className="hidden md:block text-[11px] text-muted truncate w-[170px]">{gist}</span>
