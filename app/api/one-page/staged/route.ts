@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
     ])
     const mk = new Map(units.map(u => [u.listingId, u.market]))
     // Every staged entry of the market (not only one push's worth), the owner's cancels included.
-    const moves = Object.values(readStaged(stagedRaw)).filter(e => inMarket(e.market, market) || !e.market).map(e => ({ taskId: e.taskId, ids: e.after.ids, date: e.after.date, time: e.after.time, cancel: e.op === 'cancel' }))
+    const moves = Object.values(readStaged(stagedRaw)).filter(e => inMarket(e.market, market) || !e.market).map(e => ({ taskId: e.taskId, ids: e.after.ids, date: e.after.date, time: e.after.time, cancel: e.op === 'cancel', replaced: !!e.replacedCancel }))
     const deps = ((sched.data || []) as any[]).filter(r => inMarket(mk.get(str(r.listing_id)) || '', market)).map(r => ({
       listingId: str(r.listing_id), date: str(r.date).slice(0, 10),
       ids: [Number(r.cleaner_id), ...(Array.isArray(r.helper_ids) ? r.helper_ids.map(Number).filter((n: number) => Number.isFinite(n) && n > 0) : [])] }))
