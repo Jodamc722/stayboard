@@ -631,12 +631,16 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     // Drive photos (Jon 12-29, W 1406): the dry run proves the server can read every one, so a live run won't stop halfway.
     const { driveFile, driveFileId } = await import('@/lib/agent-ops-rules')
     const drives = a.photos.map((p, i) => ({ i, url: p.url })).filter(p => driveFile(p.url))
+    let driveNames: string[] | undefined
     if (row.dry && drives.length) {
       const { fetchDriveImage } = await import('@/lib/agreement-import')
       const { MAX_IMAGE_BYTES } = await import('@/lib/photo-import-rules')
       const bad: string[] = []
-      for (const d of drives) { const f = await fetchDriveImage(driveFileId(d.url), 2 * MAX_IMAGE_BYTES); if (!f.ok) bad.push('photo ' + (d.i + 1) + ': ' + f.error) }
+      // Vic 12-29: the read grant can see any image in the Drive, so the dry run names every file that would go public.
+      const names: string[] = []
+      for (const d of drives) { const f = await fetchDriveImage(driveFileId(d.url), 2 * MAX_IMAGE_BYTES); if (!f.ok) bad.push('photo ' + (d.i + 1) + ': ' + f.error); else names.push((d.i + 1) + ': ' + f.name) }
       if (bad.length) return { status: 'refused', result: { error: `${bad.length} Drive photo(s) could not be read`, bad: bad.slice(0, 10), nickname: P.txt(u.row.nickname, 60) } }
+      driveNames = names
     }
     if (a.replace) {
       // REPLACE (Ray 12-23, Gale 2008: the first import loaded 525px copies + a logo). Only a set an earlier import put
@@ -657,7 +661,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       const liveSet = await pictureSetKey(live.pictures)
       if (!row.dry && a.expectSet !== liveSet) return { status: 'refused', result: { error: a.expectSet ? 'the live photo set changed since the dry run; dry-run again and check it' : 'a live replace needs expectSet = the liveSet from its dry run', liveSet } }
       const removed = (live.pictures as any[]).map((p: any) => String(p?.original || p?.thumbnail || '').replace(/^https:\/\/[^/]+/, '').slice(-70))
-      if (row.dry) return { status: 'done', result: { dry: true, nickname: P.txt(u.row.nickname, 60), wouldRemove: liveN, liveSet, wouldPush: a.photos.length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80) })) } }
+      if (row.dry) return { status: 'done', result: { dry: true, ...(driveNames ? { driveFiles: driveNames } : {}), nickname: P.txt(u.row.nickname, 60), wouldRemove: liveN, liveSet, wouldPush: a.photos.length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80) })) } }
       const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: a.photos.map(p => p.url), captions: a.photos.map(p => noCodes(cleanText(p.caption) || '')), amenity: [], who: 'agent-ops:' + by, longEdge: REPLACE_LONG_EDGE, strict: true, edits: a.photos.map(p => ({ mirror: !!p.mirror, enhance: !!p.enhance })) })
       await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-replace', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, removed, replaceAny: !!a.replaceAny } }).catch(() => {})
       if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [], removed: 0 } }
@@ -669,7 +673,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (a.photos.length) {
       // EXPLICIT ORIGINALS into an empty listing (Ray 12-23, Salato 306): same all-or-nothing, re-encoded load as replace.
       const { REPLACE_LONG_EDGE } = await import('@/lib/agent-ops-rules')
-      if (row.dry) return { status: 'done', result: { dry: true, nickname: P.txt(u.row.nickname, 60), wouldPush: a.photos.length, mirrored: a.photos.filter(p => p.mirror).length, enhanced: a.photos.filter(p => p.enhance).length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80), ...(p.mirror ? { mirror: true } : {}) })) } }
+      if (row.dry) return { status: 'done', result: { dry: true, ...(driveNames ? { driveFiles: driveNames } : {}), nickname: P.txt(u.row.nickname, 60), wouldPush: a.photos.length, mirrored: a.photos.filter(p => p.mirror).length, enhanced: a.photos.filter(p => p.enhance).length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80), ...(p.mirror ? { mirror: true } : {}) })) } }
       const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: a.photos.map(p => p.url), captions: a.photos.map(p => noCodes(cleanText(p.caption) || '')), amenity: [], who: 'agent-ops:' + by, longEdge: REPLACE_LONG_EDGE, strict: true, edits: a.photos.map(p => ({ mirror: !!p.mirror, enhance: !!p.enhance })) })
       await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-import', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, explicit: true } }).catch(() => {})
       if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [] } }

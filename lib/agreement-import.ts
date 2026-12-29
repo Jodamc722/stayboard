@@ -80,11 +80,11 @@ export async function fetchAgreement(src: { source: 'drive'; fileId: string } | 
 }
 
 /** A unit photo saved to Drive (Jon 12-29, W 1406): its bytes, read with the same Google READ grant. Images only. */
-export async function fetchDriveImage(fileId: string, maxBytes: number): Promise<{ ok: true; bytes: Buffer; type: string } | { ok: false; error: string }> {
+export async function fetchDriveImage(fileId: string, maxBytes: number): Promise<{ ok: true; bytes: Buffer; type: string; name: string } | { ok: false; error: string }> {
   if (!/^[A-Za-z0-9_-]{20,80}$/.test(fileId)) return { ok: false, error: 'not a Drive file id' }
   const t = await token(); if (!t.token) return { ok: false, error: t.error || 'No Google token.' }
   const id = encodeURIComponent(fileId)
-  const mr = await gget(`https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true&fields=id,size,mimeType,trashed`, t.token)
+  const mr = await gget(`https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true&fields=id,name,parents,size,mimeType,trashed`, t.token)
   if (!mr.ok) return { ok: false, error: 'Drive could not open that file (' + mr.status + ')' }
   const meta: any = await mr.json()
   if (meta.trashed) return { ok: false, error: 'that Drive file is in the trash' }
@@ -95,5 +95,5 @@ export async function fetchDriveImage(fileId: string, maxBytes: number): Promise
   if (!r.ok) return { ok: false, error: 'Drive download failed (' + r.status + ')' }
   const bytes = Buffer.from(await r.arrayBuffer())
   if (bytes.length > maxBytes) return { ok: false, error: 'photo is too big' }
-  return { ok: true, bytes, type }
+  return { ok: true, bytes, type, name: safeName(String(meta.name || 'photo')).slice(0, 80) }
 }
