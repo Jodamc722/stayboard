@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   STATUS_LABEL, fieldWord, sortItems, draftTimePassed, deskView, deskTab, deskTitle, deskSentence, mainLabel, mainButton, readLine, groupKey, groupTitle, personKey, personTitle, isArchivedRow, WORTH_MAX,
   isOwnKind, trackerLine, type Item, type Version, type Question,
+  foundOf, lookedUp, slackProblem, needsSpanish,
 } from '@/lib/gm-desk-rules'
 
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -212,7 +213,7 @@ export function GmDesk() {
         </> : null}
         {tab === 'done' ? <Completed onBack={it => { replace(it); say('Brought back.') }} /> : null}
       </div></main>
-      <div className="gs-dock"><ChatBox onMade={(it, line) => { replace(it); setUndoIds(null); say(line, 8000) }} /></div>
+      <div className="gs-dock"><ChatBox openId={openId} onMade={(it, line) => { replace(it); setUndoIds(null); setTab('you'); setSide(null); setOpenId(it.id); say(line, 8000) }} /></div>
       {toast ? <div className="gd-toast" role="status"><span>{toast}</span>{undoIds?.length ? <button type="button" onClick={undoDone}>Undo</button> : null}<button type="button" onClick={() => { setToast(null); setUndoIds(null) }}>OK</button></div> : null}
     </div>
   )
@@ -256,7 +257,9 @@ function Card({ it, why, on, members, groupOf, onOpen, onChange, say, onClosed, 
       <button type="button" className="gs-head" aria-expanded={on} onClick={onOpen}><span>{title}</span>{due ? <em className={now ? 'gs-now' : ''}>{due}</em> : null}</button>
       {on ? <div className="gs-body">
         {it.private ? <p>Private mail. It is not read, summarised or sent to any model.</p> : <p>{deskSentence(why, it.what) || it.todo}</p>}
-        {!it.private && it.draft ? (
+        {!it.private ? <Found it={it} onChange={onChange} say={say} /> : null}
+        {it.kind === 'slack' && it.draft?.slack ? <SlackPane it={it} onChange={onChange} say={say} post={post} busy={busy} onLater={later} onDone={() => onDone([it])} onSent={() => onClosed('Queued for Slack. It posts within five minutes, and its progress is under In progress.')} /> : null}
+        {it.kind !== 'slack' && !it.private && it.draft ? (
           <div className="gs-paper">
             <div className="gs-to"><span>To</span> {(it.draft.to || []).join(', ') || 'nobody yet'}</div>
             {editing ? <textarea className="gs-ta" autoFocus aria-label="Your reply" defaultValue={it.draft.body} onBlur={async e => { setEditing(false); if (e.target.value !== it.draft?.body) await post({ 'draft.body': e.target.value }) }} />
@@ -264,7 +267,7 @@ function Card({ it, why, on, members, groupOf, onOpen, onChange, say, onClosed, 
           </div>
         ) : null}
         {!it.private && it.link ? <Answers id={it.id} label="See the email" /> : it.private && it.link ? <a className="gd-text" href={it.link} target="_blank" rel="noopener noreferrer">Open in Gmail</a> : null}
-        {listing && many ? (
+        {it.kind === 'slack' ? null : listing && many ? (
           <div className="gd-glist" role="group" aria-label="Emails this would close">
             <p>This closes these on the desk (Gmail is not touched):</p>
             {members!.map(m => <label key={m.id}><input type="checkbox" checked={!keep.has(m.id)} onChange={() => setKeep(k => { const n = new Set(k); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n })} /><span>{m.title}<small> · {senderName(m.sender)}</small></span></label>)}
@@ -320,6 +323,7 @@ function AgentCard({ it, on, onOpen, onChange, say, onTake, onDone }: { it: Item
         <p className="gs-soft">{who}</p>
         {last ? <p className="gs-step gs-one">{last}</p> : null}
         {next ? <p className="gs-step"><b>Next:</b> {next}</p> : null}
+        {it.kind === 'slack' && it.draft?.slack ? <SlackStatus it={it} onChange={onChange} say={say} /> : null}
         <div className="gs-links">
           {isOwnKind(it.kind) ? <button type="button" className="gd-text" onClick={onOpen}>Open</button> : it.link ? <a className="gd-text" href={it.link} target="_blank" rel="noopener noreferrer">See the email</a> : null}
           <button type="button" className="gd-text" onClick={onTake}>Take it back</button>
@@ -327,6 +331,92 @@ function AgentCard({ it, on, onOpen, onChange, say, onTake, onDone }: { it: Item
         </div>
       </div></div>
     </div>
+  )
+}
+
+/** What the desk looked up on its own (urgent items) or before a Slack note, with where each line came from. Read-only. */
+function Found({ it, onChange, say }: { it: Item; onChange: (it: Item) => void; say: (m: string, ms?: number) => void }) {
+  const [busy, setBusy] = useState(false)
+  const lines = foundOf(it)
+  const look = async () => {
+    setBusy(true)
+    try {
+      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'look', id: it.id }) })
+      const j = await r.json().catch(() => ({}))
+      if (j?.ok && j.item) onChange(j.item); else say(j?.error || 'The look-up did not answer. Try again.', 6000)
+    } finally { setBusy(false) }
+  }
+  if (!lines.length) return lookedUp(it) || isOwnKind(it.kind) ? null : <p className="gs-small"><button type="button" className="gd-text" disabled={busy} onClick={look}>{busy ? 'Looking…' : 'Look it up'}</button> Reads the stay, Breezeway, guest issues and Slack. Changes nothing.</p>
+  return (
+    <div className="gs-found">
+      <h3>{it.kind === 'slack' ? 'Checked before writing it' : 'What the desk found on its own'} <small>{when(lines[0].at)}</small></h3>
+      {lines.map((l, i) => <p key={i}><b>{l.where}</b>{l.what}</p>)}
+      <button type="button" className="gd-text" disabled={busy} onClick={look}>{busy ? 'Looking…' : 'Look again'}</button>
+    </div>
+  )
+}
+
+/** A Slack note from the chat box: the message, the channel, who is tagged, and Send to Slack. Nothing posts before the press. */
+function SlackPane({ it, onChange, say, post, busy, onLater, onDone, onSent }: { it: Item; onChange: (it: Item) => void; say: (m: string, ms?: number) => void; post: (p: Record<string, unknown>) => Promise<Item | null>; busy: boolean; onLater: () => void; onDone: () => void; onSent: () => void }) {
+  const [editing, setEditing] = useState(false)
+  const [working, setWorking] = useState(false)
+  const p = it.draft!.slack!
+  const problem = slackProblem(it)
+  const act = async (action: string): Promise<Item | null> => {
+    setWorking(true)
+    try {
+      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, id: it.id }) })
+      const j = await r.json().catch(() => ({}))
+      if (j?.item) onChange(j.item)
+      if (j?.ok && j.item) return j.item
+      say(j?.error || 'That did not go through. Nothing was posted.', 7000); return null
+    } finally { setWorking(false) }
+  }
+  const spanishOld = needsSpanish(p.channel) && p.en.trim() !== (it.draft?.body || '').trim()
+  if (p.state === 'queued' || p.state === 'posted' || p.state === 'deleting' || p.state === 'deleted') return <><p className="gs-peek gs-pre">{it.draft!.body}</p><SlackStatus it={it} onChange={onChange} say={say} /></>
+  return (
+    <>
+      <div className="gs-paper gs-slack">
+        <div className="gs-to"><span>Channel</span> #{p.channel}{!p.channelId ? <em className="gs-bad"> not found in Slack</em> : null}</div>
+        <div className="gs-to"><span>Tags</span> {p.people.map((x, i) => <span key={i} className={x.id ? '' : 'gs-bad'}>{i ? ', ' : ''}@{x.full || x.name}{x.id ? '' : ' (not found)'}</span>)}</div>
+        <div className="gs-to"><span>Posts as</span> the Eve bot, labelled Jon&apos;s AI assistant (GM desk)</div>
+        {editing ? <textarea className="gs-ta" autoFocus aria-label="The note" defaultValue={it.draft!.body} onBlur={async e => { setEditing(false); if (e.target.value !== it.draft?.body) await post({ 'draft.body': e.target.value }) }} />
+          : <><p className="gs-peek gs-pre">{it.draft!.body}</p><button type="button" className="gd-text gs-ed" onClick={() => setEditing(true)}>Edit the note</button></>}
+        {needsSpanish(p.channel) ? <div className="gs-es"><span>Spanish under it, for the team</span><p className="gs-pre">{p.es || 'Not written yet.'}</p>
+          {spanishOld || !p.es ? <button type="button" className="gd-text" disabled={working} onClick={() => act('slack_es')}>{working ? 'Writing…' : 'Redo Spanish'}</button> : null}</div> : null}
+      </div>
+      {p.note ? <p className="gs-small gs-bad">{p.note}</p> : null}
+      <div className="gs-act">
+        <button type="button" className="gd-main gs-big" disabled={busy || working || !!problem} onClick={async () => { if (await act('slack_send')) onSent() }}>{problem || (working ? 'Queuing…' : 'Send to Slack')}</button>
+        <div className="gs-pair">
+          <button type="button" className="gd-text" disabled={busy || working} onClick={onDone}>Drop it</button>
+          <button type="button" className="gd-text" disabled={busy || working} onClick={onLater}>Later</button>
+        </div>
+      </div>
+      <p className="gs-small">Nothing posts until you tap Send to Slack. It goes through the same checks as every agent post, and is held if the work is already done.</p>
+    </>
+  )
+}
+
+/** In progress: where a queued Slack note stands, and Delete from Slack once it is in. */
+function SlackStatus({ it, onChange, say }: { it: Item; onChange: (it: Item) => void; say: (m: string, ms?: number) => void }) {
+  const [working, setWorking] = useState(false)
+  const p = it.draft!.slack!
+  const line = p.state === 'queued' ? 'On its way to #' + p.channel + '. Posts within five minutes.' : p.state === 'posted' ? 'Posted in #' + p.channel + '.' : p.state === 'deleting' ? 'Deleting it from Slack.' : p.state === 'deleted' ? 'Deleted from Slack.' : p.note || ''
+  const act = async (action: 'slack_delete' | 'refresh') => {
+    setWorking(true)
+    try {
+      const r = action === 'refresh' ? await fetch('/api/gm/desk?id=' + it.id, { cache: 'no-store' }) : await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, id: it.id }) })
+      const j = await r.json().catch(() => ({}))
+      if (j?.item) onChange(j.item)
+      if (!j?.ok) say(j?.error || 'That did not go through.', 6000)
+    } finally { setWorking(false) }
+  }
+  return (
+    <p className="gs-step">{line}{' '}
+      {p.state === 'queued' || p.state === 'deleting' ? <button type="button" className="gd-text" disabled={working} onClick={() => act('refresh')}>Check again</button> : null}
+      {p.state === 'posted' && p.ts ? <button type="button" className="gd-text" disabled={working} onClick={() => act('slack_delete')}>Delete from Slack</button> : null}
+    </p>
   )
 }
 
@@ -351,7 +441,7 @@ function Answers({ id, label }: { id: string; label: string }) {
 }
 
 /** The chat box: "remind me ...", "follow up on ...", "track ...". Jon's words are saved on the server before Claude reads them. */
-function ChatBox({ onMade }: { onMade: (it: Item, line: string) => void }) {
+function ChatBox({ onMade, openId }: { onMade: (it: Item, line: string) => void; openId?: string | null }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -360,7 +450,7 @@ function ChatBox({ onMade }: { onMade: (it: Item, line: string) => void }) {
     if (!t || busy) return
     setBusy(true); setErr(null)
     try {
-      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'chat', text: t }) })
+      const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'chat', text: t, ...(openId ? { openId } : {}) }) })
       const j = await r.json().catch(() => ({}))
       if (j?.ok && j.item) { setText(''); onMade(j.item, j.line || 'Saved.') } else setErr(j?.error || 'That did not save. Your words are still here.')
     } catch { setErr('That did not save. Your words are still here.') } finally { setBusy(false) }
@@ -368,7 +458,7 @@ function ChatBox({ onMade }: { onMade: (it: Item, line: string) => void }) {
   return (
     <form className="gd-chat" onSubmit={e => { e.preventDefault(); send() }}>
       {err ? <p role="alert" className="gd-err">{err}</p> : null}
-      <div><input value={text} onChange={e => setText(e.target.value)} autoComplete="off" aria-label="Remind me, or get this done" placeholder={busy ? 'Saving…' : 'Remind me, or get this done'} disabled={busy} maxLength={1500} />
+      <div><input value={text} onChange={e => setText(e.target.value)} autoComplete="off" aria-label="Remind me, send a note, or get this done" placeholder={busy ? 'Working on it…' : 'Remind me, send a note to Guillermo in Slack…'} disabled={busy} maxLength={1500} />
         <button type="submit" className="gd-main" aria-label="Save it" disabled={!text.trim() || busy}>&uarr;</button></div>
     </form>
   )
@@ -686,6 +776,12 @@ export function SimpleStyle() {
 .gs-paper{border:1px solid var(--line);border-radius:10px}
 .gs-to{padding:10px 14px;border-bottom:1px solid var(--sand2);font-size:15px;overflow-wrap:anywhere}
 .gs-to span{color:var(--soft)}
+.gs-slack .gs-to>span:first-child{display:inline-block;min-width:74px}
+.gs-pre{white-space:pre-line}
+.gs-es{padding:10px 14px;border-top:1px solid var(--sand2)}.gs-es>span{color:var(--soft);font-size:13px}.gs-es p{margin:4px 0}
+.gs-bad{color:#B42318;font-style:normal}
+.gs-found{background:#EAF5EE;border-radius:10px;padding:10px 14px;margin:8px 0}.gs-found h3{margin:0 0 4px;font-size:14px;color:#1F6B45}.gs-found h3 small{font-weight:500;color:var(--soft)}
+.gs-found p{margin:6px 0;font-size:14px}.gs-found p b{display:block;font-size:12.5px;color:var(--navy)}
 .gs-peek{padding:10px 14px 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .gs-ed{margin:0 10px 4px}
 .gs-ta{display:block;width:100%;border:0;background:none;resize:vertical;padding:12px 14px;font-size:16px;line-height:1.55;min-height:180px;font-family:inherit;color:inherit}
