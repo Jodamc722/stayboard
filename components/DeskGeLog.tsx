@@ -42,7 +42,7 @@ export function DeskGeLog({ market, staged, onStaged }: { market: 'All' | 'Miami
       <SuggestionsProvider date={date} roster={roster} onAdded={() => setTick(t => t + 1)}>
         <SuggestionsBand market={market === 'All' ? 'all' : market} />
       </SuggestionsProvider>
-      <div className="overflow-x-auto"><GeLog key={date + ':' + tick} date={date} lockMarket={market} staged={staged} onStaged={onStaged} departuresFirst={staged} /></div>
+      <div className="overflow-x-auto"><GeLog key={date + ':' + tick} date={date} lockMarket={market} staged={staged} onStaged={onStaged} departuresFirst={staged} unassignedByProperty={staged} /></div>
     </div>
   )
 }

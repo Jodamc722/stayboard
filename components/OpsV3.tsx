@@ -27,6 +27,8 @@ const DeskInspections = dynamic(() => import('@/components/OnePageTabs').then(m 
 const DeskNewProps = dynamic(() => import('@/components/OnePageTabs').then(m => m.DeskNewProps), { loading: () => ld })
 const OpenClose = dynamic(() => import('@/components/OpenClose').then(m => m.OpenClose), { loading: () => ld })
 // GE LOG per market on the Schedule tab (Jon 12-29): suggested work on top, departures first, assignments staged for Push.
+// GE LOG IS THE DEFAULT Schedule view (Jon 12-29 16:53Z "implement that in the office preview"): one per market, unassigned
+// cleans by building then unit. The Scheduler's own GE Log and the /plan desk are unchanged (Jon 16:54Z).
 const DeskGeLog = dynamic(() => import('@/components/DeskGeLog').then(m => m.DeskGeLog), { loading: () => ld })
 const ScheduleAdd = dynamic(() => import('@/components/OpsV3Schedule').then(m => m.ScheduleAdd), { loading: () => ld })
 
@@ -52,7 +54,7 @@ export function OpsV3() {
   const [more, setMore] = useState(false)
   const [adding, setAdding] = useState(false)
   const [date, setDate] = useState(todayET())
-  const [sched, setSched] = useState<'day' | 'gelog' | 'classic' | 'week' | 'property'>('day')
+  const [sched, setSched] = useState<'day' | 'gelog' | 'classic' | 'week' | 'property'>('gelog')
   const [bump, setBump] = useState(0)
   // SPEED (audit D): one scope object per market pick, so the day's task filter isn't rebuilt every render.
   const sc = useMemo(() => scopeOf(m, sub), [m, sub])
@@ -106,7 +108,7 @@ export function OpsV3() {
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'gelog', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'gelog' ? 'GE Log' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
+          {(['gelog', 'day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'gelog' ? 'GE Log' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
         </div>
           <button onClick={() => setAdding(v => !v)} aria-expanded={adding} className="ml-auto h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>+ Add tasks</button>
         </div>

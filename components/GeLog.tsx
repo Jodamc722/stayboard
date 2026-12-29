@@ -171,8 +171,10 @@ const noteTone = (t: string) => NOTE_TONES[t] || NOTE_TONES.slate
 
 /** `staged` (the /ops desk, Jon 12-29): a Breezeway task's assignee change STAGES through the desk's guarded move and
  *  goes out on Push, like every other /ops view. Glitches, log lines, renames and day moves still save straight away.
- *  `departuresFirst`: departure cleans lead each person's block, whatever the sort. */
-export default function GeLog({ date, lockMarket, staged, onStaged, departuresFirst }: { date: string; lockMarket?: string; staged?: boolean; onStaged?: () => void; departuresFirst?: boolean }) {
+ *  `departuresFirst`: departure cleans lead each person's block, whatever the sort.
+ *  `unassignedByProperty` (/ops, Jon 12-29): unassigned housekeeping groups by building, then unit, with the buildings
+ *  that have departure cleans first and departures first inside each building. */
+export default function GeLog({ date, lockMarket, staged, onStaged, departuresFirst, unassignedByProperty }: { date: string; lockMarket?: string; staged?: boolean; onStaged?: () => void; departuresFirst?: boolean; unassignedByProperty?: boolean }) {
   const [data, setData] = useState<Payload | null>(null)
   const [crew, setCrew] = useState<Person[]>([])
   const [loading, setLoading] = useState(true)
@@ -265,7 +267,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
       const a = byPerson.get(k) || []; a.push(r); byPerson.set(k, a)
     }
     for (const p of roster) if (!byPerson.has(p.name)) byPerson.set(p.name, [])
-    const out: { person: string; dept: string; market: string; status: string; clash: string; unrostered: boolean; rows: Row[]; vendor?: string }[] = []
+    const out: { person: string; dept: string; market: string; status: string; clash: string; unrostered: boolean; rows: Row[]; vendor?: string; title?: string }[] = []
     for (const person of Array.from(byPerson.keys())) {
       const rs = byPerson.get(person) as Row[]
       if (person.charAt(0) === VENDOR) {
@@ -307,9 +309,9 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
   // tab"). One team at a time, Housekeeping first; All stacks every table as before.
   const deptCounts = useMemo(() => {
     const m: Record<string, number> = {}
-    for (const b of bands) m[b.dept] = (m[b.dept] || 0) + b.rows.length
+    for (const b of bands) if (!locked || b.market === market) m[b.dept] = (m[b.dept] || 0) + b.rows.length
     return m
-  }, [bands])
+  }, [bands, locked, market])
   // Everything the market switch and the search leave standing, BEFORE the team tab narrows it.
   // The unassigned section is built from this, because "what has nobody on it today" is a question
   // about the day, not about the tab you happen to be looking at.
@@ -370,7 +372,10 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
 
   const totals = useMemo(() => {
     let fee = 0, hrs = 0, pay = 0, done = 0, nobody = 0, gl = 0, logs = 0
-    for (const r of rows) {
+    // A LOCKED MARKET COUNTS ITS OWN DAY (/ops 12-29): the header said "27 rows, 13 unassigned" on the Miami desk
+    // while the tables below showed Miami's 6, because the totals were taken before the market filter.
+    const inMk = locked ? rows.filter(r => r.market === market) : rows
+    for (const r of inMk) {
       if (r.kind === 'log') logs++
       fee += r.fee || 0; hrs += r.cleanHours || 0; pay += r.payout || 0
       if (r.status === 'done') done++
@@ -381,8 +386,8 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
       if (!r.person && !r.vendor) nobody++
       if (r.kind === 'glitch') gl++
     }
-    return { fee, hrs, pay, done, nobody, gl, logs, n: rows.length }
-  }, [rows])
+    return { fee, hrs, pay, done, nobody, gl, logs, n: inMk.length }
+  }, [rows, locked, market])
 
   async function assign(r: Row, p: Person | null) {
     const k = r.key
@@ -696,6 +701,21 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
   // The rows of ONE department's table. The department heading now sits above the table rather
   // than inside it, so the only band row left is the market — and that one disappears too the
   // moment a market is picked, because then every row below is that market.
+  /** UNASSIGNED CLEANS BY PROPERTY (/ops, Jon 12-29): one block per building, units in order inside it. Buildings with a
+   *  departure clean lead; inside a building, departures come first. Same rows, same assign control, so a pick still
+   *  stages through /api/one-page/move and keeps the helpers on the task. */
+  function byBuilding(bandsIn: typeof shown): typeof shown {
+    const isDep = (r: Row) => r.kind === 'clean' || /clean|checkout|departure/i.test(r.taskType)
+    const m = new Map<string, Row[]>()
+    for (const b of bandsIn) for (const r of b.rows) { const h = r.hub && r.hub !== '—' ? r.hub : 'No building'; const a = m.get(h) || []; a.push(r); m.set(h, a) }
+    const base = bandsIn[0]
+    if (!base) return bandsIn
+    return Array.from(m.entries())
+      .map(([h, rs]) => ({ h, rs: rs.sort((a, b) => (isDep(a) ? 0 : 1) - (isDep(b) ? 0 : 1) || a.listing.localeCompare(b.listing, undefined, { numeric: true })), dep: rs.some(isDep) }))
+      .sort((a, b) => (a.dep ? 0 : 1) - (b.dep ? 0 : 1) || a.h.localeCompare(b.h))
+      .map(g => ({ ...base, title: g.h, rows: g.rs }))
+  }
+
   function rowsFor(bandsIn: typeof shown): JSX.Element[] {
     const body: JSX.Element[] = []
     // CLEANUP (2026-10-22): the people with nothing on their day used to be full-width rows mixed in
@@ -710,9 +730,9 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
       const hrs = band.rows.reduce((t, r) => t + (r.cleanHours || 0), 0)
       const cleans = band.rows.filter(r => r.kind === 'clean').length
       const left = band.rows.filter(r => r.status !== 'done').length
-      const label = band.vendor ? band.vendor : band.person ? band.person : 'Not assigned yet'
+      const label = band.title ? band.title : band.vendor ? band.vendor : band.person ? band.person : 'Not assigned yet'
       body.push(
-        <tr key={'h:' + (band.vendor || band.person || band.dept + band.market)} className={'border-t-2 ' + (band.person || band.vendor ? 'border-line bg-neutral-50' : 'border-amber-200 bg-amber-50/70')}>
+        <tr key={'h:' + (band.title || '') + (band.vendor || band.person || band.dept + band.market)} className={'border-t-2 ' + (band.person || band.vendor ? 'border-line bg-neutral-50' : 'border-amber-200 bg-amber-50/70')}>
           <td colSpan={COLS.length} className="px-2.5 py-1.5">
             <span className="inline-flex items-center gap-2 flex-wrap text-[11.5px]">
               <span className={'font-bold ' + (band.person || band.vendor ? 'text-ink' : 'text-amber-900')}>{label}</span>
@@ -862,7 +882,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
           {(['housekeeping', 'maintenance', 'supervision', 'inspection', 'ccs', 'vendor', 'other', 'all'] as string[])
             .filter(k => k === 'all' || k === 'housekeeping' || k === team || (deptCounts[k] || 0) > 0)
             .map(k => {
-              const n = k === 'all' ? rows.length : (deptCounts[k] || 0)
+              const n = k === 'all' ? totals.n : (deptCounts[k] || 0)
               return (
                 <button key={k} onClick={() => setTeam(k)}
                   className={'text-[12px] font-semibold px-3 py-1.5 -mb-px border-b-2 ' + (team === k ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink')}>
@@ -902,7 +922,8 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
               })
               .map(k => {
                 const [dept, mk] = k.split('\u0000')
-                const grp = unassigned.filter(b => b.dept + '\u0000' + b.market === k)
+                const grp0 = unassigned.filter(b => b.dept + '\u0000' + b.market === k)
+                const grp = unassignedByProperty && deptKey(dept) === 'housekeeping' ? byBuilding(grp0) : grp0
                 const gn = grp.reduce((t, b) => t + b.rows.length, 0)
                 if (!gn) return null
                 return (
