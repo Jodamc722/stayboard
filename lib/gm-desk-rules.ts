@@ -546,6 +546,17 @@ export function isNeverShow(title: unknown, what: unknown = ''): boolean {
   return /\b(webinar|newsletter|unsubscribe|% off|sale ends|limited time|promo|job alert|jobs? (?:for|matching) you|now hiring|building event|community event|market (?:report|dashboard|update)|delivered|out for delivery|shipped|your order|neighbou?rhood|nextdoor|cleaning (?:finished|completed|done)|late (?:to|for) (?:shift|work)|clocked in late|overtime (?:alert|notice)|guest message|new message from (?:a )?guest|guest registration|registration form|booking notice|daily arrivals|front desk acknowledged|reservation (?:is )?confirmed|booking (?:is )?confirmed|confirms (?:\w+ ){0,4}(?:reservation|booking)|reservation confirmation|booking confirmation|confirmation of your (?:reservation|booking)|new (?:reservation|booking) (?:confirmed|received))\b/i.test(t)
 }
 
+/** OLDER, STILL OPEN (GM desk thread 12-29): an email in For you whose last message is more than 5 days old and that
+ *  has no due date today or later folds under one line at the bottom. Display only: nothing is closed. Legal, security,
+ *  payment and approval rows and anything with an amount never fold. */
+export const OLDER_DAYS = 5
+export function isOlderOpen(it: Pick<Item, 'kind' | 'last_msg_at' | 'due' | 'amount' | 'title' | 'what' | 'private'>, now: Date = new Date()): boolean {
+  if (it.kind !== 'email' || isLegalRow(it) || it.amount != null) return false
+  if (it.due && it.due >= etDay(now)) return false
+  if (mustSee(str(it.title) + ' ' + str(it.what))) return false
+  const t = Date.parse(it.last_msg_at || '')
+  return Number.isFinite(t) && now.getTime() - t > OLDER_DAYS * 86400_000
+}
 /** Where an item shows on the desk (display only; the stored pile is kept for the sorter and its checks). */
 export type DeskView = 'needs_you' | 'worth' | 'waiting' | 'filed' | 'private' | 'coming'
 export const WORTH_MAX = 7
