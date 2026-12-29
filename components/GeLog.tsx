@@ -77,11 +77,10 @@ const deptRank = (d: string) => { const i = DEPT_ORDER.indexOf(deptKey(d)); retu
 // our formating and color schemes"). The sheet gets its structure from saturated cell fills; this
 // app gets its from the 50-level tag with a 200-level hairline that every other board already
 // uses. Same job — tell the bands apart at a glance — done in the house's voice.
+// BRAND (ops desk 12-29): navy, slate and sand only, no green, red or bright tints.
 const PALETTE = [
-  'bg-sky-50 text-sky-700 border-sky-200', 'bg-violet-50 text-violet-700 border-violet-200',
-  'bg-amber-50 text-amber-800 border-amber-200', 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  'bg-rose-50 text-rose-600 border-rose-200', 'bg-teal-50 text-teal-700 border-teal-200',
-  'bg-indigo-50 text-indigo-700 border-indigo-200', 'bg-slate-100 text-slate-600 border-slate-200',
+  'bg-[#EEF0F7] text-[#0A175F] border-[#D5D9EA]', 'bg-slate-100 text-slate-700 border-slate-200',
+  'bg-[#F6F1E8] text-[#5B4A2E] border-[#E9E1D3]',
 ]
 const tintCache = new Map<string, string>()
 function tint(v: string): string {
@@ -128,10 +127,30 @@ const statusTone = (v: string) => {
   if (/req\s*off/.test(s)) return 'bg-rose-50 text-rose-700 border-rose-200'
   if (/on\s*call/.test(s)) return 'bg-amber-50 text-amber-800 border-amber-200'
   if (/off/.test(s)) return 'bg-neutral-100 text-neutral-500 border-neutral-200'
-  if (/work/.test(s)) return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+  if (/work/.test(s)) return 'bg-[#EEF0F7] text-[#0A175F] border-[#D5D9EA]'
   return 'bg-white text-muted border-line'
 }
 const isOn = (v: string) => /work|on\s*call/i.test(String(v || ''))
+/** Short type words that fit the column (ops desk 12-29): full wording stays on hover. */
+export function shortType(v: string): string {
+  const s = String(v || '').toLowerCase()
+  if (/depart|check.?out/.test(s)) return 'Departure'
+  if (/mid.?stay/.test(s)) return 'Mid-stay'
+  if (/pre.?arr/.test(s)) return 'Pre-arrival'
+  if (/linen/.test(s)) return 'Linen'
+  if (/deep/.test(s)) return 'Deep clean'
+  if (/inspect/.test(s)) return 'Inspection'
+  if (/glitch/.test(s)) return 'Glitch'
+  if (/maint|repair|\bpm\b/.test(s)) return 'Maint.'
+  const w = String(v || '').trim().split(/\s+/)
+  return w[0] && w[0].length <= 11 ? w[0] : String(v || '').slice(0, 10)
+}
+/** The building's short name: "The Elser Hotel" -> "Elser", "17 West Las Olas" -> "17 West", "Surfside 1" stays. */
+export function shortHub(v: string): string {
+  const w = String(v || '').replace(/^the\s+/i, '').replace(/\b(hotel|residences?|tower|condos?|apartments?|building)\b/gi, '').trim().split(/\s+/).filter(Boolean)
+  if (!w.length) return String(v || '')
+  return (/^\d/.test(w[0]) && w[1] ? w[0] + ' ' + w[1] : w[0]).slice(0, 12)
+}
 const shortName = (n: string) => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? p[0] + ' ' + p[p.length - 1][0] + '.' : (p[0] || '') }
 
 // The sheet's own columns, in the sheet's order. `w` keeps the grid from reflowing as cells fill.
@@ -143,8 +162,8 @@ const shortName = (n: string) => { const p = String(n || '').trim().split(/\s+/)
 // and a year-less date format bring the whole row onto a normal screen.
 const COLS: { k: string; label: string; w: number; align?: string; full?: string }[] = [
   { k: 'person', label: 'Team', w: 100, full: 'HK TEAM — who it is on; click to assign' },
-  { k: 'hub', label: 'Hub', w: 72 },
-  { k: 'taskType', label: 'Type', w: 96, full: 'What kind of work — checkout, inspection, PM, glitch, log line\u2026' },
+  { k: 'hub', label: 'Hub', w: 92 },
+  { k: 'taskType', label: 'Type', w: 108, full: 'What kind of work — checkout, inspection, PM, glitch, log line\u2026' },
   { k: 'activity', label: 'Activities', w: 160, full: 'The task line, as Breezeway words it' },
   { k: 'listing', label: 'Listing', w: 130 },
   { k: 'beds', label: 'BR', w: 32, align: 'text-center', full: 'Bedrooms \u2014 how big the clean is' },
@@ -171,8 +190,10 @@ const noteTone = (t: string) => NOTE_TONES[t] || NOTE_TONES.slate
 
 /** `staged` (the /ops desk, Jon 12-29): a Breezeway task's assignee change STAGES through the desk's guarded move and
  *  goes out on Push, like every other /ops view. Glitches, log lines, renames and day moves still save straight away.
- *  `departuresFirst`: departure cleans lead each person's block, whatever the sort. */
-export default function GeLog({ date, lockMarket, staged, onStaged, departuresFirst }: { date: string; lockMarket?: string; staged?: boolean; onStaged?: () => void; departuresFirst?: boolean }) {
+ *  `departuresFirst`: departure cleans lead each person's block, whatever the sort.
+ *  `unassignedByProperty` (/ops, Jon 12-29): unassigned housekeeping groups by building, then unit, with the buildings
+ *  that have departure cleans first and departures first inside each building. */
+export default function GeLog({ date, lockMarket, staged, onStaged, departuresFirst, unassignedByProperty }: { date: string; lockMarket?: string; staged?: boolean; onStaged?: () => void; departuresFirst?: boolean; unassignedByProperty?: boolean }) {
   const [data, setData] = useState<Payload | null>(null)
   const [crew, setCrew] = useState<Person[]>([])
   const [loading, setLoading] = useState(true)
@@ -265,7 +286,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
       const a = byPerson.get(k) || []; a.push(r); byPerson.set(k, a)
     }
     for (const p of roster) if (!byPerson.has(p.name)) byPerson.set(p.name, [])
-    const out: { person: string; dept: string; market: string; status: string; clash: string; unrostered: boolean; rows: Row[]; vendor?: string }[] = []
+    const out: { person: string; dept: string; market: string; status: string; clash: string; unrostered: boolean; rows: Row[]; vendor?: string; title?: string }[] = []
     for (const person of Array.from(byPerson.keys())) {
       const rs = byPerson.get(person) as Row[]
       if (person.charAt(0) === VENDOR) {
@@ -307,9 +328,9 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
   // tab"). One team at a time, Housekeeping first; All stacks every table as before.
   const deptCounts = useMemo(() => {
     const m: Record<string, number> = {}
-    for (const b of bands) m[b.dept] = (m[b.dept] || 0) + b.rows.length
+    for (const b of bands) if (!locked || b.market === market) m[b.dept] = (m[b.dept] || 0) + b.rows.length
     return m
-  }, [bands])
+  }, [bands, locked, market])
   // Everything the market switch and the search leave standing, BEFORE the team tab narrows it.
   // The unassigned section is built from this, because "what has nobody on it today" is a question
   // about the day, not about the tab you happen to be looking at.
@@ -370,7 +391,10 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
 
   const totals = useMemo(() => {
     let fee = 0, hrs = 0, pay = 0, done = 0, nobody = 0, gl = 0, logs = 0
-    for (const r of rows) {
+    // A LOCKED MARKET COUNTS ITS OWN DAY (/ops 12-29): the header said "27 rows, 13 unassigned" on the Miami desk
+    // while the tables below showed Miami's 6, because the totals were taken before the market filter.
+    const inMk = locked ? rows.filter(r => r.market === market) : rows
+    for (const r of inMk) {
       if (r.kind === 'log') logs++
       fee += r.fee || 0; hrs += r.cleanHours || 0; pay += r.payout || 0
       if (r.status === 'done') done++
@@ -381,8 +405,8 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
       if (!r.person && !r.vendor) nobody++
       if (r.kind === 'glitch') gl++
     }
-    return { fee, hrs, pay, done, nobody, gl, logs, n: rows.length }
-  }, [rows])
+    return { fee, hrs, pay, done, nobody, gl, logs, n: inMk.length }
+  }, [rows, locked, market])
 
   async function assign(r: Row, p: Person | null) {
     const k = r.key
@@ -603,8 +627,8 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
   // The house tables rule BETWEEN rows and never box every cell — a twelve-column grid in cell
   // borders reads as a spreadsheet screenshot rather than as this app.
   const TD = 'px-2 py-[5px] align-middle'
-  const pill = (v: string, extra = '') =>
-    <span className={'block text-center text-[10.5px] font-semibold rounded-full border px-2 py-[2px] truncate ' + tint(v) + ' ' + extra} title={v}>{v}</span>
+  const pill = (v: string, extra = '', label = v) =>
+    <span className={'block text-center text-[10.5px] font-semibold rounded-full border px-1.5 py-[2px] truncate ' + tint(v) + ' ' + extra} title={v}>{label}</span>
 
   function Cells({ r, person }: { r: Row; person: string }) {
     const b = !!busy[r.key]
@@ -620,13 +644,13 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
               onChange={p => assign(r, p)} placeholder="—" disabled={r.kind === 'clean' && !r.taskId && !r.glitchId} />
           </div>
         </td>
-        <td className={TD + ' p-[3px]'}>{r.hub && r.hub !== '\u2014' ? pill(r.hub) : null}</td>
+        <td className={TD + ' p-[3px]'}>{r.hub && r.hub !== '\u2014' ? pill(r.hub, '', shortHub(r.hub)) : null}</td>
         {/* TYPE then LINE. The type is a tag from a short closed set you can scan down a column
             to see what sort of day somebody is having; the line beside it is Breezeway's own
             wording, plain text, because a 90-character tag is not a tag. */}
         <td className={TD + ' p-[3px]'}>{r.kind === 'log'
           ? <span className="block text-center text-[10.5px] font-semibold rounded-full border px-2 py-[2px] bg-neutral-900 text-white border-neutral-900" title="A line written on the log — Lighthouse only, not a Breezeway task">Log</span>
-          : pill(r.taskType || 'Task')}</td>
+          : pill(r.taskType || 'Task', '', shortType(r.taskType || 'Task'))}</td>
         <td className={TD + ' truncate ' + (r.status === 'done' && r.kind === 'log' ? 'text-muted line-through' : 'text-ink/85')} title={r.activity + (r.entryNote ? ' \u2014 ' + r.entryNote : '')}>{r.activity}</td>
         <td className={TD + ' text-center font-semibold text-ink truncate'} title={r.listing}>{r.listing}</td>
         <td className={TD + ' text-center tabular-nums text-ink/70'} title={r.beds == null ? '' : r.beds === 0 ? 'Studio' : r.beds + ' bedroom' + (r.beds === 1 ? '' : 's')}>
@@ -668,7 +692,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
             {r.kind === 'log' ? (<>
               <button onClick={() => logAction(r, r.status === 'done' ? 'undo' : 'done')} disabled={b}
                 title={r.status === 'done' ? 'Mark not done' : 'Mark done'}
-                className={'text-[11px] px-1 py-0.5 rounded border inline-flex items-center ' + (r.status === 'done' ? 'bg-emerald-600 text-white border-emerald-600' : 'border-line bg-white text-muted hover:text-ink')}><Check size={10} /></button>
+                className={'text-[11px] px-1 py-0.5 rounded border inline-flex items-center ' + (r.status === 'done' ? 'bg-[#0A175F] text-white border-[#0A175F]' : 'border-line bg-white text-muted hover:text-ink')}><Check size={10} /></button>
               {r.listingId && !r.taskId ? (
                 <button onClick={() => logAction(r, 'push')} disabled={b} title="Create this as a Breezeway task (same person, same day)"
                   className="text-[11px] px-1 py-0.5 rounded border border-line bg-white text-muted hover:text-ink inline-flex items-center"><Send size={10} /></button>
@@ -696,6 +720,21 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
   // The rows of ONE department's table. The department heading now sits above the table rather
   // than inside it, so the only band row left is the market — and that one disappears too the
   // moment a market is picked, because then every row below is that market.
+  /** UNASSIGNED CLEANS BY PROPERTY (/ops, Jon 12-29): one block per building, units in order inside it. Buildings with a
+   *  departure clean lead; inside a building, departures come first. Same rows, same assign control, so a pick still
+   *  stages through /api/one-page/move and keeps the helpers on the task. */
+  function byBuilding(bandsIn: typeof shown): typeof shown {
+    const isDep = (r: Row) => r.kind === 'clean' || /clean|checkout|departure/i.test(r.taskType)
+    const m = new Map<string, Row[]>()
+    for (const b of bandsIn) for (const r of b.rows) { const h = r.hub && r.hub !== '—' ? r.hub : 'No building'; const a = m.get(h) || []; a.push(r); m.set(h, a) }
+    const base = bandsIn[0]
+    if (!base) return bandsIn
+    return Array.from(m.entries())
+      .map(([h, rs]) => ({ h, rs: rs.sort((a, b) => (isDep(a) ? 0 : 1) - (isDep(b) ? 0 : 1) || a.listing.localeCompare(b.listing, undefined, { numeric: true })), dep: rs.some(isDep) }))
+      .sort((a, b) => (a.dep ? 0 : 1) - (b.dep ? 0 : 1) || a.h.localeCompare(b.h))
+      .map(g => ({ ...base, title: g.h, rows: g.rs }))
+  }
+
   function rowsFor(bandsIn: typeof shown): JSX.Element[] {
     const body: JSX.Element[] = []
     // CLEANUP (2026-10-22): the people with nothing on their day used to be full-width rows mixed in
@@ -710,9 +749,9 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
       const hrs = band.rows.reduce((t, r) => t + (r.cleanHours || 0), 0)
       const cleans = band.rows.filter(r => r.kind === 'clean').length
       const left = band.rows.filter(r => r.status !== 'done').length
-      const label = band.vendor ? band.vendor : band.person ? band.person : 'Not assigned yet'
+      const label = band.title ? band.title : band.vendor ? band.vendor : band.person ? band.person : 'Not assigned yet'
       body.push(
-        <tr key={'h:' + (band.vendor || band.person || band.dept + band.market)} className={'border-t-2 ' + (band.person || band.vendor ? 'border-line bg-neutral-50' : 'border-amber-200 bg-amber-50/70')}>
+        <tr key={'h:' + (band.title || '') + (band.vendor || band.person || band.dept + band.market)} className={'border-t-2 ' + (band.person || band.vendor ? 'border-line bg-neutral-50' : 'border-amber-200 bg-amber-50/70')}>
           <td colSpan={COLS.length} className="px-2.5 py-1.5">
             <span className="inline-flex items-center gap-2 flex-wrap text-[11.5px]">
               <span className={'font-bold ' + (band.person || band.vendor ? 'text-ink' : 'text-amber-900')}>{label}</span>
@@ -729,7 +768,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
     band.rows.forEach((r, i) => {
       body.push(
         <tr key={r.key} className={'border-t border-line transition hover:brightness-[0.97] '
-          + (r.status === 'done' ? 'bg-emerald-50/40' : !band.person ? 'bg-amber-50/40' : i % 2 ? 'bg-app/40' : 'bg-white')}>
+          + (r.status === 'done' ? 'bg-slate-50/60' : !band.person ? 'bg-amber-50/40' : i % 2 ? 'bg-app/40' : 'bg-white')}>
           <Cells r={r} person={band.person} />
         </tr>
       )
@@ -788,12 +827,12 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
         <div className="px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px]">
           <span className="font-bold text-ink text-[13px]">{prettyDate(date)}</span>
           <span className="text-muted tabular-nums">{totals.n} row{totals.n === 1 ? '' : 's'}</span>
-          {totals.done ? <span className="text-emerald-700 tabular-nums">{totals.done} done</span> : null}
-          {totals.nobody ? <span className="text-rose-700 font-semibold tabular-nums">{totals.nobody} unassigned</span> : null}
+          {totals.done ? <span className="text-slate-600 tabular-nums">{totals.done} done</span> : null}
+          {totals.nobody ? <span className="text-[#0A175F] font-bold tabular-nums">{totals.nobody} unassigned</span> : null}
           {totals.gl ? <span className="text-rose-700 tabular-nums">{totals.gl} glitch{totals.gl === 1 ? '' : 'es'}</span> : null}
           {totals.logs ? <span className="text-ink tabular-nums">{totals.logs} log line{totals.logs === 1 ? '' : 's'}</span> : null}
           <span className="text-muted tabular-nums">{scheduledToday.size} of {roster.length} on today</span>
-          {totals.fee ? <span className="text-emerald-700 font-semibold tabular-nums">{money(totals.fee)} cleaning</span> : null}
+          {totals.fee ? <span className="text-[#0A175F] font-semibold tabular-nums">{money(totals.fee)} cleaning</span> : null}
           {totals.hrs ? <span className="text-muted tabular-nums">{totals.hrs.toFixed(2).replace(/\.?0+$/, '')} h</span> : null}
           <button onClick={() => setAddFor(a => a ? null : { key: '', person: '', dept: team === 'all' ? 'housekeeping' : team })}
             className={'ml-auto text-[12px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 ' + (addFor ? 'bg-neutral-100 text-ink' : 'bg-neutral-900 text-white hover:bg-neutral-800')}>
@@ -846,7 +885,6 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
       </div>
 
       {err && <p className="text-[12px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{err}</p>}
-      {data && !data.money && <p className="text-[11px] text-muted px-1">Total payout is hidden — your access does not include money.</p>}
       {data?.partial && <p className="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center gap-1.5"><AlertTriangle size={12} />The read stopped early — some work may be missing from this day.</p>}
 
       {loading && !data ? <p className="text-[12px] text-muted px-1">Loading the day…</p> : null}
@@ -862,7 +900,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
           {(['housekeeping', 'maintenance', 'supervision', 'inspection', 'ccs', 'vendor', 'other', 'all'] as string[])
             .filter(k => k === 'all' || k === 'housekeeping' || k === team || (deptCounts[k] || 0) > 0)
             .map(k => {
-              const n = k === 'all' ? rows.length : (deptCounts[k] || 0)
+              const n = k === 'all' ? totals.n : (deptCounts[k] || 0)
               return (
                 <button key={k} onClick={() => setTeam(k)}
                   className={'text-[12px] font-semibold px-3 py-1.5 -mb-px border-b-2 ' + (team === k ? 'border-ink text-ink' : 'border-transparent text-muted hover:text-ink')}>
@@ -882,10 +920,10 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
         if (!n) return null
         return (
           <div className="space-y-1">
-            <div className="flex items-baseline gap-2 pl-2.5 pr-1 pt-2 pb-1 mt-2 border-l-4 border-rose-400">
+            <div className="flex items-baseline gap-2 pl-2.5 pr-1 pt-2 pb-1 mt-2 border-l-4 border-[#0A175F]">
               <h3 className="text-[14px] font-bold text-ink">Unassigned</h3>
-              <span className="text-[10.5px] uppercase tracking-wider font-semibold text-muted">the day</span>
-              <span className="text-[10.5px] text-rose-700 font-semibold tabular-nums">{n} row{n === 1 ? '' : 's'} with nobody on them</span>
+              <span className="text-[12px] font-semibold text-slate-600">The day</span>
+              <span className="text-[11.5px] text-[#0A175F] font-bold tabular-nums">{n} with nobody on them</span>
               <button onClick={() => setAddFor({ key: '\u0003unassigned', person: '', dept: team === 'all' ? 'housekeeping' : team })}
                 className="ml-auto text-[10.5px] font-semibold text-muted hover:text-ink inline-flex items-center gap-0.5"><Plus size={11} /> Add here</button>
             </div>
@@ -902,24 +940,25 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
               })
               .map(k => {
                 const [dept, mk] = k.split('\u0000')
-                const grp = unassigned.filter(b => b.dept + '\u0000' + b.market === k)
+                const grp0 = unassigned.filter(b => b.dept + '\u0000' + b.market === k)
+                const grp = unassignedByProperty && deptKey(dept) === 'housekeeping' ? byBuilding(grp0) : grp0
                 const gn = grp.reduce((t, b) => t + b.rows.length, 0)
                 if (!gn) return null
                 return (
                   <div key={k} className="space-y-1">
                     <div className={'flex items-baseline gap-2 pl-2.5 pr-1 pt-1.5 pb-1 border-l-4 ' + marketBar(mk)}>
                       <h4 className="text-[12px] font-bold text-ink">{mk || 'No market set'}</h4>
-                      <span className="text-[10.5px] uppercase tracking-wider font-semibold text-muted">{DEPT_LABEL[dept] || dept}</span>
-                      <span className="text-[10.5px] text-rose-700 font-semibold tabular-nums">{gn}</span>
+                      <span className="text-[12px] font-semibold text-slate-600">{DEPT_LABEL[dept] || dept}</span>
+                      <span className="text-[11.5px] text-[#0A175F] font-bold tabular-nums">{gn}</span>
                       <button onClick={() => setAddFor({ key: '\u0003u' + k, person: '', dept })}
                         className="ml-auto text-[10.5px] font-semibold text-muted hover:text-ink inline-flex items-center gap-0.5"><Plus size={11} /> Add here</button>
                     </div>
                     {addBar('\u0003u' + k)}
-                    <div className="overflow-x-auto rounded-xl border border-rose-200 bg-white">
+                    <div className="overflow-x-auto rounded-xl border border-line bg-white">
                       <table className="text-[11px] border-collapse w-full" style={{ tableLayout: 'fixed', minWidth: GRID_W }}>
                         <colgroup>{COLS.map(c => <col key={c.k} style={{ width: c.w }} />)}</colgroup>
                         <thead className="sticky top-0 z-10">
-                          <tr className="bg-neutral-50 text-neutral-500 text-[10px] uppercase tracking-wider font-semibold">
+                          <tr className="bg-neutral-50 text-slate-500 text-[11px] font-semibold">
                             {COLS.map(c => (
                               <th key={c.k} title={c.full || undefined}
                                 className={'bg-neutral-50 border-b border-line px-2 py-2 font-semibold leading-tight ' + (c.align || 'text-left')}>
@@ -948,9 +987,9 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
               {/* MARKET FIRST, IN BIG LETTERS (Jon, 2026-10-23: "a better separation between Miami
                   and Broward"). The team is the tab above; the market is what this table is. */}
               <h3 className="text-[14px] font-bold text-ink">{(sec as any).market}</h3>
-              {team === 'all' ? <span className="text-[10.5px] uppercase tracking-wider font-semibold text-muted">{sec.label}</span> : null}
+              {team === 'all' ? <span className="text-[12px] font-semibold text-slate-600">{sec.label}</span> : null}
               <span className="text-[10.5px] text-muted tabular-nums">{n} row{n === 1 ? '' : 's'} · {sec.bands.filter(b => b.person).length} on it</span>
-              {rev > 0 ? <span className="text-[10.5px] text-emerald-700 font-semibold tabular-nums" title="Cleaning revenue on this table's checkouts">{money(rev)} cleaning</span> : null}
+              {rev > 0 ? <span className="text-[11px] text-[#0A175F] font-semibold tabular-nums" title="Cleaning revenue on this table's checkouts">{money(rev)} cleaning</span> : null}
               <button onClick={() => setAddFor({ key: String(sec.key), person: '', dept: String(sec.key).split('\u0000')[0] || 'housekeeping' })}
                 className="ml-auto text-[10.5px] font-semibold text-muted hover:text-ink inline-flex items-center gap-0.5"><Plus size={11} /> Add here</button>
             </div>
@@ -965,7 +1004,7 @@ export default function GeLog({ date, lockMarket, staged, onStaged, departuresFi
                   it — and it STICKS per table, because twelve columns are unreadable the moment
                   the labels scroll off. */}
               <thead className="sticky top-0 z-10">
-                <tr className="bg-neutral-50 text-neutral-500 text-[10px] uppercase tracking-wider font-semibold">
+                <tr className="bg-neutral-50 text-slate-500 text-[11px] font-semibold">
                   {COLS.map(c => (
                     <th key={c.k} title={c.full || undefined}
                       className={'bg-neutral-50 border-b border-line px-2 py-2 font-semibold leading-tight ' + (c.align || 'text-left')}>

@@ -408,7 +408,7 @@ export function SuggestionsBand({ market }: { market: string }) {
           white card, app-grey header strip, micro-caps label, one brand accent. */}
       <div className="px-3 py-2 bg-app border-b border-line flex items-center gap-2">
         <button type="button" onClick={() => setOpen(o => !o)} className="flex items-center gap-2 min-w-0 flex-1 text-left">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted shrink-0">Suggested today</span>
+          <span className="text-[12px] font-semibold text-slate-600 shrink-0">Suggested today</span>
           {list.length > 0 && (
             <span className="text-[10px] font-bold text-white bg-brand-500 rounded-full px-1.5 py-0.5 tabular-nums leading-none shrink-0">{list.length}</span>
           )}
