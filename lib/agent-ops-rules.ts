@@ -152,6 +152,8 @@ export function glBody(a: GlArgs) {
 /** The fields guesty_listing_set may change on an onboarding listing. Never channels, prices or photos; the calendar only
  *  toward closed (calendarBlocked). */
 export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: number; accommodates?: number; active?: false
+  /** Jon 12-29 ("change the internal name/nickname to W 1406"): Guesty's internal nickname only, never the public title. */
+  nickname?: string
   /** Jon 12-14: a new listing stays closed until the team opens it by hand. true = Guesty's calendar default becomes
    *  BLOCKED (nights nobody opened stay shut). Only ever true: opening the default is a person's call, never an op. */
   calendarBlocked?: true
@@ -162,7 +164,7 @@ export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: numbe
 /** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
 export function glPatchMismatch(p: GlPatch, l: any): string[] {
   const out: string[] = []
-  for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates', 'active'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
+  for (const k of ['isListed', 'bedrooms', 'bathrooms', 'accommodates', 'active', 'nickname'] as const) if (p[k] !== undefined && l?.[k] !== p[k]) out.push(k)
   if (p.address && String(l?.address?.street || '') !== p.address.street) out.push('address')
   if (p.calendarBlocked && l?.calendarRules?.defaultAvailability !== 'BLOCKED') out.push('calendarBlocked')
   if (p.basePrice !== undefined && Number(l?.prices?.basePrice) !== p.basePrice) out.push('basePrice')
@@ -720,6 +722,7 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       if (o.bedrooms !== undefined) { const v = num(o.bedrooms); if (!Number.isInteger(v) || v < 0 || v > 20) return { ok: false, error: 'bedrooms must be a whole number 0-20' }; patch.bedrooms = v }
       if (o.bathrooms !== undefined) { const v = num(o.bathrooms); if (!Number.isFinite(v) || v < 0 || v > 20 || (v * 2) % 1 !== 0) return { ok: false, error: 'bathrooms must be 0-20 in halves' }; patch.bathrooms = v }
       if (o.accommodates !== undefined) { const v = num(o.accommodates); if (!Number.isInteger(v) || v < 1 || v > 30) return { ok: false, error: 'accommodates must be a whole number 1-30' }; patch.accommodates = v }
+      if (o.nickname !== undefined) { const v = s(o.nickname).replace(/\s+/g, ' '); if (!v || v.length > 60 || !GL_TEXT.test(v)) return { ok: false, error: 'nickname is empty, over 60 characters, or has unusual characters' }; patch.nickname = v }
       if (o.address !== undefined) {
         const ad = o.address && typeof o.address === 'object' ? o.address : {}
         const street = s(ad.street), apt = s(ad.unit ?? ad.apt), city = s(ad.city), state = s(ad.state), zipcode = s(ad.zipcode ?? ad.zip), country = s(ad.country) || 'United States'
@@ -739,7 +742,7 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
         if (Object.keys(patch).length) return { ok: false, error: 'an archive row changes nothing else; send active:false alone' }
         patch.active = false
       }
-      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, bedrooms, bathrooms, accommodates, address, calendarBlocked:true, basePrice, cleaningFee or active:false' }
+      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, nickname, bedrooms, bathrooms, accommodates, address, calendarBlocked:true, basePrice, cleaningFee or active:false' }
       return { ok: true, args: { op, listingId, patch } }
     }
     case 'onboard_link_listing': {
