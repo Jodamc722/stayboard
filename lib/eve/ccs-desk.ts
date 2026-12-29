@@ -38,6 +38,7 @@ import { EVE_CHANNELS } from '@/lib/slack-rules'
 import { postToChannel, postThreadReply } from '@/lib/slack'
 import { nameMatches, nameTokens } from '@/lib/person-name'
 import { agentAllowed, stepDown } from './agent-mode'
+import { askEscalation, askNudge, shiftText } from './teammate-voice'
 
 export const CCS_DESK_KEY = 'eve_ccs_desk'
 
@@ -112,10 +113,11 @@ export function askKindOf(text: string): AskKind {
   return 'other'
 }
 
-const ASK_LABEL: Record<AskKind, string> = {
-  inquiry: 'wants to book', discount: 'asking for a discount', extension: 'wants to extend', callback: 'wants a call back',
-  refund: 'asking for a refund', change: 'wants a change', other: 'guest ask',
+const ASK_ABOUT: Record<AskKind, string> = {
+  inquiry: 'booking', discount: 'a discount', extension: 'staying longer', callback: 'a call back',
+  refund: 'a refund', change: 'a change to the booking', other: 'what they asked',
 }
+const aboutOf = (it: AskItem): string => ASK_ABOUT[(it.evidence?.ask as AskKind) || askKindOf(it.evidence?.text || it.summary)] || ASK_ABOUT.other
 
 // ── Escalation ──────────────────────────────────────────────────────────────────────────────────
 
@@ -147,20 +149,13 @@ export function escalationTags(cfg: CcsDeskCfg, directory: Record<string, string
 }
 
 export function escalationText(it: AskItem, why: string, tags: string[]): string {
-  const kind = ASK_LABEL[(it.evidence?.ask as AskKind) || askKindOf(it.evidence?.text || it.summary)]
-  const guest = it.evidence?.guest ? `${it.evidence.guest} ` : ''
-  const unit = it.unit ? ` · ${it.unit}` : ''
-  return `${tags.join(' ')} 🔔 *${why}* — ${guest}${kind}${unit}. ${it.summary.slice(0, 160)}${it.owner_name ? ` · with ${it.owner_name}` : ' · nobody has it yet'}. Reply here with what was offered or "done" when it is settled.`
+  return askEscalation({ tags, guest: it.evidence?.guest || null, unit: it.unit || null, kind: aboutOf(it), summary: it.summary, owner: it.owner_name || null })
 }
 
 // ── The nudge, with a one-hour clock ────────────────────────────────────────────────────────────
 
 export function askNudgeText(it: AskItem, who: string | null, minutes: number): string {
-  const lead = who ? who + ' — ' : ''
-  const kind = ASK_LABEL[(it.evidence?.ask as AskKind) || askKindOf(it.evidence?.text || it.summary)]
-  const guest = it.evidence?.guest ? `${it.evidence.guest} ` : 'this guest '
-  const age = minutes >= 120 ? `${Math.round(minutes / 60)} hours` : `${Math.round(minutes)} minutes`
-  return `${lead}${guest}${kind}${it.unit ? ` (${it.unit})` : ''} — ${age} and no reply in this thread. Did we answer them? Reply "done" and I'll close it, or tell me what's holding it and I'll help.`
+  return askNudge({ who, guest: it.evidence?.guest || null, unit: it.unit || null, kind: aboutOf(it), minutes })
 }
 
 /** Age of the item in minutes. */
@@ -223,24 +218,8 @@ function etDate(now = new Date()): string {
  * `listed` is how many handoffs each ask has already been on (state kept by runHandoff).
  */
 export function handoffText(open: AskItem[], now = Date.now(), listed: Record<string, number> = {}): string {
-  const kindOf = (it: AskItem) => ASK_LABEL[(it.evidence?.ask as AskKind) || askKindOf(it.evidence?.text || it.summary)]
-  const ageOf = (it: AskItem) => { const m = ageMinutes(it, now); return m >= 120 ? `${Math.round(m / 60)}h` : `${Math.round(m)}m` }
-  const full = (it: AskItem) => `• ${it.evidence?.guest ? it.evidence.guest + ' · ' : ''}${kindOf(it)}${it.unit ? ` · ${it.unit}` : ''} — ${it.summary.slice(0, 110)} · ${it.owner_name || '_nobody_'} · ${ageOf(it)}`
-  const short = (it: AskItem) => `• ${it.evidence?.guest || kindOf(it)}${it.unit ? ` · ${it.unit}` : ''} · ${it.owner_name || '_nobody_'} · ${ageOf(it)}${(listed[it.id] || 0) >= 2 ? ` · ${listed[it.id] + 1}${ordinal(listed[it.id] + 1)} list` : ''}`
-  if (!open.length) return `*CCS handoff* — no open guest asks. Clean slate.`
-  const sorted = [...open].sort((a, b) => Date.parse(a.first_seen) - Date.parse(b.first_seen))
-  const fresh = sorted.filter(it => !(listed[it.id] > 0))
-  const carried = sorted.filter(it => listed[it.id] > 0)
-  const needName = carried.filter(it => !it.owner_name && (listed[it.id] || 0) >= 2)
-  const parts: string[] = [`*CCS handoff — ${open.length} open guest ask${open.length === 1 ? '' : 's'}*`]
-  if (needName.length) parts.push(`:red_circle: *${needName.length} ${needName.length === 1 ? 'has' : 'have'} been on this list ${needName.length === 1 ? 'twice' : 'twice or more'} with nobody on ${needName.length === 1 ? 'it' : 'them'} — reply in the thread with a name:*\n${needName.slice(0, 6).map(short).join('\n')}`)
-  if (fresh.length) parts.push(`*New since the last handoff (${fresh.length})*\n${fresh.slice(0, 12).map(full).join('\n')}${fresh.length > 12 ? `\n…and ${fresh.length - 12} more` : ''}`)
-  const rest = carried.filter(it => !needName.includes(it))
-  if (rest.length) parts.push(`*Still open (${rest.length})*\n${rest.slice(0, 12).map(short).join('\n')}${rest.length > 12 ? `\n…and ${rest.length - 12} more` : ''}`)
-  parts.push(`Reply "done" in each thread when it is settled and I take it off the list.`)
-  return parts.join('\n')
+  return shiftText(open.map(it => ({ guest: it.evidence?.guest || null, unit: it.unit || null, kind: aboutOf(it), summary: it.summary, owner: it.owner_name || null, minutes: ageMinutes(it, now), times: listed[it.id] || 0 })))
 }
-const ordinal = (n: number) => (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th')
 
 /** What an ask looks like to the handoff: a new message, a status or an owner change makes it new again. */
 export function askSignature(it: AskItem): string {
@@ -273,7 +252,15 @@ export async function runHandoff(open: AskItem[], cfg: CcsDeskCfg, now = new Dat
   const escalated: Record<string, string> = {}
   const shown: AskItem[] = []
   let hidden = 0, escNow = 0
+  // LOOKED AT AGAIN FIRST (Jon 12-27: "sometimes you post things in Slack that are already completed"). Four of nine asks
+  // on one December list were settled: the Breezeway task was closed, or the thread said so.
+  const { itemNow } = await import('./still-open')
   for (const it of open) {
+    const seen = await itemNow(it as any).catch(() => ({ over: null as string | null }))
+    if (seen.over) {
+      try { await supabaseAdmin().from('eve_slack_items').update({ status: 'closed', closed_reason: 'checked before the handoff: ' + seen.over, closed_at: new Date().toISOString() }).eq('id', it.id).eq('status', 'open') } catch { /* it is left off this list either way */ }
+      continue
+    }
     const sig = askSignature(it)
     if (priorEsc[it.id] !== undefined) {
       // Escalated already: off the list while nothing has moved; back on, counted from zero, once it has.

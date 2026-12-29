@@ -14,12 +14,12 @@
 // Snapshots are best-effort: a backup failure never blocks the change that triggered it.
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
-import { ITEMS, GRANTS, VAULT_BUCKET, encryptSecret, decryptSecret, vaultKeyReady, logAccess } from './vault'
+import { ITEMS, GRANTS, VAULT_BUCKET, encryptSecret, decryptSecret, vaultKeyReady, logAccess, readNotesOf } from './vault'
 
 export const BACKUP_PREFIX = 'backups/'
 const KEEP = 60                       // newest snapshots kept; older ones are pruned
 
-/** Columns of the CSV backup — and, by design, of the CSV import. */
+/** Columns of the CSV backup. The import screen (lib/vault-import) reads the same ones, so a backup is also a restore. */
 export const CSV_COLUMNS = ['category', 'title', 'username', 'password', 'url', 'building', 'unit', 'notes', 'tags', 'kind', 'expires_on', 'owner', 'updated_at'] as const
 
 async function ensureBucket(sb: ReturnType<typeof supabaseAdmin>) {
@@ -107,79 +107,12 @@ export function itemsToCsv(rows: any[]): string {
   for (const r of rows) {
     let password = ''
     if (r.secret_cipher) { try { password = decryptSecret(String(r.secret_cipher)) } catch { password = '(unreadable — stored under a different VAULT_KEY)' } }
+    let notes = ''
+    try { notes = readNotesOf(r) } catch { notes = '(unreadable — stored under a different VAULT_KEY)' }
     lines.push([
-      r.category, r.title, r.username, password, r.url, r.property_id, r.unit_no, r.description,
+      r.category, r.title, r.username, password, r.url, r.property_id, r.unit_no, notes,
       Array.isArray(r.tags) ? r.tags.join(',') : '', r.kind, r.expires_on, r.owner_email, r.updated_at,
     ].map(csvCell).join(','))
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n'
 }
-
-/** RFC-4180-ish parser: quoted fields, doubled quotes, CR/LF inside quotes. Returns rows of cells. */
-export function parseCsv(text: string): string[][] {
-  const src = String(text || '').replace(/^\uFEFF/, '')
-  const rows: string[][] = []
-  let row: string[] = [], cell = '', q = false
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i]
-    if (q) {
-      if (c === '"') { if (src[i + 1] === '"') { cell += '"'; i++ } else q = false }
-      else cell += c
-    } else if (c === '"') q = true
-    else if (c === ',') { row.push(cell); cell = '' }
-    else if (c === '\n' || c === '\r') {
-      if (c === '\r' && src[i + 1] === '\n') i++
-      row.push(cell); rows.push(row); row = []; cell = ''
-    } else cell += c
-  }
-  if (cell.length || row.length) { row.push(cell); rows.push(row) }
-  return rows.filter(r => r.some(x => x.trim() !== ''))
-}
-
-export type ImportRow = {
-  category: string; title: string; username: string; password: string; url: string
-  building: string; unit: string; notes: string; tags: string[]; kind: 'secret' | 'file' | 'note'; expires_on: string
-}
-
-/** Header-driven: columns may come in any order; unknown columns are ignored. */
-export function csvToImportRows(text: string): { rows: ImportRow[]; problems: string[] } {
-  const grid = parseCsv(text)
-  const problems: string[] = []
-  if (!grid.length) return { rows: [], problems: ['The file is empty.'] }
-  const head = grid[0].map(h => h.trim().toLowerCase().replace(/[^a-z_]/g, ''))
-  const idx = (names: string[]) => { for (const n of names) { const i = head.indexOf(n); if (i >= 0) return i } return -1 }
-  const col = {
-    category: idx(['category', 'shelf', 'section']),
-    title: idx(['title', 'name', 'service', 'account']),
-    username: idx(['username', 'user', 'login', 'email']),
-    password: idx(['password', 'secret', 'code', 'pw']),
-    url: idx(['url', 'link', 'website']),
-    building: idx(['building', 'property', 'property_id']),
-    unit: idx(['unit', 'unit_no']),
-    notes: idx(['notes', 'description', 'note']),
-    tags: idx(['tags']),
-    kind: idx(['kind', 'type']),
-    expires_on: idx(['expires_on', 'expires', 'expiry']),
-  }
-  if (col.title < 0) return { rows: [], problems: ['No "title" column. The header row needs at least: title, username, password.'] }
-  const rows: ImportRow[] = []
-  const get = (r: string[], i: number) => (i >= 0 && i < r.length ? String(r[i] || '').trim() : '')
-  grid.slice(1).forEach((r, n) => {
-    const title = get(r, col.title).slice(0, 160)
-    if (!title) { problems.push('Row ' + (n + 2) + ': no title — skipped.'); return }
-    const password = get(r, col.password)
-    let kind = get(r, col.kind).toLowerCase() as ImportRow['kind']
-    if (!['secret', 'file', 'note'].includes(kind)) kind = password ? 'secret' : 'note'
-    if (kind === 'secret' && !password) { problems.push('Row ' + (n + 2) + ' (' + title + '): no password — stored as a note.'); kind = 'note' }
-    rows.push({
-      category: get(r, col.category).toLowerCase().slice(0, 40) || 'company',
-      title, username: get(r, col.username).slice(0, 200), password: password.slice(0, 4000),
-      url: get(r, col.url).slice(0, 500), building: get(r, col.building).slice(0, 60), unit: get(r, col.unit).slice(0, 40),
-      notes: get(r, col.notes).slice(0, 4000),
-      tags: get(r, col.tags).split(/[,;|]/).map(t => t.trim().slice(0, 40)).filter(Boolean).slice(0, 12),
-      kind, expires_on: get(r, col.expires_on).slice(0, 10),
-    })
-  })
-  return { rows, problems }
-}
-

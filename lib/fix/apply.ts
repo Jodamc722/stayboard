@@ -6,10 +6,12 @@
 // somebody has changed again since.
 import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
-import { dataProposalProblem, isMirror, MAX_ROWS_PER_FIX, type DataProposal } from './rules'
+import { dataProposalProblem, isMirror, sqlProblem, MAX_ROWS_PER_FIX, type DataProposal } from './rules'
 
 /** One read-only SELECT through fix_read_sql (GET → PostgREST runs it in a READ ONLY transaction). */
 export async function readSql(q: string): Promise<{ rows: any[] } | { error: string }> {
+  const bad = sqlProblem(q)
+  if (bad) return { error: bad }
   const { data, error } = await supabaseAdmin().rpc('fix_read_sql', { q }, { get: true } as any)
   if (error) return { error: String(error.message || error).slice(0, 400) }
   return { rows: Array.isArray(data) ? data : [] }

@@ -17,7 +17,7 @@ export type Feature = { key: string; label: string; path: string; group: string 
 // 2026-11-20 (Jon: "get rid of tabs that we do not use… think a professional webapp"): eleven groups became
 // eight, the same headings the sidebar shows. Only the `group` of each feature below moved with its
 // desk; no key, path or level changed, so every role keeps exactly the access it had.
-export const GROUP_ORDER = ['GM home', 'Today', 'My Boards', 'Eve', 'Operations', 'Guests', 'Properties', 'Owners & sales', 'Money & team', 'Settings', 'Garden Hotel']
+export const GROUP_ORDER = ['GM home', 'Today', 'My Boards', 'Eve', 'Vault', 'Operations', 'Guests', 'Properties', 'Owners & sales', 'Money & team', 'Settings', 'Garden Hotel']
 
 export const FEATURES: Feature[] = [
   // GM HOME (Jon, 2026-12-07: "build a full app homepage for GM… high level KPI"). The business on one
@@ -183,7 +183,7 @@ export const FEATURES: Feature[] = [
   // connected per channel, offline in Guesty, reply owed, optimization and photo work, blocked units,
   // the per-listing board and the review report. View reads it; edit may rebuild its cache.
   { key: 'admin-desk',    label: 'Admin desk',        path: '/admin', group: 'Properties' },
-  { key: 'vault',         label: 'Vault',             path: '/vault', group: 'Settings' },
+  { key: 'vault',         label: 'Vault',             path: '/vault', group: 'Vault' },
   // Share Links hub (2026-08-18, Jon): "a place where I can create those links based on
   // properties, units, owners and customize them to show different information." Carries live
   // money data, so like Integrations it is deliberately left out of the ops/cs/data bundles.

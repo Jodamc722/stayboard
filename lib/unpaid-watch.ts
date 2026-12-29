@@ -13,6 +13,7 @@ import { getSlackRules, EVE_CHANNELS, BERNADETTE_SLACK_ID, CCS_SLACK_GROUP_ID } 
 import { draft } from './slack-queue'
 import { mention, slackGet } from './slack'
 import { recordRun } from './automation-runs'
+import { sayUnit } from './eve/teammate-voice'
 import { UNPAID_WATCH_KEY, UNPAID_CONFIG_KEY, cleanUnpaidConfig, safeUnpaidChannel, withinDays, cleanWatchState, watchItems, decide, dailyItems, nextWatchState, watchMessage, type WatchRow, type WatchItem } from './unpaid-watch-rules'
 
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
@@ -54,7 +55,7 @@ export async function runUnpaidWatch(opts: { dry?: boolean; by?: string } = {}):
     const state = cleanWatchState(raw)
     const d = decide(items, state, today, hour)
     const { shown, held } = dailyItems(items, d, today)
-    const { body, summary } = watchMessage(shown, d, APP_URL, TAGS, held, { count: win.later, until: win.until })
+    const { body, summary } = watchMessage(shown, d, APP_URL, TAGS, held, { count: win.later, until: win.until }, sayUnit)
     if (d.post && !shown.length) { d.post = false; d.why = 'only group blocks today; they are listed Mondays' }
     if (opts.dry) {
       return { ok: true, posted: false, why: d.post ? 'would post: ' + d.why : d.why, counts, channelId: target, later: win.later, preview: shown.length ? body : '',

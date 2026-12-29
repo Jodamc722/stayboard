@@ -24,6 +24,7 @@ import { pageRows } from './db-page'
 import { trAllCallsSince } from './talkroute'
 import { transcribeUrl, transcriptScript, transcribeReady, getTranscribeSettings, transcribeFrom, TRANSCRIBE_DEFAULTS } from './transcribe'
 import { readCall, type CallIntel } from './call-intel'
+import { noSpeech, callFinished } from './transcribe-rules'
 import { callConnected } from './talkroute-sync'
 import { getToken as guestyToken } from './guesty'
 import { appendReservationNote } from './guesty-res-notes'
@@ -81,7 +82,7 @@ export function noteLineFor(call: any, intel: CallIntel | null): string {
   const dir = call.direction === 'inbound' ? 'guest called in' : 'we called'
   const by = call.caller_name ? ` · ${call.caller_name}` : ''
   const head = `${dir} · ${mins(Number(call.duration) || 0)}${by}`
-  const body = intel?.summary ? intel.summary : 'Connected; no note recorded.'
+  const body = intel?.summary ? intel.summary : (noSpeech(call) ? 'Connected; the recording has no speech on it.' : 'Connected; no note recorded.')
   const promised = intel?.promised?.length ? ` · We promised: ${intel.promised.join('; ')}.` : ''
   const issues = intel?.issues?.length ? ` · Flagged: ${intel.issues.join('; ')}.` : ''
   // The transcript link rides along, so anyone reading the note in Guesty can hear the whole call.
@@ -142,6 +143,8 @@ export async function processCallIntel(sb: any, opts: { deadline?: number; limit
     rep.considered++
     const seconds = Number(c.duration) || 0
     try {
+      // ── 0. Already finished: put the status back so it leaves the queue. ──────────────────
+      if (callFinished(c)) { await mark(sb, c.id, { transcript_status: 'done' }); rep.skipped++; continue }
       // ── 1. Should this call be transcribed at all? ──────────────────────────────────────────
       if (callConnected(c) !== 'answered') {
         await mark(sb, c.id, { transcript_status: 'none' }); rep.skipped++
@@ -160,6 +163,12 @@ export async function processCallIntel(sb: any, opts: { deadline?: number; limit
       else if (seconds < minSeconds) { await mark(sb, c.id, { transcript_status: 'skipped', transcript_error: `Under ${minSeconds}s` }); rep.skipped++ }
       else if (!ready) { rep.skipped++; continue }          // no key: leave it pending for later
       else if (cap > 0 && spend >= cap) { rep.skipped++; rep.errors.push(`Daily transcription cap $${cap} reached`); break }
+      else if (c.transcript_status === 'done' && noSpeech(c)) {
+        // Transcribed before and nothing was heard: never pay for it again. The booking still
+        // gets its one line, below.
+        await mark(sb, c.id, { transcript_status: 'skipped', transcript_error: 'No speech in the recording' })
+        c.transcript_status = 'skipped'; rep.skipped++
+      }
       else if (!c.transcript) {
         // ── 2. Transcribe. A dead signed URL is re-minted once from Talkroute. ────────────────
         let url = String(c.recording_url || '')
@@ -179,9 +188,11 @@ export async function processCallIntel(sb: any, opts: { deadline?: number; limit
         }
         spend += t.usd; rep.usd += t.usd; rep.transcribed++
         c.transcript = transcriptScript(t.lines, t.text)
+        const heard = !noSpeech(c)
+        if (!heard) c.transcript_status = 'skipped'
         await mark(sb, c.id, {
-          transcript: c.transcript, transcript_status: 'done', transcript_at: new Date().toISOString(),
-          audio_seconds: t.seconds, cost_usd: t.usd, transcript_error: null, recording_url: url || c.recording_url,
+          transcript: c.transcript, transcript_status: heard ? 'done' : 'skipped', transcript_at: new Date().toISOString(),
+          audio_seconds: t.seconds, cost_usd: t.usd, transcript_error: heard ? null : 'No speech in the recording', recording_url: url || c.recording_url,
           recording_seen_at: new Date().toISOString(),
         })
       }

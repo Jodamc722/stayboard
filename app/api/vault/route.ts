@@ -8,11 +8,12 @@ import { isVrLogin, hotelOnlyRes } from '@/lib/vr-gate'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import {
   ITEMS, GRANTS, COLLECTIONS, accessFor, grantedItemIds, collectionsFor, logAccess, publicItem,
-  encryptSecret, maskHint, vaultKeyReady, isMissingTable, vaultAccessFor, inAllowedVault, UNLOCK_SECONDS,
+  encryptSecret, openWindow, vaultKeyReady, isMissingTable, vaultAccessFor, inAllowedVault, UNLOCK_SECONDS,
   type VaultKind, type VaultLevel,
 } from '@/lib/vault'
 import { snapshotVault } from '@/lib/vault-backup'
 import { currentVaultCode } from '@/lib/shareAuth'
+import { BANK, BANK_HINT, bankTouched, cleanBank, looksLikeAccountNumber, changedWords } from '@/lib/vault-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -49,7 +50,16 @@ export async function GET(req: NextRequest) {
       })
     }
 
-    let sel = db.from(ITEMS).select('*').is('deleted_at', null).order('updated_at', { ascending: false }).limit(500)
+    // LOCKED = NOTHING ON SCREEN (Jon, 2026-12-23). Names, usernames and links come only while the window is open.
+    const win = await openWindow(req, me, owner)
+    if (!win.ok) {
+      return NextResponse.json({
+        ok: true, locked: true, items: [], grants: [], me, isOwner: owner, isAdmin: access.role === 'admin', collections: [],
+        keyReady: vaultKeyReady(), codeSet: !!(await currentVaultCode()), access: accessInfo, counts: { total: 0, expiring: 0 },
+      })
+    }
+
+    let sel = db.from(ITEMS).select('*').is('deleted_at', null).order('updated_at', { ascending: false }).limit(1000)
     if (category) sel = sel.eq('category', category)
     const { data, error } = await sel
     if (error) {
@@ -74,7 +84,7 @@ export async function GET(req: NextRequest) {
 
     if (q) {
       rows = rows.filter(r => (
-        str(r.title) + ' ' + str(r.description) + ' ' + str(r.username) + ' ' +
+        str(r.title) + ' ' + str(r.username) + ' ' +
         str(r.doc_name) + ' ' + str(r.property_id) + ' ' + str(r.unit_no) + ' ' +
         (Array.isArray(r.tags) ? r.tags.join(' ') : '')
       ).toLowerCase().includes(q))
@@ -139,13 +149,36 @@ export async function POST(req: NextRequest) {
   const me = String(access.email || '')
 
   const b = await req.json().catch(() => ({} as any))
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
   const kind = (['secret', 'file', 'note'].includes(b.kind) ? b.kind : 'secret') as VaultKind
   const title = trimmed(b.title, 160)
   if (!title) return NextResponse.json({ ok: false, error: 'Give it a name you would recognise in a year.' }, { status: 400 })
 
+  // BANK DETAILS (2026-12-22, lib/vault-rules): every field is sealed as one value, nothing typed is kept
+  // beside it, and the item is always private to its owner and the people named on it.
+  const isBank = trimmed(b.category, 40) === BANK
+  if (isBank) {
+    if (looksLikeAccountNumber(title)) return NextResponse.json({ ok: false, error: 'Keep numbers out of the name: it shows on the list. Something like "Operating account" is enough.' }, { status: 400 })
+    if (!vaultKeyReady()) return NextResponse.json({ ok: false, error: 'VAULT_KEY is not set on the server, so secrets cannot be stored yet.' }, { status: 503 })
+    const bank = cleanBank(b.bank)
+    if (!bank.ok) return NextResponse.json({ ok: false, error: bank.error }, { status: 400 })
+    try {
+      const { data, error } = await supabaseAdmin().from(ITEMS).insert({
+        kind: 'secret', category: BANK, title, tags: [], collection_id: null, owner_email: me, created_by: me,
+        secret_cipher: encryptSecret(JSON.stringify(bank.value)), secret_hint: BANK_HINT,
+      }).select('*').single()
+      if (error || !data) return NextResponse.json({ ok: false, error: 'Could not store that. Nothing was saved.' }, { status: 500 })
+      await logAccess({ itemId: (data as any).id, email: me, action: 'create', detail: 'bank details: ' + title, ip: ipOf(req) })
+      await snapshotVault('create', me)
+      return NextResponse.json({ ok: true, item: publicItem(data, 'manage') })
+    } catch { return NextResponse.json({ ok: false, error: 'Could not store that. Nothing was saved.' }, { status: 500 }) }
+  }
+
   const secret = typeof b.secret === 'string' ? b.secret : ''
   if (kind === 'secret' && !secret) return NextResponse.json({ ok: false, error: 'Nothing to store — type the code or password.' }, { status: 400 })
-  if (secret && !vaultKeyReady()) {
+  const notes = trimmed(b.description, 4000)
+  if ((secret || notes) && !vaultKeyReady()) {
     return NextResponse.json({ ok: false, error: 'VAULT_KEY is not set on the server, so secrets cannot be stored yet.' }, { status: 503 })
   }
 
@@ -154,7 +187,6 @@ export async function POST(req: NextRequest) {
       kind,
       category: trimmed(b.category, 40) || 'company',
       title,
-      description: trimmed(b.description, 4000) || null,
       property_id: trimmed(b.property_id, 60) || null,
       unit_no: trimmed(b.unit_no, 40) || null,
       reservation_id: trimmed(b.reservation_id, 60) || null,
@@ -166,10 +198,8 @@ export async function POST(req: NextRequest) {
       owner_email: me,
       created_by: me,
     }
-    if (secret) {
-      row.secret_cipher = encryptSecret(secret)
-      row.secret_hint = trimmed(b.secret_hint, 60) || maskHint(secret)
-    }
+    if (secret) row.secret_cipher = encryptSecret(secret)
+    if (notes) row.notes_cipher = encryptSecret(notes)
 
     const { data, error } = await supabaseAdmin().from(ITEMS).insert(row).select('*').single()
     if (error) {
@@ -192,10 +222,12 @@ export async function PATCH(req: NextRequest) {
   const b = await req.json().catch(() => ({} as any))
   const id = trimmed(b.id, 60)
   if (!id) return NextResponse.json({ ok: false, error: 'Which item?' }, { status: 400 })
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
 
   try {
     const db = supabaseAdmin()
-    const { data: item } = await db.from(ITEMS).select('id, owner_email, collection_id, title').eq('id', id).is('deleted_at', null).maybeSingle()
+    const { data: item } = await db.from(ITEMS).select('id, owner_email, collection_id, title, category').eq('id', id).is('deleted_at', null).maybeSingle()
     if (!item) return NextResponse.json({ ok: false, error: 'That item no longer exists.' }, { status: 404 })
 
     const level = await accessFor(item as any, me, isSuperadmin(access.email), { accessRole: access.accessRole })
@@ -204,22 +236,53 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'You cannot edit this item.' }, { status: 403 })
     }
 
+    const wasBank = (item as any).category === BANK
+    if (b.category !== undefined && (trimmed(b.category, 40) === BANK) !== wasBank) {
+      return NextResponse.json({ ok: false, error: wasBank ? 'Bank details stay bank details. Delete this and add a new item instead.' : 'Add bank details as a new item, with the Add bank details button.' }, { status: 400 })
+    }
+    if (wasBank) {
+      // Only two things change on a bank item: its name, and the whole sealed value.
+      const p: any = { updated_at: new Date().toISOString() }
+      if (b.title !== undefined) {
+        const t = trimmed(b.title, 160)
+        if (!t) return NextResponse.json({ ok: false, error: 'Give it a name.' }, { status: 400 })
+        if (looksLikeAccountNumber(t)) return NextResponse.json({ ok: false, error: 'Keep numbers out of the name: it shows on the list.' }, { status: 400 })
+        p.title = t
+      }
+      if (bankTouched(b.bank)) {
+        if (!vaultKeyReady()) return NextResponse.json({ ok: false, error: 'VAULT_KEY is not set on the server.' }, { status: 503 })
+        const bank = cleanBank(b.bank)
+        if (!bank.ok) return NextResponse.json({ ok: false, error: bank.error }, { status: 400 })
+        p.secret_cipher = encryptSecret(JSON.stringify(bank.value)); p.secret_hint = BANK_HINT
+      }
+      const { data, error } = await db.from(ITEMS).update(p).eq('id', id).select('*').single()
+      if (error || !data) return NextResponse.json({ ok: false, error: 'Could not save. Nothing was changed.' }, { status: 500 })
+      await logAccess({ itemId: id, email: me, action: 'update', detail: Object.keys(p).filter(k => k !== 'updated_at').map(k => k === 'secret_cipher' ? 'bank details' : k).filter(k => k !== 'secret_hint').join(', ') || 'no change', ip: ipOf(req) })
+      await snapshotVault('update', me)
+      return NextResponse.json({ ok: true, item: publicItem(data, 'manage') })
+    }
+
     const patch: any = { updated_at: new Date().toISOString() }
     if (b.collection_id !== undefined) patch.collection_id = trimmed(b.collection_id, 60) || null
-    for (const f of ['title', 'description', 'category', 'property_id', 'unit_no', 'reservation_id', 'username', 'url', 'expires_on'] as const) {
+    for (const f of ['title', 'category', 'property_id', 'unit_no', 'reservation_id', 'username', 'url', 'expires_on'] as const) {
       if (b[f] !== undefined) patch[f] = trimmed(b[f], 4000) || null
+    }
+    if (b.description !== undefined) {
+      const n = trimmed(b.description, 4000)
+      if (n && !vaultKeyReady()) return NextResponse.json({ ok: false, error: 'VAULT_KEY is not set on the server.' }, { status: 503 })
+      patch.notes_cipher = n ? encryptSecret(n) : null; patch.description = null
     }
     if (Array.isArray(b.tags)) patch.tags = b.tags.map((t: any) => trimmed(t, 40)).filter(Boolean).slice(0, 12)
     if (typeof b.secret === 'string' && b.secret) {
       if (!vaultKeyReady()) return NextResponse.json({ ok: false, error: 'VAULT_KEY is not set on the server.' }, { status: 503 })
       patch.secret_cipher = encryptSecret(b.secret)
-      patch.secret_hint = trimmed(b.secret_hint, 60) || maskHint(b.secret)
+      patch.secret_hint = null
     }
 
     const { data, error } = await db.from(ITEMS).update(patch).eq('id', id).select('*').single()
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 500 })
     // The DETAIL says which fields moved, never what they moved to.
-    await logAccess({ itemId: id, email: me, action: 'update', detail: Object.keys(patch).filter(k => k !== 'updated_at').join(', '), ip: ipOf(req) })
+    await logAccess({ itemId: id, email: me, action: 'update', detail: changedWords(Object.keys(patch)), ip: ipOf(req) })
     await snapshotVault('update', me)
     return NextResponse.json({ ok: true, item: publicItem(data, 'manage') })
   } catch (e: any) {
@@ -234,6 +297,8 @@ export async function DELETE(req: NextRequest) {
   const me = String(access.email || '')
   const id = trimmed(req.nextUrl.searchParams.get('id'), 60)
   if (!id) return NextResponse.json({ ok: false, error: 'Which item?' }, { status: 400 })
+  const win = await openWindow(req, me, isSuperadmin(access.email))
+  if (!win.ok) return NextResponse.json({ ok: false, error: win.error, locked: win.locked }, { status: win.status })
 
   try {
     const db = supabaseAdmin()

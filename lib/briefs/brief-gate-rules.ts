@@ -22,14 +22,15 @@ export function headerCount(html: string, which: keyof typeof HEAD): number | nu
   return m ? Number(m[1]) : null
 }
 
-/** Units the brief calls unassigned whose confirmed or checked-in guest is in on `today` and leaves after it. */
+/** Units the brief calls unassigned whose confirmed or checked-in guest arrived BEFORE `today` and leaves after it. A guest
+ *  arriving today is the next stay of a same-day turn, so that clean is rightly unassigned (Bree 12-23, Pompano 906). */
 export function staysPastToday(lids: string[], stays: GateStay[], today: string): string[] {
   const want = new Set(lids.map(String))
   const out = new Set<string>()
   for (const s of stays || []) {
     const lid = String(s.listing_id || '')
     if (!want.has(lid) || !/^(confirmed|checked_in)$/i.test(String(s.status || ''))) continue
-    if (String(s.check_in).slice(0, 10) <= today && String(s.check_out).slice(0, 10) > today) out.add(lid)
+    if (String(s.check_in).slice(0, 10) < today && String(s.check_out).slice(0, 10) > today) out.add(lid)
   }
   return Array.from(out)
 }

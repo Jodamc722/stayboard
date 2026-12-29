@@ -115,6 +115,19 @@ export function firstNamesOnly(text: string): string {
   return String(text || '').replace(/\b(Guest|guest|Huésped|huésped)\s+([A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’-]+)\s+(?:[A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’-]+\s+)*[A-ZÁÉÍÓÚÑ][A-Za-zÀ-ÿ'’-]+(?=[\s,.;:!?)]|$)/g, '$1 $2')
 }
 
+/** Day-sheet exception lines start with the guest's FULL name ("Ana M. Ruiz checks out and books straight back in").
+ *  Staff lines carry first names only (Bree 12-23, Eden 2102), so every known guest name of two or more words becomes
+ *  its first word. Case-insensitive (Guesty may store "ANA RUIZ"). Longest names first, so "Ana M. Ruiz" is not half-replaced by "Ana Ruiz". */
+export function guestFirstOnly(text: string, names: string[]): string {
+  let out = String(text || '')
+  const full = Array.from(new Set(names.map(n => String(n || '').trim().replace(/\s+/g, ' ')).filter(n => n.split(' ').length > 1))).sort((a, b) => b.length - a.length)
+  for (const n of full) {
+    const re = new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+'), 'gi')
+    out = out.replace(re, n.split(' ')[0])
+  }
+  return out
+}
+
 /** People a brief never names on a line (app_settings brief_hide_people = { names: [...] }). Matches first + last. */
 export function visibleNames(list: string[], hidden: string[]): string[] {
   const norm = (s: string) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(Boolean)

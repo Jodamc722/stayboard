@@ -48,7 +48,7 @@ function Secret({ listingId, kind, historyId, label, canReveal }: { listingId: s
       const r = await fetch('/api/faq/facts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'reveal', listingId, kind, historyId, code }) })
       const j = await r.json()
       if (j.ok) { setVal(j.secret); setAsk(false); setPin(''); setTimeout(() => setVal(null), 60_000) }
-      else if (r.status === 403 && /PIN/i.test(j.error || '') && !code) setAsk(true)
+      else if (r.status === 403 && /password|PIN/i.test(j.error || '') && !code) setAsk(true)
       else setErr(j.error || 'Could not reveal.')
     } catch (e: any) { setErr(e?.message || 'Could not reveal.') } finally { setBusy(false) }
   }
@@ -59,7 +59,7 @@ function Secret({ listingId, kind, historyId, label, canReveal }: { listingId: s
       <span className="text-muted">••••</span>
       {ask ? (
         <form onSubmit={e => { e.preventDefault(); reveal(pin) }} className="inline-flex items-center gap-1.5">
-          <input type="password" autoFocus value={pin} onChange={e => setPin(e.target.value)} placeholder="Vault PIN" className={input + ' w-28'} />
+          <input type="password" autoFocus value={pin} onChange={e => setPin(e.target.value)} placeholder="Vault password" className={input + ' w-36'} />
           <button disabled={busy || !pin} className={ghost}>{busy ? <Loader2 size={12} className="animate-spin" /> : null} Reveal</button>
         </form>
       ) : <button onClick={() => reveal('')} disabled={busy} className={ghost}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Eye size={12} />} Reveal {label.toLowerCase()}</button>}
@@ -220,8 +220,8 @@ function SharingPanel() {
             <input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="Name" className={input + ' w-32'} />
             <input value={f.email} onChange={e => setF({ ...f, email: e.target.value })} placeholder="Email" className={input + ' w-48'} />
             <input value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} placeholder="Phone" className={input + ' w-32'} />
-            <input value={f.slack_id} onChange={e => setF({ ...f, slack_id: e.target.value })} placeholder="Slack id" className={input + ' w-28'} />
-            <input value={f.access_role} onChange={e => setF({ ...f, access_role: e.target.value })} placeholder="or a role (cs)" className={input + ' w-28'} />
+            <input value={f.slack_id} onChange={e => setF({ ...f, slack_id: e.target.value })} placeholder="Slack id" className={input + ' w-36'} />
+            <input value={f.access_role} onChange={e => setF({ ...f, access_role: e.target.value })} placeholder="or a role (cs)" className={input + ' w-36'} />
             <select value={f.scope} onChange={e => setF({ ...f, scope: e.target.value })} className={input}><option value="all">All buildings</option><option value="building">One building</option></select>
             {f.scope === 'building' ? <input value={f.building} onChange={e => setF({ ...f, building: e.target.value })} placeholder="Building" className={input + ' w-32'} /> : null}
             <button disabled={!!busy} className="rounded-lg bg-ink text-white px-3 py-1.5 text-[12.5px] font-semibold">Add</button>

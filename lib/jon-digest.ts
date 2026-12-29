@@ -7,7 +7,8 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting } from './app-settings'
 import { etDay } from './bulletin'
-import { dmSlotFor, pickLines, digestText, bundleMail, bundleSettingsFrom, MAIL_DUE, type BundleSettings, type MailSlot, type DigestLine } from './jon-digest-rules'
+import { checkinText } from './eve/teammate-voice'
+import { dmSlotFor, pickLines, bundleMail, bundleSettingsFrom, MAIL_DUE, type BundleSettings, type MailSlot, type DigestLine } from './jon-digest-rules'
 
 export const QUIET_KEY = 'jon_quiet'
 const JON_EMAIL = 'jon@stay-hospitality.com'
@@ -48,6 +49,25 @@ export async function stashMail(o: { slot: MailSlot; source: string; subject: st
 
 const dayLabel = (day: string) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
 
+/** The lines that still hold. A clean that started or finished since is not "not started"; a finished one is not running
+ *  long. A task Breezeway can't show right now is left out; lines about people and hours stay. */
+async function stillTrue(rows: any[]): Promise<{ rows: any[]; settled: number }> {
+  const idOf = (r: any) => (r.source === 'hk_kpi' ? (/^[A-Za-z0-9 ]+:(\d{6,12})$/.exec(String(r.key)) || [])[1] || '' : '')
+  const ids = Array.from(new Set(rows.map(idOf).filter(Boolean)))
+  if (!ids.length) return { rows, settled: 0 }
+  const { liveTasks } = await import('./eve/still-open')
+  const live = await liveTasks(ids)
+  const over = new Set<string>(), keep: any[] = []
+  for (const r of rows) {
+    const id = idOf(r), t = id ? live[id] : null
+    if (!t) { keep.push(r); continue }
+    if (t.state === 'unread') continue
+    if (t.state === 'done' || t.state === 'gone' || (t.state === 'running' && /not started/.test(String(r.line)))) { over.add(id); continue }
+    keep.push(r)
+  }
+  return { rows: keep, settled: over.size }
+}
+
 /** Send every digest and bundle that is due. Claims rows (sent_at) before sending, so two runs never send twice;
  *  a failed send releases them for the next run. */
 export async function flushDue(nowMs = Date.now()): Promise<{ ok: boolean; reason: string }> {
@@ -66,16 +86,21 @@ export async function flushDue(nowMs = Date.now()): Promise<{ ok: boolean; reaso
     const ids = dmRows.map(r => r.id)
     const { data: claimed } = await db.from('jon_dm_digest').update({ sent_at: stamp }).in('id', ids).is('sent_at', null).select('id')
     const mine = new Set(((claimed || []) as any[]).map(r => r.id))
-    const rows = dmRows.filter(r => mine.has(r.id))
+    const taken = dmRows.filter(r => mine.has(r.id))
+    // STILL TRUE? (Jon 12-27.) These lines were written up to four hours ago. On Dec 27 the 1 PM message said a clean was
+    // not started six minutes after it had been. Every line about one Breezeway task is read live first.
+    const { rows, settled } = await stillTrue(taken)
+    if (!rows.length && taken.length) notes.push(`dm: nothing left to say (${settled} already handled)`)
     if (rows.length) {
       const slot = Math.max(...rows.map(r => Number(r.slot)))
       const pick = pickLines(rows.map(r => ({ key: r.key, source: r.source, rank: Number(r.rank), line: r.line, at: r.created_at } as DigestLine)))
-      const text = digestText({ slotMin: slot, lines: pick.lines, more: pick.more, boardUrl: APP + '/command' })
+      const h = Math.floor(slot / 60)
+      const text = checkinText({ hour: (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'), lines: pick.lines.map(l => l.line), more: pick.more, settled, boardUrl: APP + '/command' })
       const { JON_SLACK_ID } = await import('./slack-rules')
       const { dmUser } = await import('./slack')
       const r = await dmUser(JON_SLACK_ID, text, undefined, { agent: 'Eve, chief of staff' })
       if (r.ok) notes.push(`dm: ${pick.lines.length} line(s)${pick.more ? ` +${pick.more}` : ''}`)
-      else { await db.from('jon_dm_digest').update({ sent_at: null }).in('id', rows.map(x => x.id)); notes.push('dm failed: ' + String(r.error || '').slice(0, 80)) }
+      else { await db.from('jon_dm_digest').update({ sent_at: null }).in('id', taken.map(x => x.id)); notes.push('dm failed: ' + String(r.error || '').slice(0, 80)) }
     }
   }
 

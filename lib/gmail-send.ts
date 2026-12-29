@@ -338,6 +338,16 @@ export async function sendGmail(opts: {
 }): Promise<{ ok: boolean; error?: string; id?: string; inbox?: 'labeled' | 'failed'; bundled?: boolean }> {
   let to = opts.to.map(t => String(t || '').trim()).filter(Boolean)
   let cc = (opts.cc || []).map(t => String(t || '').trim()).filter(Boolean)
+  // BLOCKED ADDRESSES (Jon, 2026-12-23: no Lighthouse email to Bethany). lib/mail-block-rules.
+  try {
+    const { getSettingFresh } = await import('./app-settings')
+    const { MAIL_BLOCK_KEY, cleanBlocklist, stripBlocked } = await import('./mail-block-rules')
+    const st = stripBlocked(cleanBlocklist(await getSettingFresh<unknown>(MAIL_BLOCK_KEY, null)), to, cc, opts.bcc || [], opts.subject)
+    if (st.removed.length) {
+      to = st.to; cc = st.cc; opts = { ...opts, bcc: st.bcc }
+      if (!to.length && !cc.length) return { ok: true, error: 'every recipient is blocked; not sent' }
+    }
+  } catch { /* the blocklist never stops an email */ }
   if (!to.length && !cc.length) return { ok: false, error: 'no recipients' }
   // JON'S QUIET PLAN (Jon 2026-12-14, noise audit): his copy of the daily briefs goes into ONE morning and ONE evening
   // email (lib/jon-digest), and he is off the booking audit. Everyone else on the list still gets this email now.

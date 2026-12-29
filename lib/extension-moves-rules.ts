@@ -51,10 +51,5 @@ export function nextExtState(tasks: ExtTask[], prev: ExtState, newFlags: ExtFlag
   return { seen, flags, lastRun: nowIso }
 }
 
-const shortDay = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); return d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }) }
-/** The Slack line for the market's housekeeping room. */
-export function extensionMessage(f: ExtFlag, unit: string): string {
-  const who = f.cleaners.join(', ') || 'the cleaner'
-  return ':arrow_right: *Moved clean · extension* — *' + unit + '* moved from ' + shortDay(f.from) + ' to ' + shortDay(f.to) + ' (guest extended). '
-    + (f.removed ? who + ' was taken off it in Breezeway; assign it again for ' + shortDay(f.to) + '.' : 'Could not take ' + who + ' off it in Breezeway — please unassign by hand.')
-}
+export const shortDay = (ymd: string) => { const d = new Date(ymd + 'T12:00:00Z'); return d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }) }
+// The Slack line for the housekeeping room: lib/eve/teammate-voice extensionText (2026-12-27).

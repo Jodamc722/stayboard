@@ -11,15 +11,18 @@
 //   bz_task           → lib/breezeway createBreezewayTask, one task on one home (dry: checks the home, creates nothing)
 //   onboard_record_create → one owner-onboarding record for units already in Guesty (dry: checks only); invite to DRAFTS only
 //   bz_task_close → finish stale duplicate Breezeway tasks (still open, later task done), comment first; never delete
+//   photo_import_push → SwiftPix/Aryeo delivery page → unit-photos bucket → Guesty pictures, delivery order, no captions; only an
+//        empty listing with no channel, before its live date or unlisted (dry: the count)
 //   guesty_rooms_set → Guesty Spaces API: beds per bedroom (edit/add/remove BEDROOM spaces) + accommodates/bedrooms count, then the mirror row (dry: the plan)
 //   bz_task_comment → one plain-text comment on one Breezeway task (links only to Google Docs / Drive)
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, calendarBlocked (default BLOCKED via /availability-settings), onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
+//   owner_invite → the onboarding page's Invite send (emailMagicLink 'invite') to one owner account; expectEmail pinned, once an hour (dry: who it would go to)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
-//   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
-//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered and/or re-captioned by picture id (never deletes, uploads or swaps one); read back after (dry: first 10 before/after)
+//   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates, terms.minNights) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
+//   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered and/or re-captioned or removed by picture id (removal pinned by expectCount; never uploads or swaps one); read back after (dry: first 10 before/after)
 //   training_seed → seedStarter: load the role course (new role modules as drafts); dry lists the modules it would add
 //   guesty_price_adjust → Guesty POST /price-adjustments/manual-total-amount: move existing lines of one booking by set amounts (dry: before/after lines)
 //   guesty_reservation_create → Guesty POST /reservations: one confirmed booking on an existing guest, every night free on the live calendar (dry: checks + body, creates nothing)
@@ -28,12 +31,14 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, spDetailsRefusal } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, prRemovePlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, spDetailsRefusal } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
+import { replyWindowClosed } from '@/lib/review-autopost-rules'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { getSetting } from '@/lib/app-settings'
 import { parseRefs, isDoneStatus, applyDoneCheck, type SlackRef, type RefState } from '@/lib/slack-done-check'
+import { asksForAName } from '@/lib/eve/still-open-rules'
 import { markGuestySkeleton } from '@/lib/owner-onboard'
 
 type Outcome = { status: 'done' | 'failed' | 'unknown' | 'refused'; result: Record<string, any> }
@@ -231,9 +236,10 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     return { status: after.length && !open ? 'done' : 'unknown', result: { nickname: l.nickname, blocked: [a.from, a.to], nights, ...(open || !after.length ? { stillOpen: after.length ? open : 'calendar not readable' } : {}) } }
   }
   if (a.op === 'review_reply') {
-    const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id').eq('id', a.reviewId).maybeSingle()
+    const { data: rv } = await db.from('guesty_reviews').select('id,has_reply,rating,channel,listing_id,eligible:raw->rawReview->isEligibleForResponse').eq('id', a.reviewId).maybeSingle()
     if (!rv) return { status: 'failed', result: { error: 'no such review' } }
     if ((rv as any).has_reply) return { status: 'done', result: { alreadyReplied: true } }
+    if (replyWindowClosed((rv as any).eligible)) return { status: 'refused', result: { error: 'the channel has closed the reply window for this review (isEligibleForResponse false); nothing was posted' } }
     // Public text: it must pass the stored-text scrubber and the door-code mask unchanged (Security 2026-12-11).
     if (!replyTextOk(a.text, noCodes(cleanText(a.text) || ''))) return { status: 'refused', result: { error: 'reply text contains something the redactors mask (a code, phone or address); fix the text and queue again' } }
     if (row.dry) return { status: 'done', result: { dry: true, wouldPost: true, chars: a.text.length, rating: (rv as any).rating, channel: (rv as any).channel } }
@@ -286,8 +292,16 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const plan = (await portPlans(0, a.guestyId)).find(x => x.guestyId === a.guestyId)
     if (!plan) return { status: 'failed', result: { error: 'no such Botanica booking in the port plan' } }
     if (!plan.virtualId || !plan.virtualTypeId) return { status: 'refused', result: { error: 'no virtual room for this booking; ports go to virtual rooms only' } }
+    // The mirror can be days old for an inactive listing (6103, 12-23), so ask Guesty now: refuse a booking that is no
+    // longer live there or whose dates moved, and show what Guesty says on the dry run too.
+    const { guestyGet } = await import('@/lib/guesty')
+    const g: any = await guestyGet('/reservations/' + a.guestyId + '?fields=' + encodeURIComponent('status checkInDateLocalized checkOutDateLocalized confirmationCode listingId')).catch(() => null)
+    if (!g?._id) return { status: 'failed', result: { error: 'could not read the booking from Guesty just now; try again' } }
+    const guesty = { status: String(g.status || ''), checkIn: String(g.checkInDateLocalized || '').slice(0, 10), checkOut: String(g.checkOutDateLocalized || '').slice(0, 10), code: String(g.confirmationCode || '') }
+    if (!['confirmed', 'checked_in', 'checked_out', 'reserved'].includes(guesty.status)) return { status: 'refused', result: { error: `Guesty says this booking is ${guesty.status || 'unknown'} now; not ported`, guesty } }
+    if (guesty.checkIn !== plan.checkIn || guesty.checkOut !== plan.checkOut) return { status: 'refused', result: { error: `Guesty's dates (${guesty.checkIn} to ${guesty.checkOut}) differ from the mirror (${plan.checkIn} to ${plan.checkOut}); re-sync first`, guesty } }
     const out: any = await portOne(a.guestyId, by, { dry: row.dry, baseFallback: a.baseFallback, fromToday: a.fromToday, paymentType: a.paymentType })
-    return { status: out?.ok ? 'done' : 'failed', result: trim(out) }
+    return { status: out?.ok ? 'done' : 'failed', result: { ...trim(out), guesty } }
   }
   if (a.op === 'garden_reconcile') {
     const L = await import('@/lib/garden/calendar-link')
@@ -362,6 +376,11 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const dc = applyDoneCheck(a.text, pr.refs, states)
     const doneLog = dc.dropped.length ? { doneDropped: dc.dropped.map(r => ({ kind: r.kind, id: r.id, line: r.lines[0] })) } : {}
     if (dc.hold) return { status: 'refused', result: { held: true, error: 'done-check: ' + dc.hold, ...doneLog } }
+    // 2c. WHAT THE POST SAYS, NOT ONLY WHAT IT DECLARES (Jon 12-27: "verify by Breezeway … and check other outlets"). Of 68
+    // things these posts asked for in ten days, 11 were already done: the work wasn't in `refs`, or the room had said so.
+    const { postSettled } = await import('@/lib/eve/still-open')
+    const settled = await postSettled(a.text, a.channel, pr.refs.filter(r => r.kind === 'bz_task').map(r => r.id)).catch(() => null)
+    if (settled) return { status: 'refused', result: { held: true, error: 'done-check: ' + settled + '; take it out and queue it again', ...doneLog } }
     // The shorter post must still pass the post rules (opener, length, items) (Vic 12-15).
     if (dc.dropped.length) {
       const relint = spLint(dc.text)
@@ -588,6 +607,91 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const res = { ...(row.dry ? { dry: true, wouldDelete: deleted.length } : { deleted: deleted.length }), skipped: skipped.length, failed: failed.length, deletedList: deleted, skippedList: skipped, failedList: failed, ...(notReached.length ? { notReached, note: 'out of time; queue these again' } : {}) }
     return { status: failed.length && !deleted.length ? 'failed' : 'done', result: res }
   }
+  if (a.op === 'photo_import_push') {
+    // New-unit photos (Jon 12-23, Gale 2008). The Photo import page's push, server side: same guard (no channel, and before
+    // the live date or unlisted), and it never replaces photos a listing already has. Dry: what the delivery page holds.
+    const P = await import('@/lib/photo-import-server')
+    const { MAX_IMPORT } = await import('@/lib/photo-import-rules')
+    const u = await P.unitOf(a.listingId)
+    if (!u) return { status: 'failed', result: { error: 'listing not in the Lighthouse mirror' } }
+    const block = await P.blockFor(a.listingId, u)
+    if (block) return { status: 'refused', result: { error: block, nickname: P.txt(u.row.nickname, 60) } }
+    const have = Array.isArray(u.raw.pictures) ? u.raw.pictures.length : 0
+    // Building photos borrowed by URL must be live pictures of ANOTHER listing at the same street address (Jon 12-23).
+    const borrowed = a.photos.map(p => p.url).filter(x => x.startsWith('https://assets.guesty.com/'))
+    if (borrowed.length) {
+      // Same street address (the mirror's building column is per unit for some buildings, e.g. Salato).
+      const st = String(u.raw?.address?.street || '').trim(), zip = String(u.raw?.address?.zipcode || '').trim()
+      const { data: sibs } = st && zip ? await supabaseAdmin().from('guesty_listings').select('id,pics:raw->pictures').filter('raw->address->>street', 'eq', st).filter('raw->address->>zipcode', 'eq', zip).neq('id', a.listingId).limit(200) : { data: [] as any[] }
+      const known = new Set<string>()
+      for (const l of (sibs || []) as any[]) for (const p of (Array.isArray(l.pics) ? l.pics : [])) known.add(String(p?.original || ''))
+      const stray = borrowed.filter(x => !known.has(x))
+      if (stray.length) return { status: 'refused', result: { error: `${stray.length} building photo(s) are not pictures of another listing at this address`, stray: stray.slice(0, 5).map(x => x.slice(-36)), nickname: P.txt(u.row.nickname, 60) } }
+    }
+    // Drive photos (Jon 12-29, W 1406): the dry run proves the server can read every one, so a live run won't stop halfway.
+    const { driveFile, driveFileId } = await import('@/lib/agent-ops-rules')
+    const drives = a.photos.map((p, i) => ({ i, url: p.url })).filter(p => driveFile(p.url))
+    let driveNames: string[] | undefined
+    if (row.dry && drives.length) {
+      const { fetchDriveImage } = await import('@/lib/agreement-import')
+      const { MAX_IMAGE_BYTES } = await import('@/lib/photo-import-rules')
+      const bad: string[] = []
+      // Vic 12-29: the read grant can see any image in the Drive, so the dry run names every file that would go public.
+      const names: string[] = []
+      for (const d of drives) { const f = await fetchDriveImage(driveFileId(d.url), 2 * MAX_IMAGE_BYTES); if (!f.ok) bad.push('photo ' + (d.i + 1) + ': ' + f.error); else names.push((d.i + 1) + ': ' + f.name) }
+      if (bad.length) return { status: 'refused', result: { error: `${bad.length} Drive photo(s) could not be read`, bad: bad.slice(0, 10), nickname: P.txt(u.row.nickname, 60) } }
+      driveNames = names
+    }
+    if (a.replace) {
+      // REPLACE (Ray 12-23, Gale 2008: the first import loaded 525px copies + a logo). Only a set an earlier import put
+      // there: every mirrored picture is ours for this listing AND the live count matches it, so no one else's photo goes.
+      const { onlyOurPhotos, sameAsImport, pictureSetKey, REPLACE_LONG_EDGE } = await import('@/lib/agent-ops-rules')
+      const { guestyGet } = await import('@/lib/guesty')
+      const live: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+      if (!live?._id) return { status: 'failed', result: { error: 'could not read the live Guesty listing' } }
+      const liveN = Array.isArray(live.pictures) ? live.pictures.length : 0
+      // Or the live set is exactly what the last live import for this listing wrote (same captions, same order).
+      const ours = onlyOurPhotos(u.raw.pictures, a.listingId) || await (async () => {
+        const { data: prev } = await supabaseAdmin().from('agent_ops').select('args').eq('op', 'photo_import_push').eq('dry', false).eq('status', 'done').lt('id', row.id).filter('args->>listingId', 'eq', a.listingId).order('id', { ascending: false }).limit(1)
+        const ph: any[] = Array.isArray((prev as any)?.[0]?.args?.photos) ? (prev as any)[0].args.photos : []
+        return sameAsImport(live.pictures, ph.map((p: any) => noCodes(cleanText(String(p?.caption || '')) || '')))
+      })()
+      // replaceAny (Jon 12-24, Bunkhouse) skips "ours" but never the live-count check, and a live run is still pinned by expectSet.
+      if ((!ours && !a.replaceAny) || liveN !== have) return { status: 'refused', result: { error: `replace only swaps photos a Lighthouse import loaded (mirror ${have}, live ${liveN}, ours: ${ours}); fix by hand, or a Jon-approved replaceAny row`, nickname: P.txt(u.row.nickname, 60) } }
+      const liveSet = await pictureSetKey(live.pictures)
+      if (!row.dry && a.expectSet !== liveSet) return { status: 'refused', result: { error: a.expectSet ? 'the live photo set changed since the dry run; dry-run again and check it' : 'a live replace needs expectSet = the liveSet from its dry run', liveSet } }
+      const removed = (live.pictures as any[]).map((p: any) => String(p?.original || p?.thumbnail || '').replace(/^https:\/\/[^/]+/, '').slice(-70))
+      if (row.dry) return { status: 'done', result: { dry: true, ...(driveNames ? { driveFiles: driveNames } : {}), nickname: P.txt(u.row.nickname, 60), wouldRemove: liveN, liveSet, wouldPush: a.photos.length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80) })) } }
+      const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: a.photos.map(p => p.url), captions: a.photos.map(p => noCodes(cleanText(p.caption) || '')), amenity: [], who: 'agent-ops:' + by, longEdge: REPLACE_LONG_EDGE, strict: true, edits: a.photos.map(p => ({ mirror: !!p.mirror, enhance: !!p.enhance })) })
+      await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-replace', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, removed, replaceAny: !!a.replaceAny } }).catch(() => {})
+      if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [], removed: 0 } }
+      const after: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+      const pics: any[] = Array.isArray(after?.pictures) ? after.pictures : []
+      return { status: 'done', result: { pushed: out.count, removed: removed.length, removedFiles: removed, guestyPhotos: after ? pics.length : null, first5: pics.slice(0, 5).map((p: any) => P.txt(p?.caption, 80)) } }
+    }
+    if (have) return { status: 'refused', result: { error: `the listing already has ${have} photos; this op only fills an empty listing`, nickname: P.txt(u.row.nickname, 60) } }
+    if (a.photos.length) {
+      // EXPLICIT ORIGINALS into an empty listing (Ray 12-23, Salato 306): same all-or-nothing, re-encoded load as replace.
+      const { REPLACE_LONG_EDGE } = await import('@/lib/agent-ops-rules')
+      if (row.dry) return { status: 'done', result: { dry: true, ...(driveNames ? { driveFiles: driveNames } : {}), nickname: P.txt(u.row.nickname, 60), wouldPush: a.photos.length, mirrored: a.photos.filter(p => p.mirror).length, enhanced: a.photos.filter(p => p.enhance).length, first: a.photos.slice(0, 5).map(p => ({ file: p.url.slice(-41), caption: P.txt(p.caption, 80), ...(p.mirror ? { mirror: true } : {}) })) } }
+      const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: a.photos.map(p => p.url), captions: a.photos.map(p => noCodes(cleanText(p.caption) || '')), amenity: [], who: 'agent-ops:' + by, longEdge: REPLACE_LONG_EDGE, strict: true, edits: a.photos.map(p => ({ mirror: !!p.mirror, enhance: !!p.enhance })) })
+      await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-import', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0, explicit: true } }).catch(() => {})
+      if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [] } }
+      const after: any = await (await import('@/lib/guesty')).guestyGet('/listings/' + a.listingId).catch(() => null)
+      const pics: any[] = Array.isArray(after?.pictures) ? after.pictures : []
+      return { status: 'done', result: { pushed: out.count, guestyPhotos: after ? pics.length : null, first5: pics.slice(0, 5).map((p: any) => P.txt(p?.caption, 80)) } }
+    }
+    const d = await P.deliveryImages(a.deliveryUrl)
+    if (!d.ok) return { status: 'failed', result: { error: d.error } }
+    const take = d.images.slice(0, Math.min(a.max, MAX_IMPORT))
+    if (!take.length) return { status: 'failed', result: { error: 'no photos found on the delivery page (it may need a browser to load)' } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: P.txt(u.row.nickname, 60), found: d.images.length, wouldPush: take.length, first: take.slice(0, 3).map(x => x.replace(/^https:\/\/[^/]+/, '').slice(-60)) } }
+    const out = await P.pushUnitPhotos({ listingId: a.listingId, u, own: take, amenity: [], who: 'agent-ops:' + by })
+    await logAdmin({ email: String(row.approved_by || ''), area: 'photos', action: 'agent-op-photo-import', target: a.listingId, detail: { via: by, ok: out.ok, count: out.ok ? out.count : 0 } }).catch(() => {})
+    if (!out.ok) return { status: 'failed', result: { error: out.error, failed: out.failed || [] } }
+    const after: any = await (await import('@/lib/guesty')).guestyGet('/listings/' + a.listingId).catch(() => null)
+    return { status: 'done', result: { pushed: out.count, failed: out.failed, guestyPhotos: Array.isArray(after?.pictures) ? after.pictures.length : null } }
+  }
   if (a.op === 'guesty_rooms_set') {
     // Beds per bedroom (Jon 2026-12-18, Amrit 1101). Read live, plan, write, read back, then refresh the Lighthouse row.
     const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
@@ -669,6 +773,29 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
     return { status: still.length || rulesMoved || pricesMoved ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), ...(rulesMoved ? { warning: 'other calendar rules changed after the default was set; check them in Guesty', rulesBefore, rulesAfter: glRulesPrint(now) } : {}), ...(pricesMoved ? { priceWarning: 'other price fields changed (or could not be read back) after the price write; check them in Guesty', pricesBefore, pricesAfter: now?._id ? glPricesPrint(now) : null } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, calendarDefault: now?.calendarRules?.defaultAvailability ?? null, basePrice: now?.prices?.basePrice ?? null, cleaningFee: now?.prices?.cleaningFee ?? null } }
   }
+  if (a.op === 'owner_invite') {
+    const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
+    const { emailMagicLink, account } = await import('@/lib/owner-onboard-auth')
+    const r: any = await readRecord(a.code)
+    if (!r) return { status: 'failed', result: { error: 'no such onboarding code' } }
+    const who = account(r, a.owner)
+    if (!who) return { status: 'refused', result: { error: 'no such owner on this record' } }
+    const to = String(who.email || '').trim().toLowerCase()
+    if (!to) return { status: 'refused', result: { error: 'this owner has no email on the record' } }
+    if (to !== a.expectEmail) return { status: 'refused', result: { error: 'the owner email on the record is not the one approved; check the record and queue again' } }
+    // Once per owner per hour, so a requeue or a double tap never sends two invites.
+    const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+    const { data: prior } = await db.from('agent_ops').select('id').eq('op', 'owner_invite').eq('dry', false).neq('id', row.id).eq('args->>code', a.code).eq('args->>owner', a.owner).in('status', ['running', 'done', 'unknown']).gte('ran_at', since).limit(1)
+    if ((prior || []).length) return { status: 'refused', result: { error: 'an invite to this owner went in the last hour (row ' + (prior as any[])[0].id + ')' } }
+    const first = String(who.name || '').split(' ')[0] || ''
+    if (row.dry) return { status: 'done', result: { dry: true, owner: a.owner, first, to, hasPassword: !!who.auth?.pass } }
+    const { siteOrigin } = await import('@/lib/site-origin')
+    const origin = siteOrigin(null).replace(/\/$/, '') || 'https://lighthouse-stay.vercel.app'
+    const s2 = await emailMagicLink(r, origin, 'invite', a.owner).catch((e: any) => ({ ok: false, error: String(e?.message || e) }))
+    await saveRecord(r, by)
+    await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-owner-invite', target: a.code, detail: { owner: a.owner, ok: s2.ok, via: by } }).catch(() => {})
+    return s2.ok ? { status: 'done', result: { owner: a.owner, first, to, sent: true } } : { status: 'failed', result: { owner: a.owner, error: String(s2.error || 'send failed').slice(0, 200) } }
+  }
   if (a.op === 'onboard_link_listing') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')
     const r: any = await readRecord(a.code)
@@ -694,7 +821,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const { guestyGet, guestyWrite } = await import('@/lib/guesty')
     type Live = LuLive & { nickname: string; pub: Record<string, any>; amenitiesRead: boolean }
     const read = async (): Promise<Live | null> => {
-      const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname title publicDescription accommodates amenities tags address')).catch(() => null)
+      const l: any = await guestyGet('/listings/' + a.listingId + '?fields=' + encodeURIComponent('nickname title publicDescription accommodates amenities tags address terms')).catch(() => null)
       if (!l?._id) return null
       let am: string[] | null = null
       if (a.amenitiesAdd.length || a.amenitiesRemove.length) {
@@ -704,7 +831,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       }
       const pub = l.publicDescription || {}
       // Amenity writes replace the whole list, so their base is only ever the amenities API itself, never a fallback (Vic).
-      return { title: String(l.title || ''), sections: Object.fromEntries(LU_SECTIONS.map(k => [k, String(pub[k] || '')])), amenities: am ?? [], amenitiesRead: am !== null, accommodates: typeof l.accommodates === 'number' ? l.accommodates : null, nickname: String(l.nickname || ''), pub: pub && typeof pub === 'object' ? pub : {}, address: l.address && typeof l.address === 'object' ? l.address : null }
+      return { title: String(l.title || ''), sections: Object.fromEntries(LU_SECTIONS.map(k => [k, String(pub[k] || '')])), amenities: am ?? [], amenitiesRead: am !== null, accommodates: typeof l.accommodates === 'number' ? l.accommodates : null, nickname: String(l.nickname || ''), pub: pub && typeof pub === 'object' ? pub : {}, address: l.address && typeof l.address === 'object' ? l.address : null, terms: l.terms && typeof l.terms === 'object' && !Array.isArray(l.terms) ? l.terms : null }
     }
     const live = await read()
     if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
@@ -721,7 +848,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const { lintCopy, blocks, warns } = await import('@/lib/channel-lint')
     const lint = lintCopy(plan.text as any)
     if (blocks(lint).length) return { status: 'refused', result: { error: 'channel lint: ' + blocks(lint).map(h => h.message).join(' '), nickname: live.nickname } }
-    const diff = plan.changes.map(c => (c.field === 'amenities' || c.field === 'accommodates' || c.field === 'unit') ? c : { field: c.field, ...luSnippet(c.before, c.after) })
+    const diff = plan.changes.map(c => (c.field === 'amenities' || c.field === 'accommodates' || c.field === 'unit' || c.field === 'minNights') ? c : { field: c.field, ...luSnippet(c.before, c.after) })
     const warnings = warns(lint).map(h => h.message)
     if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, diff, ...(warnings.length ? { warnings } : {}) } }
     const body: Record<string, any> = {}
@@ -731,6 +858,8 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (plan.accommodates !== null) body.accommodates = plan.accommodates
     // The whole address object as Guesty has it, with only apt and the number in `full` changed (luUnitAddress).
     if (plan.address) body.address = plan.address
+    // The whole terms object as Guesty returned it, with only minNights changed (luPlan).
+    if (plan.terms) body.terms = plan.terms
     const wrote: string[] = []
     try {
       if (Object.keys(body).length) { await guestyWrite('/listings/' + a.listingId, body, 'PUT'); wrote.push('listing') }
@@ -750,6 +879,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       const upd: Record<string, any> = { last_optimized: at, raw: { ...raw, ...(now ? { title: now.title, publicDescription: { ...(raw.publicDescription || {}), ...now.sections }, accommodates: now.accommodates } : {}), _lastOptimized: at } }
       if (now) { upd.title = now.title; if (now.accommodates !== null) upd.max_occupancy = now.accommodates }
       if (now && plan.address && now.address) { upd.address_full = String(now.address.full || ''); upd.raw.address = now.address }
+      if (now && plan.terms && now.terms) upd.raw.terms = now.terms
       if (now && plan.amenities) { upd.amenities = now.amenities; upd.raw.amenities = now.amenities; upd.amenities_pushed_at = at }
       await db.from('guesty_listings').update(upd).eq('id', a.listingId)
     } catch { /* the mirror is best-effort; the next sync fixes it */ }
@@ -769,20 +899,26 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     }
     const live = await read()
     if (!live) return { status: 'failed', result: { error: 'no such Guesty listing' } }
-    const plan = prPlan(a.moves, live.pics)
+    // Removals first (by id, pinned to the dry run's count); moves and captions then apply to the photos left.
+    const rm = prRemovePlan(a.remove, live.pics, a.expectCount, !!row.dry)
+    if (!rm.ok) return { status: 'refused', result: { error: rm.error, nickname: live.nickname } }
+    const plan = prPlan(a.moves, rm.left)
     if (!plan.ok) return { status: 'refused', result: { error: plan.error, nickname: live.nickname } }
-    const caps = prCaptionPlan(a.captions, live.pics)
+    const caps = prCaptionPlan(a.captions, rm.left)
     if (!caps.ok) return { status: 'refused', result: { error: caps.error, nickname: live.nickname } }
-    if (!plan.changed && !caps.changes.length) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
+    if (!plan.changed && !caps.changes.length && !rm.removed.length) return { status: 'done', result: { unchanged: true, nickname: live.nickname, first: plan.before } }
     const newCap = new Map(caps.changes.map(c => [c.id, c.after]))
     // The same write Lighthouse's photo-order route has used since August: PUT the listing's own picture objects,
-    // exactly as Guesty just returned them, in the new order. prPlan made `order` a permutation of these ids, so the
-    // body holds every photo once and nothing else. (Guesty's photo-order endpoint uses other ids: 12-13 dry runs.)
+    // exactly as Guesty just returned them, in the new order. prPlan made `order` a permutation of the ids left after
+    // the removals, so the body holds every kept photo once and nothing else. (Guesty's photo-order endpoint uses other ids: 12-13 dry runs.)
     const byId = new Map(live.raw.map((p: any) => [String(p._id || p.id || ''), p]))
     // Captions: the same picture object, only its caption replaced (every other key as Guesty returned it).
     const pictures = plan.order.map(id => { const p = byId.get(id); return p && newCap.has(id) ? { ...p, caption: newCap.get(id) } : p })
-    if (pictures.length !== live.raw.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
-    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}) } }
+    if (pictures.length !== live.raw.length - rm.removed.length || pictures.some(p => !p)) return { status: 'refused', result: { error: 'could not rebuild the photo list from Guesty; not reordered', nickname: live.nickname } }
+    // Each removed photo keeps its original URL and full caption in the result, so a wrong removal can be put back by hand (Vic).
+    const rawById = new Map(live.raw.map((p: any) => [String(p._id || p.id || ''), p]))
+    const removedOut = rm.removed.length ? { removed: rm.removed.map(r => { const p: any = rawById.get(r.id) || {}; return { n: r.n, id: r.id, caption: String(p.caption || ''), original: String(p.original || p.large || p.thumbnail || '') } }), countAfter: rm.left.length } : {}
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: live.nickname, count: live.pics.length, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}), ...removedOut } }
     // A photo added or removed in Guesty since the read would be lost by the PUT: read the ids again right before it (Vic).
     const again = await read()
     if (!again || again.pics.map(p => p.id).join() !== live.pics.map(p => p.id).join()) return { status: 'refused', result: { error: 'the photos changed in Guesty while this row ran; queue it again', nickname: live.nickname } }
@@ -791,7 +927,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { error: String(e?.message || e).slice(0, 200), via: by } }).catch(() => {})
       return { status: 'unknown', result: { nickname: live.nickname, error: String(e?.message || e).slice(0, 240) } }
     }
-    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, captions: caps.changes.length, via: by } }).catch(() => {})
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-photo-order', target: a.listingId, detail: { moves: a.moves.length, captions: caps.changes.length, removed: rm.removed.map(r => r.id), via: by } }).catch(() => {})
     const now = await read()
     const capOff = now ? caps.changes.filter(c => now.pics.find(p => p.id === c.id)?.caption !== c.after).map(c => '#' + c.n) : []
     const off = now ? (prMismatch(plan.order, now.pics.map(p => p.id)) || (capOff.length ? 'caption not taken on ' + capOff.join(', ') : null)) : 'could not read the listing back'
@@ -805,7 +941,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
         await db.from('guesty_listings').update(upd).eq('id', a.listingId)
       } catch { /* the mirror is best-effort; the next sync fixes it */ }
     }
-    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}), ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
+    return { status: off ? 'unknown' : 'done', result: { nickname: live.nickname, before: plan.before, after: plan.after, ...(caps.changes.length ? { captions: caps.changes } : {}), ...removedOut, ...(off ? { notTaken: off } : { readBack: 'matches' }) } }
   }
   if (a.op === 'guesty_listing_create') {
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
@@ -930,7 +1066,9 @@ async function refStates(refs: SlackRef[]): Promise<Record<string, RefState>> {
           return
         }
         const t: any = live.ok && live.data && live.data.id ? mapBreezewayTask(live.data) : null
-        out[key] = t ? (isDoneStatus('bz_task', t.status, { finishedAt: t.finished_at }) ? 'done' : 'open') : 'unknown'
+        const named = !!t && (Array.isArray(t.assignees) ? t.assignees : []).some((a: any) => String(a?.name || '').trim())
+        // "Who can take it?" about a task that has a name on it is answered already (Jon 12-27).
+        out[key] = t ? (isDoneStatus('bz_task', t.status, { finishedAt: t.finished_at }) || (named && r.lines.every(asksForAName)) ? 'done' : 'open') : 'unknown'
         return
       }
       if (r.kind === 'reservation') {

@@ -273,22 +273,23 @@ export async function noteCard(b: Board, id: string, line: any, by: string): Pro
 
 // ── The hourly run ──────────────────────────────────────────────────────────────────────────────
 
-const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
+export const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 type MailRead = { ok: true; token: string } | { ok: false; why: string }
 async function mailFor(email: string): Promise<MailRead> {
   const t = await accessTokenFor(email)
   if (!t.token) return { ok: false, why: 'Google is not connected: tap "Connect Gmail" in board settings.' }
   return { ok: true, token: t.token }
 }
-async function gmailGet(token: string, path: string): Promise<{ ok: true; data: any } | { ok: false; status: number }> {
+/** One Gmail read (also the GM desk's reader, lib/gm-desk.ts: one reader for both). */
+export async function gmailGet(token: string, path: string): Promise<{ ok: true; data: any } | { ok: false; status: number }> {
   const r = await fetch(GMAIL + path, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' })
   if (!r.ok) return { ok: false, status: r.status }
   return { ok: true, data: await r.json() }
 }
-const hdr = (m: any, name: string) => str((m?.payload?.headers || []).find((h: any) => low(h.name) === low(name))?.value)
+export const hdr = (m: any, name: string) => str((m?.payload?.headers || []).find((h: any) => low(h.name) === low(name))?.value)
 const b64 = (s: string) => Buffer.from(str(s).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
 const unhtml = (h: string) => h.replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|tr|h\d)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;/g, "'").replace(/&quot;/g, '"')
-function bodyOf(payload: any): string {
+export function bodyOf(payload: any): string {
   let plain = '', html = ''
   const walk = (p: any) => {
     if (!p) return

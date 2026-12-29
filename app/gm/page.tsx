@@ -9,6 +9,7 @@ import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase-server'
 import { Shell } from '@/components/Shell'
 import { GmHome } from '@/components/GmHome'
+import { isSuperadmin } from '@/lib/access'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'GM home' }
@@ -20,7 +21,8 @@ export default async function GmPage() {
   const dateLabel = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'America/New_York' })
   return (
     <Shell>
-      <GmHome dateLabel={dateLabel} />
+      {/* The Desk tab is Jon's alone: shown only for the owner's login, and /api/gm/desk checks it again. */}
+      <GmHome dateLabel={dateLabel} desk={isSuperadmin(user.email)} />
     </Shell>
   )
 }

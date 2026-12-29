@@ -309,7 +309,9 @@ export async function syncTalkrouteCalls(sb: any, opts: { since?: string; today?
       // every sync and the transcript — not the link — is what we keep. A call that connected and
       // was recorded joins the transcription queue; lib/call-notes walks it.
       ...(c.recording ? { recording_url: String(c.recording), recording_seen_at: new Date().toISOString() } : {}),
-      ...(known0?.transcript_status ? {} : { transcript_status: (c.recorded && callConnected(c) === 'answered') ? 'pending' : 'none' }),
+      // Only a NEW row gets a status: once the row exists, lib/call-notes owns it (an upsert here
+      // could otherwise put a finished call back to pending — 2026-12-28).
+      ...(known0 ? {} : { transcript_status: (c.recorded && callConnected(c) === 'answered') ? 'pending' : 'none' }),
       // keep an existing match
       ...(known.get(String(c.id))?.reservation_id ? { reservation_id: known.get(String(c.id))!.reservation_id, match_kind: known.get(String(c.id))!.match_kind } : {}),
     })

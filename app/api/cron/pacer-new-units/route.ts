@@ -1,5 +1,5 @@
 // NEW UNITS TO PACER, end of day (lib/pacer-new-units). Hourly; the lib decides whether it is due (after 6pm ET, once a day,
-// only when a listing was created since the last send, and only while app_settings 'pacer_new_units'.on is true).
+// one email per property with newly finished listings, and only while app_settings 'pacer_new_units'.on is true).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCron } from '@/lib/cron-auth'
 import { withRouteReceipt } from '@/lib/automation-runs'
