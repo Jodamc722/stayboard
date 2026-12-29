@@ -16,7 +16,7 @@ const QUIET = '{category:promotions category:social category:forums}'
 
 /** The Gmail search for a folder, with the person's own search words added. Search alone covers all mail. */
 export function folderQuery(folder: string, q: string): string {
-  const words = String(q || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300)
+  const words = String(q || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200)
   // 'needs' is the GM desk's own list (lib/mail-inbox); a search from it searches all mail.
   const base: Record<string, string> = {
     needs: '',

@@ -373,9 +373,11 @@ export function GmHome({ dateLabel, desk = false, mailbox = '' }: { dateLabel: s
     <div>
       {/* On a phone the Inbox tab starts at the mail: the title row and Set targets step aside (GM desk 12-29). */}
       <div className={view === 'inbox' ? 'hidden md:block' : undefined}>
-      <LeanHead title="GM dashboard" sub={dateLabel}>
+      <LeanHead title="GM dashboard" sub={view === 'inbox' ? undefined : dateLabel}>
+        {view === 'inbox' ? null : <>
         <button type="button" className={chip(editing && view === 'kpis')} onClick={() => { if (view === 'kpis' && editing) setEditing(false); else { setView('kpis'); setEditing(true) } setTMsg(null) }} title="Type a target for any KPI; it is saved for everyone who opens this dashboard">{editing && view === 'kpis' ? 'Done setting targets' : 'Set targets'}</button>
         <IconBtn title="Reload every number" onClick={reload}>{busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}</IconBtn>
+        </>}
       </LeanHead>
       </div>
 

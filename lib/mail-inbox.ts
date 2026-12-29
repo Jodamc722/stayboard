@@ -3,7 +3,8 @@
 // reasons, never thrown, and never echo Gmail's response text.
 import 'server-only'
 import { accessTokenFor, forgetToken } from './gmail-send'
-import { supabaseAdmin } from './supabase-admin'
+import { listDesk } from './gm-desk'
+import { deskView, isArchivedRow } from './gm-desk-rules'
 import { getGoogleReadGrant } from './google-read'
 import { folderQuery, listItem, readMessage, isGmailId, isPartId, type MailListItem, type MailMessage } from './mail-inbox-rules'
 
@@ -27,18 +28,21 @@ const why = (status: number) => (status === 401 || status === 403 ? RECONNECT : 
 
 type ListOut = { ok: true; items: MailListItem[]; next: string | null; estimate: number } | { ok: false; error: string; status: number }
 
-/** NEEDS YOU (GM desk thread 12-29): the GM desk's open "Needs you" email rows, as their Gmail threads, in the desk's
- *  own order (due, then newest). Only for the mailbox the desk reads. Read only: ids come from the desk, mail from Gmail. */
+/** NEEDS YOU (GM desk thread 12-29): exactly the emails the desk itself shows under For you, in the desk's order, as
+ *  their Gmail threads. Same trim as the desk (lib/gm-desk-rules deskView): threads Jon wrote last with the next move on
+ *  someone else, past-due rows with nothing to do, closed and filed mail and private rows all stay out. Archived-in-Gmail
+ *  rows go last, as on the desk. Only for the mailbox the desk reads. Read only. */
 async function needsYou(mailbox: string, pageToken: string | null): Promise<ListOut> {
   const grant = await getGoogleReadGrant().catch(() => null)
   if (!grant?.email || grant.email.toLowerCase() !== mailbox) return { ok: true, items: [], next: null, estimate: 0 }
-  const { data, error } = await supabaseAdmin().from('gm_desk_items').select('source_key').eq('bucket', 'needs_you').eq('status', 'open').eq('kind', 'email')
-    .like('source_key', 'gmail:%').order('due', { ascending: true, nullsFirst: false }).order('last_msg_at', { ascending: false }).limit(200)
-  if (error) return { ok: false, error: 'The desk list could not be read just now.', status: 502 }
-  const all = Array.from(new Set(((data || []) as any[]).map(r => String(r.source_key).slice(6)).filter(isGmailId)))
+  let rows: Awaited<ReturnType<typeof listDesk>>
+  try { rows = await listDesk() } catch { return { ok: false, error: 'The desk list could not be read just now.', status: 502 } }
+  const now = new Date()
+  const mine = rows.filter(it => it.kind === 'email' && it.status === 'open' && it.source_key.startsWith('gmail:') && deskView(it, now, mailbox).view === 'needs_you')
+  const ordered = [...mine.filter(it => !isArchivedRow(it)), ...mine.filter(it => isArchivedRow(it))]
+  const all = Array.from(new Set(ordered.map(it => it.source_key.slice(6)).filter(isGmailId)))
   const from = pageToken && /^[0-9]{1,4}$/.test(pageToken) ? Number(pageToken) : 0
-  const ids = all.slice(from, from + 25)
-  const items = await metaRows(mailbox, ids)
+  const items = await metaRows(mailbox, all.slice(from, from + 25))
   return { ok: true, items, next: from + 25 < all.length ? String(from + 25) : null, estimate: all.length }
 }
 
@@ -60,7 +64,7 @@ async function metaRows(mailbox: string, ids: string[]): Promise<MailListItem[]>
 export async function listThreads(mailbox: string, folder: string, q: string, pageToken: string | null): Promise<ListOut> {
   if (folder === 'needs' && !String(q || '').trim()) return needsYou(mailbox, pageToken)
   const p = new URLSearchParams({ maxResults: '25', q: folderQuery(folder, q) })
-  if (pageToken && /^[A-Za-z0-9_-]{1,200}$/.test(pageToken)) p.set('pageToken', pageToken)
+  if (pageToken && /^[A-Za-z0-9_-]{1,120}$/.test(pageToken)) p.set('pageToken', pageToken)
   const list = await g(mailbox, '/threads?' + p.toString())
   if (!list.ok) return { ok: false, error: why(list.status), status: list.status }
   const ids: string[] = (Array.isArray(list.data?.threads) ? list.data.threads : []).map((t: any) => String(t.id)).filter(isGmailId)

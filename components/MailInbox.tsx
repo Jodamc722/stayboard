@@ -25,6 +25,12 @@ const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Mat
 
 /** `needsYou`: the GM desk's "Needs you" list as the first folder and the default (Jon's desk only). `onReading`: told
  *  when an email opens or closes, so the page can tuck its own header away on a phone. */
+/** "Jon <a@b.com>, Office <c@d.com>" -> "Jon, Office": names on the line, full addresses on hover (Mia 12-29). */
+const names = (list: string) => String(list || '').split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(x => {
+  const n = x.replace(/<[^>]*>/, '').replace(/"/g, '').trim()
+  return n || x.replace(/[<>]/g, '').trim().split('@')[0]
+}).filter(Boolean).join(', ')
+
 export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mailbox: string; note?: string; needsYou?: boolean; onReading?: (open: boolean) => void }) {
   const folders = useMemo(() => MAIL_FOLDERS.filter(f => needsYou || f.key !== 'needs'), [needsYou])
   const [folder, setFolder] = useState<string>(needsYou ? 'needs' : 'inbox')
@@ -80,7 +86,7 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
       <div className={'flex gap-1.5 overflow-x-auto pb-1 md:hidden ' + (open ? 'hidden' : '')} role="group" aria-label="Folders">
         {folders.map(f => <button key={f.key} onClick={() => pick(f.key)} aria-pressed={!q && folder === f.key} className={'shrink-0 h-9 rounded-full px-3.5 text-[13.5px] font-semibold border ' + (!q && folder === f.key ? 'text-white border-transparent' : 'bg-white border-line text-slate-700')} style={!q && folder === f.key ? { background: NAVY } : undefined}>{f.label}</button>)}
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-[176px_minmax(300px,380px)_1fr] rounded-2xl border border-line bg-white overflow-hidden md:h-[calc(100vh-220px)] md:min-h-[520px]">
+      <div className="grid grid-cols-1 md:grid-cols-[136px_minmax(300px,380px)_1fr] rounded-2xl border border-line bg-white overflow-hidden md:h-[calc(100vh-220px)] md:min-h-[520px]">
         {/* FOLDERS (desktop) */}
         <aside className="hidden md:flex flex-col gap-0.5 p-3 bg-[#F6F2EA] border-r border-line">
           {folders.map(f => <button key={f.key} onClick={() => pick(f.key)} aria-current={!q && folder === f.key ? 'true' : undefined} className={'text-left rounded-lg px-3 py-2 text-[14px] ' + (!q && folder === f.key ? 'bg-[#E9E1D3] font-bold text-ink' : 'font-medium text-slate-700 hover:bg-white/60')}>{f.label}</button>)}
@@ -118,7 +124,7 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
                   </button>
                 </li>))}
               </ul>}
-            {next && !loading && !err ? <div className="p-3"><button onClick={() => load(next)} disabled={more} className="w-full h-10 rounded-full border border-line text-[14px] font-semibold text-ink hover:bg-[#FCFAF6]">{more ? 'Loading…' : 'Show more'}</button></div> : null}
+            {next && !loading && !err ? <div className="py-3 text-center"><button onClick={() => load(next)} disabled={more} className="text-[14px] font-semibold text-[#0A175F] hover:underline">{more ? 'Loading…' : 'Show more'}</button></div> : null}
           </div>
         </section>
         {/* READING PANE */}
@@ -153,7 +159,7 @@ function Message({ m, mailbox, startOpen }: { m: MailMessage; mailbox: string; s
         <span className="h-[34px] w-[34px] shrink-0 rounded-full bg-[#E9E1D3] grid place-items-center text-[13px] font-bold text-ink">{initials(m.from)}</span>
         <span className="min-w-0 flex-1">
           <span className="flex justify-between gap-3 text-[14px]"><b className="truncate text-ink">{displayName(m.from)}</b><time className="shrink-0 text-slate-500 text-[13px]">{when(m.date)}</time></span>
-          {shown ? <span className="block truncate text-[12.5px] text-slate-500">to {m.to}{m.cc ? ` · cc ${m.cc}` : ''}</span> : <span className="block truncate text-[13px] text-slate-500">{(m.text || '').slice(0, 140)}</span>}
+          {shown ? <span className="block truncate text-[12.5px] text-slate-500" title={'to ' + m.to + (m.cc ? ' · cc ' + m.cc : '')}>to {names(m.to)}{m.cc ? ` · cc ${names(m.cc)}` : ''}</span> : <span className="block truncate text-[13px] text-slate-500">{(m.text || '').slice(0, 140)}</span>}
         </span>
       </button>
       {shown ? <div className="mt-3 md:pl-[46px]">
