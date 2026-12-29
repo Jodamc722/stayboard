@@ -628,6 +628,16 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       const stray = borrowed.filter(x => !known.has(x))
       if (stray.length) return { status: 'refused', result: { error: `${stray.length} building photo(s) are not pictures of another listing at this address`, stray: stray.slice(0, 5).map(x => x.slice(-36)), nickname: P.txt(u.row.nickname, 60) } }
     }
+    // Drive photos (Jon 12-29, W 1406): the dry run proves the server can read every one, so a live run won't stop halfway.
+    const { driveFile, driveFileId } = await import('@/lib/agent-ops-rules')
+    const drives = a.photos.map((p, i) => ({ i, url: p.url })).filter(p => driveFile(p.url))
+    if (row.dry && drives.length) {
+      const { fetchDriveImage } = await import('@/lib/agreement-import')
+      const { MAX_IMAGE_BYTES } = await import('@/lib/photo-import-rules')
+      const bad: string[] = []
+      for (const d of drives) { const f = await fetchDriveImage(driveFileId(d.url), 2 * MAX_IMAGE_BYTES); if (!f.ok) bad.push('photo ' + (d.i + 1) + ': ' + f.error) }
+      if (bad.length) return { status: 'refused', result: { error: `${bad.length} Drive photo(s) could not be read`, bad: bad.slice(0, 10), nickname: P.txt(u.row.nickname, 60) } }
+    }
     if (a.replace) {
       // REPLACE (Ray 12-23, Gale 2008: the first import loaded 525px copies + a logo). Only a set an earlier import put
       // there: every mirrored picture is ours for this listing AND the live count matches it, so no one else's photo goes.
