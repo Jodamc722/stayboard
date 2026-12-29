@@ -32,6 +32,7 @@ import { addDays, bucketWords, dayLabel, prevIndex, trailing, nightsAhead, ahead
 import type { GmHome as GmData } from '@/lib/gm-home'
 import { KpiTable, Fact, Row, LIST, ListingsTable, OnboardTable, Change, TargetMark, chip, fmtDay } from '@/components/GmParts'
 import { GmBoard } from '@/components/GmBoard'
+import { MailInbox } from '@/components/MailInbox'
 import { TrendChart, TrendKey, Spark, Meter, Bar, Split, type TrendPoint } from '@/components/GmCharts'
 
 type Block<T> = { d: T | null; last: T | null; err: string | null; loading: boolean }
@@ -74,10 +75,12 @@ const CHANNEL: Record<string, string> = { airbnb2: 'Airbnb', airbnb: 'Airbnb', '
 /** The channel as a person says it. One Guesty has no name for here keeps its own, capitalised. */
 const channelWords = (raw: string): string => { const k = raw.trim().toLowerCase(); return CHANNEL[k] || (raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Unknown') }
 
-type View = 'desk' | 'dashboard' | 'kpis' | 'listings' | 'owners'
+type View = 'desk' | 'inbox' | 'dashboard' | 'kpis' | 'listings' | 'owners'
 const VIEWS: { key: View; label: string; hint: string }[] = [
   // Jon only (the page passes desk=true for the owner's login; /api/gm/desk checks it again on every call).
   { key: 'desk', label: 'Desk', hint: 'Your one board: email, your cards and the agent asks, by what is due' },
+  // Jon only, like the Desk (GM desk spec step 1, 12-29): his own Gmail, read live; /api/mail checks the login on every call.
+  { key: 'inbox', label: 'Inbox', hint: 'Your email: folders, search and attachments, read straight from Gmail' },
   { key: 'dashboard', label: 'Dashboard', hint: 'The business at a glance' },
   { key: 'kpis', label: 'All KPIs & targets', hint: 'Every KPI in a table, and where targets are set' },
   { key: 'listings', label: 'Listings', hint: 'New listings and the ones a guest cannot book' },
@@ -117,9 +120,9 @@ function Panel({ title, right, note, children, className }: { title: string; rig
   )
 }
 
-export function GmHome({ dateLabel, desk = false }: { dateLabel: string; desk?: boolean }) {
+export function GmHome({ dateLabel, desk = false, mailbox = '' }: { dateLabel: string; desk?: boolean; mailbox?: string }) {
   const today = useMemo(() => todayET(), [])
-  const views = useMemo(() => VIEWS.filter(v => v.key !== 'desk' || desk), [desk])
+  const views = useMemo(() => VIEWS.filter(v => (v.key !== 'desk' || desk) && (v.key !== 'inbox' || (desk && !!mailbox))), [desk, mailbox])
   // ---- Filters. Remembered in the address (so a link opens the same view) and on the device. ----
   const [view, setView] = useState<View>(desk ? 'desk' : 'dashboard')
   const [range, setRange] = useState<RangeKey>('30')
@@ -368,13 +371,18 @@ export function GmHome({ dateLabel, desk = false }: { dateLabel: string; desk?: 
 
   return (
     <div>
-      <LeanHead title="GM dashboard" sub={dateLabel}>
+      {/* On a phone the Inbox tab starts at the mail: the title row and Set targets step aside (GM desk 12-29). */}
+      <div className={view === 'inbox' ? 'hidden md:block' : undefined}>
+      <LeanHead title="GM dashboard" sub={view === 'inbox' ? undefined : dateLabel}>
+        {view === 'inbox' ? null : <>
         <button type="button" className={chip(editing && view === 'kpis')} onClick={() => { if (view === 'kpis' && editing) setEditing(false); else { setView('kpis'); setEditing(true) } setTMsg(null) }} title="Type a target for any KPI; it is saved for everyone who opens this dashboard">{editing && view === 'kpis' ? 'Done setting targets' : 'Set targets'}</button>
         <IconBtn title="Reload every number" onClick={reload}>{busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}</IconBtn>
+        </>}
       </LeanHead>
+      </div>
 
       {/* FILTERS (not on the desk: it has no range or market) */}
-      {view !== 'desk' ? (<>
+      {view !== 'desk' && view !== 'inbox' ? (<>
       <div className={CARD + ' px-3.5 py-2.5 mb-3 flex flex-wrap items-center gap-x-5 gap-y-2'}>
         <div className="flex flex-wrap items-center gap-1.5">
           {RANGES.map(r => <button key={r.key} type="button" className={chip(range === r.key)} onClick={() => setRange(r.key)}>{r.label}</button>)}
@@ -411,6 +419,7 @@ export function GmHome({ dateLabel, desk = false }: { dateLabel: string; desk?: 
       </div>
 
       {view === 'desk' ? <GmBoard /> : null}
+      {view === 'inbox' && mailbox ? <MailInbox mailbox={mailbox} needsYou /> : null}
 
       {/* ============================== DASHBOARD ============================== */}
       {view === 'dashboard' ? (

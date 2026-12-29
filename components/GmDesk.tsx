@@ -7,7 +7,7 @@
 // failure.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  STATUS_LABEL, fieldWord, sortItems, draftTimePassed, deskView, deskTab, deskTitle, deskSentence, mainLabel, mainButton, readLine, groupKey, groupTitle, personKey, personTitle, isArchivedRow, WORTH_MAX,
+  STATUS_LABEL, fieldWord, sortItems, draftTimePassed, deskView, deskTab, deskTitle, deskSentence, mainLabel, mainButton, readLine, groupKey, groupTitle, personKey, personTitle, isArchivedRow, isOlderOpen, WORTH_MAX,
   isOwnKind, trackerLine, type Item, type Version, type Question,
 } from '@/lib/gm-desk-rules'
 
@@ -60,6 +60,7 @@ export function GmDesk() {
   const [all, setAll] = useState(false)
   const [look, setLook] = useState(false)
   const [arch, setArch] = useState(false)
+  const [older, setOlder] = useState(false)
   const autoOpened = useRef(false)
   const [side, setSide] = useState<'filed' | 'private' | null>(null)
   const [undoIds, setUndoIds] = useState<string[] | null>(null)
@@ -81,12 +82,14 @@ export function GmDesk() {
   useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible') load() }, 60_000); return () => clearInterval(t) }, [load])
 
   const lists = useMemo(() => {
-    const out = { you: [] as Item[], agents: [] as Item[], worth: [] as Item[], filed: [] as Item[], private: [] as Item[], archived: [] as Item[] }
+    const out = { you: [] as Item[], agents: [] as Item[], worth: [] as Item[], filed: [] as Item[], private: [] as Item[], archived: [] as Item[], older: [] as Item[] }
     const why: Record<string, string> = {}
     const mb = state?.mailbox || ''
     for (const it of (items || []).filter(x => OPEN.has(x.status))) { out[deskTab(it, new Date(), mb)].push(it); const d = deskView(it, new Date(), mb); if (d.why) why[it.id] = d.why }
     // Mail Jon archived in Gmail with no reply seen: one row at the bottom of For you, not one row each.
     out.archived = out.you.filter(isArchivedRow).sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || '')); out.you = out.you.filter(it => !isArchivedRow(it))
+    // Older, still open: folded under one line at the bottom (GM thread 12-29). Nothing is closed.
+    { const now = new Date(); out.older = out.you.filter(it => isOlderOpen(it, now)).sort((a, b) => (b.last_msg_at || '').localeCompare(a.last_msg_at || '')); out.you = out.you.filter(it => !isOlderOpen(it, now)) }
     // Time card mails are one item; Done on it lists every email it closes.
     const group: Record<string, Item[]> = {}, firstOf: Record<string, string> = {}
     const fold = (list: Item[], pre: string) => list.filter(it => {
@@ -168,7 +171,7 @@ export function GmDesk() {
           <span className={read.stale ? 'gs-stale' : ''}>{read.text}{unread ? `, ${unread} still to read` : ''}{state && !state.granted ? '. Gmail permission is off' : ''}. <button type="button" onClick={sortNow} disabled={sorting}>{sorting ? 'Reading…' : 'Refresh'}</button></span>
         </div>
         <nav aria-label="Desk">
-          <button type="button" aria-current={tab === 'you' ? 'page' : undefined} onClick={() => go('you')}>For you {you.length + (lists.archived.length ? 1 : 0) || ''}</button>
+          <button type="button" aria-current={tab === 'you' ? 'page' : undefined} onClick={() => go('you')}>For you {you.length + (lists.archived.length ? 1 : 0) + (lists.older.length ? 1 : 0) || ''}</button>
           <button type="button" aria-current={tab === 'agents' ? 'page' : undefined} onClick={() => go('agents')}>In progress {lists.agents.length || ''}</button>
           <button type="button" aria-current={tab === 'done' ? 'page' : undefined} onClick={() => go('done')}>Done</button>
         </nav>
@@ -180,6 +183,10 @@ export function GmDesk() {
             : <div className="gs-empty"><h2>Nothing needs you</h2><p>{lists.agents.length ? `${lists.agents.length} in progress. They return here when they need you.` : 'New mail lands here when it needs you.'}</p></div>}
           {shownYou.map(it => card(it, you))}
           {!all && you.length > FIRST ? <button type="button" className="gs-fold" onClick={() => setAll(true)}><span>Show {you.length - FIRST} more</span></button> : null}
+          {lists.older.length ? <>
+            <button type="button" className="gs-fold" aria-expanded={older} onClick={() => setOlder(x => !x)}><span>Older, still open ({lists.older.length})</span><span>{older ? 'Hide' : 'Show'}</span></button>
+            {older ? lists.older.map(it => card(it, lists.older)) : null}
+          </> : null}
           {lists.archived.length ? <>
             <button type="button" className="gs-fold" aria-expanded={arch} onClick={() => setArch(x => !x)}><span>{lists.archived.length} you archived in Gmail. Still need any?</span><span>{arch ? 'Hide' : 'Show'}</span></button>
             {arch ? <>
