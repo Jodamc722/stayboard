@@ -22,7 +22,7 @@ export default async function GmPage() {
   return (
     <Shell>
       {/* The Desk tab is Jon's alone: shown only for the owner's login, and /api/gm/desk checks it again. */}
-      <GmHome dateLabel={dateLabel} desk={isSuperadmin(user.email)} />
+      <GmHome dateLabel={dateLabel} desk={isSuperadmin(user.email)} mailbox={isSuperadmin(user.email) ? String(user.email || '').toLowerCase() : ''} />
     </Shell>
   )
 }
