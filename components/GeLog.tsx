@@ -169,7 +169,10 @@ const NOTE_TONES: Record<string, string> = {
 }
 const noteTone = (t: string) => NOTE_TONES[t] || NOTE_TONES.slate
 
-export default function GeLog({ date }: { date: string }) {
+/** `staged` (the /ops desk, Jon 12-29): a Breezeway task's assignee change STAGES through the desk's guarded move and
+ *  goes out on Push, like every other /ops view. Glitches, log lines, renames and day moves still save straight away.
+ *  `departuresFirst`: departure cleans lead each person's block, whatever the sort. */
+export default function GeLog({ date, lockMarket, staged, onStaged, departuresFirst }: { date: string; lockMarket?: string; staged?: boolean; onStaged?: () => void; departuresFirst?: boolean }) {
   const [data, setData] = useState<Payload | null>(null)
   const [crew, setCrew] = useState<Person[]>([])
   const [loading, setLoading] = useState(true)
@@ -177,8 +180,11 @@ export default function GeLog({ date }: { date: string }) {
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [view, setView] = useState<'dept' | 'person'>('dept')
   const [noteFor, setNoteFor] = useState('')
+  const [confirmFor, setConfirmFor] = useState('')   // staged mode: the row + person whose guard warning was shown once
   const [showEmpty, setShowEmpty] = useState(true)
-  const [market, setMarket] = useState('')   // '' = every market
+  // A market desk (ops preview) opens the log on its own market and hides the switch (Jon, 2026-12-23).
+  const locked = !!lockMarket && lockMarket !== 'All'
+  const [market, setMarket] = useState(locked ? String(lockMarket) : '')   // '' = every market
   // "order them if we need to" (Jon, 2026-10-26). The sheet gets its order from whoever typed it;
   // a grid has to be told. These are the four orders somebody actually works in.
   const [sortBy, setSortBy] = useState<'building' | 'unit' | 'type' | 'notes'>('building')
@@ -233,7 +239,9 @@ export default function GeLog({ date }: { date: string }) {
   const bands = useMemo(() => {
     // HOW THE ROWS INSIDE A PERSON ARE ORDERED. 'notes' floats the rows that need a decision —
     // same-day turns, long stays, moved cleans — to the top of that person's block.
-    const order = (a: Row, b: Row): number => {
+    const dep = (x: Row) => (departuresFirst && (x.kind === 'clean' || /clean|checkout/i.test(x.taskType)) ? 0 : 1)
+    const order = (a: Row, b: Row): number => dep(a) - dep(b) || order0(a, b)
+    const order0 = (a: Row, b: Row): number => {
       if (sortBy === 'unit') return a.listing.localeCompare(b.listing)
       if (sortBy === 'type') return a.taskType.localeCompare(b.taskType) || a.listing.localeCompare(b.listing)
       if (sortBy === 'notes') {
@@ -285,7 +293,7 @@ export default function GeLog({ date }: { date: string }) {
       if (view === 'person') return a.person.localeCompare(b.person)
       return deptRank(a.dept) - deptRank(b.dept) || a.market.localeCompare(b.market) || a.person.localeCompare(b.person)
     })
-  }, [rows, roster, rosterOf, view, sortBy, q])
+  }, [rows, roster, rosterOf, view, sortBy, q, departuresFirst])
 
   // THE MARKETS ACTUALLY IN FRONT OF US, not a hard-coded pair: a day with only Broward work
   // should not offer a Miami tab that leads to an empty grid.
@@ -388,6 +396,15 @@ export default function GeLog({ date }: { date: string }) {
           body: JSON.stringify({ action: 'update', id: r.glitchId, assignee: p ? p.name : '', assigneePersonId: p ? p.id : null }),
         })
         if (!res.ok) throw new Error('Could not assign that glitch.')
+      } else if (r.taskId && staged) {
+        // STAGED (the /ops desk): the guarded move; a guard warning needs a second press to give anyway.
+        const again = confirmFor === k + ':' + (p ? p.id : 0)
+        const res = await fetch('/api/one-page/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taskId: r.taskId, assigneeIds: p ? [p.id] : [], confirm: again }) })
+        const jj = await res.json().catch(() => null)
+        if (res.status === 409 && jj?.needsConfirm && !again) { setConfirmFor(k + ':' + (p ? p.id : 0)); throw new Error(String(jj.reason || 'Check this day first.') + ' Pick the same person again to give it anyway.') }
+        if (!res.ok || !jj?.ok) throw new Error((jj && (jj.reason || jj.error)) || 'Could not stage that change.')
+        setConfirmFor('')
+        onStaged?.()
       } else if (r.taskId) {
         const res = await fetch('/api/breezeway/assign', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -785,7 +802,7 @@ export default function GeLog({ date }: { date: string }) {
         </div>
         <div className="px-3 py-1.5 border-t border-line flex flex-wrap items-center gap-2">
           {/* MARKET FIRST. Nobody runs Miami and Broward in the same breath. */}
-          {markets.length > 1 && (
+          {!locked && markets.length > 1 && (
             <div className="inline-flex items-center gap-0.5 border border-line rounded-lg p-0.5 bg-white">
               {([['', 'All markets'] as const] as [string, string][]).concat(markets.map(m => [m, m] as [string, string])).map(([v, l]) => (
                 <button key={v || 'all'} onClick={() => setMarket(v)}

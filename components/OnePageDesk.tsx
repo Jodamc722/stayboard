@@ -17,6 +17,7 @@ import { OnePageSchedule } from '@/components/OnePageSchedule'
 import { SECTIONS, sectionTypes, type Section } from '@/lib/one-page-byprop-rules'
 import { ScheduleBoard } from '@/components/ScheduleBoard'
 import { DeskPushBar } from '@/components/DeskPushBar'
+import { DeskGeLog } from '@/components/DeskGeLog'
 import { OnePageDash } from '@/components/OnePageDash'
 import { MarketTeam } from '@/components/MarketTeam'
 import { DeskUpkeep, DeskInventory } from '@/components/OnePageUpkeep'
@@ -39,7 +40,7 @@ export function OnePageDesk({ defaultMarket = 'All', defaultTab = 'dashboard' }:
   const [tab, setTab] = useState<OpTab>(defaultTab)
   const [more, setMore] = useState(false)
   const [section, setSection] = useState<Section>('departures')
-  const [schedView, setSchedView] = useState<'day' | 'week' | 'list' | 'property' | 'calendar'>('list')
+  const [schedView, setSchedView] = useState<'day' | 'gelog' | 'week' | 'list' | 'property' | 'calendar'>('list')
   // On All → Today: the classic list, or the GM split (Miami | Broward side by side). Jon 12-17 20:24Z.
   const [view, setView] = useState<'list' | 'markets'>('list')
   const [brief, setBrief] = useState<{ key: string; lines: string[] } | null | false>(null)
@@ -171,14 +172,15 @@ export function OnePageDesk({ defaultMarket = 'All', defaultTab = 'dashboard' }:
           Every view stages; one Push sends it all (DeskPushBar). */}
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="inline-flex max-w-full self-start overflow-x-auto whitespace-nowrap rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'week', 'list', 'property', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'shrink-0 rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'week' ? 'Week' : v === 'list' ? 'By cleaner' : v === 'property' ? 'By property' : 'Calendar'}</button>)}
+          {(['day', 'gelog', 'week', 'list', 'property', 'calendar'] as const).map(v => <button key={v} onClick={() => setSchedView(v)} aria-pressed={schedView === v} className={'shrink-0 rounded-md px-3 py-1 ' + (schedView === v ? 'text-white' : 'text-slate-600')} style={schedView === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'gelog' ? 'GE Log' : v === 'week' ? 'Week' : v === 'list' ? 'By cleaner' : v === 'property' ? 'By property' : 'Calendar'}</button>)}
         </div>
         {/* SECTIONS (Jon 12-21): one pick for Week, By cleaner and By property. Day is the real Scheduler with its own filters. */}
         {schedView === 'week' || schedView === 'list' || schedView === 'property' ? <div className="flex max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap" role="group" aria-label="Section">
           {SECTIONS.map(x => <button key={x.key} onClick={() => setSection(x.key)} aria-pressed={section === x.key} className={'h-7 shrink-0 rounded-full border px-2.5 text-[12px] font-semibold ' + (section === x.key ? 'text-white' : 'bg-white text-slate-600')} style={section === x.key ? { background: NAVY, borderColor: NAVY } : undefined}>{x.label}</button>)}
         </div> : null}
-        {schedView !== 'list' && schedView !== 'property' ? <DeskPushBar key={bm + schedView} market={bm} onPushed={() => { /* the view reloads on its own Sync */ }} /> : null}
+        {schedView !== 'list' && schedView !== 'property' && schedView !== 'gelog' ? <DeskPushBar key={bm + schedView} market={bm} onPushed={() => { /* the view reloads on its own Sync */ }} /> : null}
         {schedView === 'day' && each(x => <ScheduleBoard key={x} lockMarket={x === 'All' ? undefined : x} />)}
+        {schedView === 'gelog' && each(x => <DeskGeLog key={x} market={x} />)}
         {schedView === 'week' && each(x => <OnePageSchedule key={x} market={x} types={sectionTypes(section)} />)}
         {schedView === 'list' && each(x => <OnePageScheduleList key={x} market={x} types={sectionTypes(section)} />)}
         {schedView === 'property' && each(x => <OnePageByProperty key={x} market={x} types={sectionTypes(section)} />)}

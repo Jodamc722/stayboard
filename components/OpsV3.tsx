@@ -26,6 +26,8 @@ const DeskInventory = dynamic(() => import('@/components/OnePageUpkeep').then(m 
 const DeskInspections = dynamic(() => import('@/components/OnePageTabs').then(m => m.DeskInspections), { loading: () => ld })
 const DeskNewProps = dynamic(() => import('@/components/OnePageTabs').then(m => m.DeskNewProps), { loading: () => ld })
 const OpenClose = dynamic(() => import('@/components/OpenClose').then(m => m.OpenClose), { loading: () => ld })
+// GE LOG per market on the Schedule tab (Jon 12-29): suggested work on top, departures first, assignments staged for Push.
+const DeskGeLog = dynamic(() => import('@/components/DeskGeLog').then(m => m.DeskGeLog), { loading: () => ld })
 const ScheduleAdd = dynamic(() => import('@/components/OpsV3Schedule').then(m => m.ScheduleAdd), { loading: () => ld })
 
 type Mk = 'All' | 'Miami' | 'North'
@@ -50,7 +52,7 @@ export function OpsV3() {
   const [more, setMore] = useState(false)
   const [adding, setAdding] = useState(false)
   const [date, setDate] = useState(todayET())
-  const [sched, setSched] = useState<'day' | 'classic' | 'week' | 'property'>('day')
+  const [sched, setSched] = useState<'day' | 'gelog' | 'classic' | 'week' | 'property'>('day')
   const [bump, setBump] = useState(0)
   // SPEED (audit D): one scope object per market pick, so the day's task filter isn't rebuilt every render.
   const sc = useMemo(() => scopeOf(m, sub), [m, sub])
@@ -104,13 +106,13 @@ export function OpsV3() {
       {tab === 'schedule' && <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex rounded-lg border border-line bg-white p-0.5 text-[12.5px] font-semibold" role="group" aria-label="Schedule view">
-          {(['day', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
+          {(['day', 'gelog', 'classic', 'week', 'property'] as const).map(v => <button key={v} onClick={() => setSched(v)} aria-pressed={sched === v} className={'rounded-md px-3 py-1 ' + (sched === v ? 'text-white' : 'text-slate-600')} style={sched === v ? { background: NAVY } : undefined}>{v === 'day' ? 'Day' : v === 'gelog' ? 'GE Log' : v === 'classic' ? 'Classic' : v === 'week' ? 'Week' : 'By property'}</button>)}
         </div>
           <button onClick={() => setAdding(v => !v)} aria-expanded={adding} className="ml-auto h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>+ Add tasks</button>
         </div>
         {adding ? <ScheduleAdd key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} onStaged={() => setBump(n => n + 1)} onClose={() => setAdding(false)} /> : null}
         {/* Jon 12-19 15:58Z: keep the classic Scheduler (quick clean assigning) next to the new Day (whole day, every task type). */}
-        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} reload={pushed} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} onStaged={onStaged} /> : <OnePageByProperty key={d} market={d} ops={{ onStaged, refresh: pushed }} />)}
+        {sched === 'day' ? <OpsScheduleDay key={sc.api + date} api={sc.api} markets={sc.markets} desks={sc.desk} date={date} reload={pushed} onStaged={() => setBump(n => n + 1)} /> : perDesk(d => sched === 'gelog' ? <DeskGeLog key={d + date} market={d} staged onStaged={onStaged} /> : sched === 'classic' ? <ScheduleBoard key={d} lockMarket={d} /> : sched === 'week' ? <OnePageSchedule key={d} market={d} onStaged={onStaged} /> : <OnePageByProperty key={d} market={d} ops={{ onStaged, refresh: pushed }} />)}
       </div>}
       {tab === 'inspections' && <div className="flex flex-col gap-3">
         <InspectionsDay key={sc.api + date} api={sc.api} markets={sc.markets} date={date} onStaged={() => setBump(n => n + 1)} />
