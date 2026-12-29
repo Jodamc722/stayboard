@@ -3,9 +3,9 @@
 // MailInbox component shows, and decides which mailbox a signed-in person may open. No AI, no actions in step 1.
 // Pure, so node tests run it.
 
-export type MailFolder = 'inbox' | 'starred' | 'snoozed' | 'drafts' | 'sent' | 'archive' | 'quiet' | 'search'
+export type MailFolder = 'needs' | 'inbox' | 'starred' | 'snoozed' | 'drafts' | 'sent' | 'archive' | 'quiet' | 'search'
 export const MAIL_FOLDERS: { key: Exclude<MailFolder, 'search'>; label: string }[] = [
-  { key: 'inbox', label: 'Inbox' }, { key: 'starred', label: 'Starred' }, { key: 'snoozed', label: 'Snoozed' },
+  { key: 'needs', label: 'Needs you' }, { key: 'inbox', label: 'Inbox' }, { key: 'starred', label: 'Starred' }, { key: 'snoozed', label: 'Snoozed' },
   { key: 'drafts', label: 'Drafts' }, { key: 'sent', label: 'Sent' }, { key: 'archive', label: 'Archive' },
   { key: 'quiet', label: 'Quiet mail' },
 ]
@@ -17,7 +17,9 @@ const QUIET = '{category:promotions category:social category:forums}'
 /** The Gmail search for a folder, with the person's own search words added. Search alone covers all mail. */
 export function folderQuery(folder: string, q: string): string {
   const words = String(q || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 300)
+  // 'needs' is the GM desk's own list (lib/mail-inbox); a search from it searches all mail.
   const base: Record<string, string> = {
+    needs: '',
     inbox: 'in:inbox -category:promotions -category:social -category:forums',
     starred: 'is:starred',
     snoozed: 'in:snoozed',

@@ -43,6 +43,14 @@ export function InboxFloater() {
   const onInbox = (usePathname() || '').startsWith('/inbox')
   const [st, setSt] = useState<Saved>({ open: false, key: '', view: 'reply', pane: 'thread' })
   const [allowed, setAllowed] = useState(true)
+  // An email inbox on the page (MailInbox, GM desk 12-29): two things called Inbox side by side confuse, so the guest
+  // launcher steps aside while it is showing.
+  const [mailOn, setMailOn] = useState(false)
+  useEffect(() => {
+    const on = () => setMailOn(!!(window as any).__lhMailInbox)
+    on(); window.addEventListener('lh-mail-inbox', on)
+    return () => window.removeEventListener('lh-mail-inbox', on)
+  }, [])
   const [badge, setBadge] = useState<{ reply: number; unread: number } | null>(null)
   const [list, setList] = useState<List | null>(null)
   const [q, setQ] = useState('')
@@ -140,7 +148,7 @@ export function InboxFloater() {
 
   // The launcher — not on /inbox itself (the page is the inbox), and not while the panel is open.
   if (!st.open) {
-    if (onInbox) return null
+    if (onInbox || mailOn) return null
     return (
       <button onClick={() => save({ open: true })} title={n ? n + ' guest thread' + (n === 1 ? '' : 's') + ' waiting on a reply — open the floating inbox' : 'Open the floating inbox — keep answering guests from any page'}
         className="print:hidden fixed hidden lg:inline-flex bottom-5 right-[92px] z-40 h-11 pl-3 pr-3.5 rounded-full bg-white border border-line text-ink shadow-lg hover:bg-app items-center gap-2 transition-transform active:scale-95">
