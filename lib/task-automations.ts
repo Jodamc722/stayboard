@@ -122,6 +122,7 @@ export const TASK_CREATORS: TaskCreatorDef[] = [
     cap: () => 'One per listing',
     who: () => 'Nobody: it is a price, not a task',
     guard: 'A charge already on it (a Breezeway line, or a price or approval in Billable Hours) is never added to.',
+    noService: 'Not an inspection: a price on a finished clean.',
     note: 'OFF until it is turned on here. No cleaning fee in Guesty → it waits for the fee. 17 West is not billed.',
   },
   {
