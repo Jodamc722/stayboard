@@ -5,6 +5,7 @@
 // brief rail. Every change is STAGED through the desk's guarded move (task guard) and only Push sends it to Breezeway.
 import { useEffect, useMemo, useState } from 'react'
 import { OpsAddTasks } from '@/components/OpsV3Add'
+import { NeedsYouCard, VipCard, useVip } from '@/components/OpsTodayTop'
 import { NAVY, SAND, SLATE, RED, getJson, todayET, Box, useStage, type useDay, type LTask } from '@/components/ops-v3-ui'
 import { clock, type V3Task } from '@/lib/ops-v3-rules'
 import { budgetWord } from '@/lib/one-page-kpi-rules'
@@ -36,6 +37,8 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
   const [adding, setAdding] = useState<string | null>(null)
   const [changing, setChanging] = useState<string | null>(null)
   // KPI BUDGET (Jon 12-21 12:25 PM ET): the day's KPI = KPI hours of every clean scheduled; clocked hours count against it.
+  // Piece 2: VIP + big arrivals (and the open-claims count for Needs you), one read per market and day.
+  const vip = useVip(api, date)
   const [dayBudget, setDayBudget] = useState<{ value: string; sub: string; over: boolean } | false | null>(null)
   // One round of side reads, all at once (speed audit A: no waterfall): the crew (they are not cleaner rows), today's clocked
   // hours per first name and this week's labor vs KPI, both from the desk dashboard (Homebase live, the PR 518 source).
@@ -65,7 +68,7 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
   useEffect(() => {
     if (!idKey) return
     let live = true
-    fetch('/api/ops-v3/lanes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date, people: rows.map(r => { const i = idOf(r.person); return { name: r.person, id: typeof i === 'number' ? i : null } }) }) })
+    fetch('/api/ops-v3/lanes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date, markets: desks, people: rows.map(r => { const i = idOf(r.person); return { name: r.person, id: typeof i === 'number' ? i : null } }) }) })
       .then(x => (x.ok ? x.json() : null)).catch(() => null)
       .then(j => { if (!live || !j?.ok) return; const m: Record<string, number | null> = {}; for (const [k, v] of Object.entries(j.people || {}) as [string, { clockedMin: number | null }][]) m[k] = v.clockedMin == null ? null : Math.round(v.clockedMin / 6) / 10; setById(m) })
     return () => { live = false }
@@ -83,8 +86,14 @@ export function OpsDeskToday({ day, api, desks, date, onStaged }: { day: Day; ap
     return <span className="text-[12px]" style={{ color: RED }}>{st.msg}</span>
   }
 
+  const stageBits = { staged, give, note: stageNote }
   return (
     <div className="flex flex-col gap-4">
+      {/* 0. Piece 2 (ops desk audit 12-22): Needs you, then VIP and big arrivals, above everything else. */}
+      <div className="order-0 flex flex-col gap-4 lg:flex-row lg:items-start">
+        <div className="min-w-0 lg:basis-3/5"><NeedsYouCard day={day} desks={desks} date={date} stage={stageBits} claimsOpen={vip.claimsOpen} onStaged={onStaged} /></div>
+        <div className="min-w-0 lg:basis-2/5"><VipCard rows={vip.rows} date={date} nowMin={nowMin} inspector={inspectorFor(tasks)} stage={stageBits} /></div>
+      </div>
       {/* 1. KPI strip (on a phone it follows Suggested moves: build list, phone = one column, moves first) */}
       <section className="order-2 grid grid-cols-2 gap-4 rounded-2xl lg:order-1 border border-line bg-white p-4 lg:grid-cols-[2fr_1fr_1fr_1.2fr_1.2fr]">
         <div className="col-span-2 min-w-0 lg:col-span-1">
@@ -242,9 +251,11 @@ function AddNote({ r, onAnyway }: { r: AddRes; onAnyway: () => void }) {
 const deskOf = (api: string) => (api === 'North' ? 'NorthAll' : api === 'PalmBeach' ? 'North' : api)
 
 function OwnerArrivals({ api, date, onStaged }: { api: string; date: string; onStaged: () => void }) {
-  const [rows, setRows] = useState<{ listingId: string; unit: string; checkIn: string; nights: number | null }[] | null | false>(null)
+  // Piece 2: owner stays AND owner blocks on the Guesty calendar; owners already in the unit first (no prep for them).
+  const [rows, setRows] = useState<{ listingId: string; unit: string; checkIn: string; nights: number | null; kind: 'stay' | 'block'; inHouse: boolean }[] | null | false>(null)
+  const [blocksRead, setBlocksRead] = useState(true)
   const [st, setSt] = useState<Record<string, AddRes>>({})
-  useEffect(() => { setRows(null); getJson(`/api/ops-v3/owners?market=${api}&date=${date}`).then(j => setRows(j && j.ok ? j.owners : false)) }, [api, date])
+  useEffect(() => { setRows(null); getJson(`/api/ops-v3/owners?market=${api}&date=${date}`).then(j => { setRows(j && j.ok ? j.owners : false); setBlocksRead(!j || j.blocksRead !== false) }) }, [api, date])
   const today = todayET()
   // Two creates; a retry after a warn ("Add anyway") never stages the unit check twice.
   const [checkDone, setCheckDone] = useState<Record<string, boolean>>({})
@@ -261,14 +272,18 @@ function OwnerArrivals({ api, date, onStaged }: { api: string; date: string; onS
     setSt(s => ({ ...s, [id]: b }))
   }
   return <div className="mt-4 border-t border-line pt-3">
-    <h3 className="text-[12.5px] font-bold" style={{ color: NAVY }}>Owner arrivals · this week</h3>
+    <h3 className="text-[12.5px] font-bold" style={{ color: NAVY }}>Owners · in the unit and this week</h3>
+    {!blocksRead ? <p className="mt-1 text-[12px]" style={{ color: SLATE }}>Guesty&apos;s calendar did not answer, so owner blocks may be missing. Owner bookings are shown.</p> : null}
     {rows === null ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>Loading…</p>
       : rows === false ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>Owner stays did not load.</p>
-      : !rows.length ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>No owner stays in the next 7 days.</p>
+      : !rows.length ? <p className="mt-1 text-[12.5px]" style={{ color: SLATE }}>No owner in a unit, and no owner stays or blocks in the next 7 days.</p>
       : <ul className="mt-1 flex flex-col divide-y divide-line">{rows.map(r => {
         const prep = ownerPrepDay(r.checkIn, today), s = st[r.listingId]
+        const how = r.kind === 'block' ? 'owner block' : 'owner booking'
+        if (r.inHouse) return <li key={r.listingId + r.checkIn} className="py-1.5 text-[13px]"><b className="text-ink">{r.unit}</b> · <span style={{ color: NAVY, fontWeight: 600 }}>owner in the unit</span>
+          <span className="block text-[12px]" style={{ color: SLATE }}>{how[0].toUpperCase() + how.slice(1)}{r.nights ? ` · ${r.nights} ${r.nights === 1 ? 'night' : 'nights'}` : ''} · since {dayWord(r.checkIn, today) === 'today' ? 'today' : r.checkIn.slice(5).replace('-', '/')} · ask before entering</span></li>
         return <li key={r.listingId + r.checkIn} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 text-[13px]">
-          <span className="min-w-0 flex-1 text-ink"><b>{r.unit}</b> · {dayWord(r.checkIn, today)}{r.nights ? <span style={{ color: SLATE }}> · {r.nights} {r.nights === 1 ? 'night' : 'nights'}</span> : null}
+          <span className="min-w-0 flex-1 text-ink"><b>{r.unit}</b> · {dayWord(r.checkIn, today)}<span style={{ color: SLATE }}> · {how}{r.nights ? ` · ${r.nights} ${r.nights === 1 ? 'night' : 'nights'}` : ''}</span>
             <span className="block text-[12px]" style={{ color: SLATE }}>Owner prep: unit check + inspection {dayWord(prep, today)}</span></span>
           {s ? <AddNote r={s} onAnyway={() => both(r.listingId, r.checkIn, true)} />
             : <button onClick={() => both(r.listingId, r.checkIn)} className="h-8 shrink-0 rounded-lg px-3 text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>Add both · {dayWord(prep, today)}</button>}
