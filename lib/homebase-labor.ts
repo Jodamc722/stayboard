@@ -7,6 +7,7 @@
 // actual schema.
 
 import { getLocationUuids, nameMatches, type Shift } from '@/lib/homebase'
+import { hbSlot } from './homebase-gate'
 import { fetchWithTimeout } from '@/lib/fetch-timeout'
 import { unstable_cache } from 'next/cache'
 import { calendarWeeks, rowDay, missingSpans } from '@/lib/homebase-weeks'
@@ -24,13 +25,14 @@ async function hb(path: string): Promise<Json> {
   const key = process.env.HOMEBASE_API_KEY || process.env['Homebase_Secret_id']
   if (!key) throw new Error('Homebase API key not configured (HOMEBASE_API_KEY)')
   // 20s; a timed-out read is retried once, then thrown — a failed week, never a hang.
-  const r = await fetchWithTimeout(`${BASE}${path}`, {
+  // Same two-at-a-time gate as every other Homebase read (lib/homebase-gate). Retries stay with the week loop below.
+  const r = await hbSlot(() => fetchWithTimeout(`${BASE}${path}`, {
     headers: {
       Authorization: `Bearer ${key}`,
       Accept: 'application/vnd.homebase-v1+json',
     },
     cache: 'no-store',
-  }, { label: `Homebase ${path.split('?')[0]}` })
+  }, { label: `Homebase ${path.split('?')[0]}` }))
   if (!r.ok) throw new Error(`Homebase ${r.status} on ${path}`)
   return r.json()
 }

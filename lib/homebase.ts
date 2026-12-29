@@ -14,6 +14,7 @@
 
 import { fetchWithTimeout } from './fetch-timeout'
 import { getSetting } from './app-settings'
+import { hbSlot, backoffMs } from './homebase-gate'
 
 // THE GARDEN HOTEL'S LOCATIONS ARE NOT STAY'S (2026-09-29). When the hotel is a location inside
 // Stay's Homebase account (no GARDEN_HOMEBASE_API_KEY), the locations picked for it in Garden →
@@ -37,13 +38,16 @@ async function hb(path: string): Promise<Json> {
   const key = process.env.HOMEBASE_API_KEY || process.env['Homebase_Secret_id']
   if (!key) throw new Error('HOMEBASE_API_KEY is not set')
   // 20s; a timed-out read is retried once, then thrown (lib/fetch-timeout).
-  const r = await fetchWithTimeout(`${BASE}${path}`, {
+  const once = () => hbSlot(() => fetchWithTimeout(`${BASE}${path}`, {
     headers: {
       Authorization: `Bearer ${key}`,
       Accept: 'application/vnd.homebase-v1+json',
     },
     cache: 'no-store',
-  }, { label: `Homebase ${path.split('?')[0]}` })
+  }, { label: `Homebase ${path.split('?')[0]}` }))
+  // Two parallel calls at most (lib/homebase-gate), and a 429 backs off and tries again up to twice.
+  let r = await once()
+  for (let i = 0; r.status === 429 && i < 2; i++) { await new Promise(res => setTimeout(res, backoffMs(i, r.headers.get('retry-after')))); r = await once() }
   if (!r.ok) {
     const body = await r.text().catch(() => '')
     throw new Error(`Homebase ${r.status} on ${path}: ${body.slice(0, 200)}`)

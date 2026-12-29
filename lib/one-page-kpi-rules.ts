@@ -61,3 +61,18 @@ export function missingWord(spans: string[]): string {
     return x.m === y.m ? `${x.m} ${x.d}–${y.d}` : `${x.m} ${x.d}–${y.m} ${y.d}`
   }).join(', ')
 }
+/** OTHER TASKS, CONTEXT ONLY (Jon 12-29 17:04Z: "KPI's are to track our labor versus revenue. We don't generate revenue for
+ *  Inspections so we don't care"). Timed minutes (Breezeway start to finish) on everything that is NOT a departure clean,
+ *  for the people in `firsts` (first names, as the team table keys them), split when shared. Never part of the budget.
+ *  A timer over 8 h is a forgotten stop and is left out. */
+export function otherTaskMin(tasks: { kind: string; assignees: string[]; startedAt: string | null; finishedAt: string | null }[], firsts: Set<string>): number {
+  let m = 0
+  for (const t of tasks) {
+    if (isClean(t.kind) || !t.startedAt || !t.finishedAt || !t.assignees.length) continue
+    const d = (Date.parse(t.finishedAt) - Date.parse(t.startedAt)) / 60000
+    if (!(d > 0 && d <= 480)) continue
+    const mine = t.assignees.filter(p => firsts.has(String(p).split(/\s+/)[0])).length
+    if (mine) m += d * mine / t.assignees.length
+  }
+  return Math.round(m)
+}
