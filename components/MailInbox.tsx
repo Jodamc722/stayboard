@@ -219,6 +219,7 @@ function HtmlBody({ html }: { html: string }) {
   return (
     <div className="flex flex-col gap-2">
       {remote && !images ? <button onClick={() => setImages(true)} className="self-start inline-flex items-center gap-1.5 h-9 rounded-full border border-line px-3 text-[13px] font-semibold text-ink"><ImageIcon size={14} /> Show images</button> : null}
+      {/* HARD RULE (Vic 12-29): never add allow-scripts next to allow-same-origin. That pair lets the frame remove its own sandbox. */}
       <iframe ref={ref} title="Email" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={doc} scrolling="no" className="w-full bg-white" style={{ height: h, border: 0 }} />
     </div>
   )

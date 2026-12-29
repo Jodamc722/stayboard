@@ -44,7 +44,7 @@ async function needsYou(mailbox: string, pageToken: string | null, wantOlder = f
   const fresh = mine.filter(it => !old(it)), stale = [...mine.filter(it => old(it) && !isArchivedRow(it)), ...mine.filter(it => isArchivedRow(it))]
   const ids = (l: typeof mine) => Array.from(new Set(l.map(it => it.source_key.slice(6)).filter(isGmailId)))
   const all = ids(wantOlder ? stale : fresh), olderN = ids(stale).length
-  const from = pageToken && /^[0-9]{1,4}$/.test(pageToken) ? Number(pageToken) : 0
+  const from = pageToken && /^[0-9]{1,4}$/.test(pageToken) ? Math.min(1000, Number(pageToken)) : 0
   const items = await metaRows(mailbox, all.slice(from, from + 25))
   return { ok: true, items, next: from + 25 < all.length ? String(from + 25) : null, estimate: all.length, older: wantOlder ? 0 : olderN }
 }
