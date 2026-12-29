@@ -47,6 +47,8 @@ export function unitTokens(name: string): string[] {
   }
   return Array.from(out)
 }
+/** The unit an address carries after #, Apt, Unit or Suite: "3101 Bayshore Dr #1406, ..." → "1406". */
+export const unitInAddress = (address: string) => { const m = /(?:#|\b(?:apt|apartment|unit|suite|ste)\b\.?)\s*([a-z0-9-]+)/i.exec(str(address).split(',')[0]); return m ? m[1].toLowerCase() : '' }
 const unitKey = (u: string) => str(u).toLowerCase().replace(/^(unit|apt|apartment|suite|ste|#)\s*/, '').replace(/\s+/g, '')
 
 /** Who the Guesty owner is for this home: its LLC (own Guesty email) when there are LLCs, else the owner. */
@@ -79,7 +81,8 @@ export function matchListings(listings: PAListing[], records: PARecord[], ownedS
     for (const r of linked.length ? [] : open) {
       for (const h of r.homes) {
         if (streetOf(h.address || '') !== street) continue
-        const u = unitKey(h.unit)
+        // A unit written only in the record's address ("3101 Bayshore Dr #1406") still has to match (Vic, PR 656).
+        const u = unitKey(h.unit) || unitInAddress(h.address || '')
         if (u) { if (tokens.includes(u)) { fits.push({ r, h }); break } continue }
         const owners = ownedStreets.get(street)
         const mine = ownerFor(r, h)?.email
