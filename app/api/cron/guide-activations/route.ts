@@ -156,7 +156,10 @@ async function run(slug: string) {
   const acts = (content.activations && content.activations.items) || []
   const source = str(content.activations && (content.activations as any).source) || DEFAULT_SOURCE
   const { events, error, chars } = await scrape(source)
-  if (error) return { ok: false, error, source, chars }
+  // Say how old the line-up guests are seeing is, so a refused read is never mistaken for a fresh one (audit 12-29: the
+  // hotel's site has answered 403 since 12-23; the fix is the hotel's web team allowing our reader, or an export).
+  const last = str(content.activations && (content.activations as any).syncedAt).slice(0, 10)
+  if (error) return { ok: false, error: error + (last ? ` (the guide still shows the line-up read ${last})` : ''), source, chars }
   // Nothing parsed is treated as a bad read, not as "the hotel cancelled everything".
   if (!events.length) return { ok: false, error: 'No events found on the source page', source, chars }
 

@@ -45,9 +45,13 @@ export async function GET(req: NextRequest) {
     } catch (e: any) { briefs = { ok: false, error: String(e?.message || e).slice(0, 200) } }
 
     try {
-      await supabaseAdmin().from('automation_runs').insert({ name: 'call-notes', ok: r.errors.length === 0, item_count: r.transcribed + r.notesPushed, detail: r, ms: Date.now() - t0,
+      // WAITS ARE NOT FAILURES (audit 12-29): of 55 failed runs in a week, 53 were the day's AI cap pausing the job and 2 a
+      // Guesty 429. Those calls stay unprocessed and the next run picks them up, so they are counted as deferred.
+      const waits = r.errors.filter((e: string) => /AI jobs hit today's .* cap|paused until midnight|\b429\b|rate.?limit|too many requests/i.test(String(e)))
+      const real = r.errors.filter((e: string) => !waits.includes(e))
+      await supabaseAdmin().from('automation_runs').insert({ name: 'call-notes', ok: real.length === 0, item_count: r.transcribed + r.notesPushed, detail: { ...r, deferred: waits.length }, ms: Date.now() - t0,
         // The error column was left empty, so 23 failed runs in a week (automation audit, 2026-12-18) said nothing about why.
-        error: r.errors.length ? r.errors.slice(0, 3).join(' · ').slice(0, 500) : null })
+        error: real.length ? real.slice(0, 3).join(' · ').slice(0, 500) : null })
     } catch { /* ledger best-effort */ }
     return NextResponse.json({ ok: true, ...r, guestIssues: heard, guestBriefs: briefs, ms: Date.now() - t0 })
   } catch (e: any) {
