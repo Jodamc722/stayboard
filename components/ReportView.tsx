@@ -1522,15 +1522,22 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
   // THE LIGHTHOUSE PHOTO LIBRARY, FROM THE DECK (Jon, 2026-10-29: "also our photo library in
   // Lighthouse"). 'one' fills the photo being changed; 'deck' adds the picks to this deck's library.
   const [libFor, setLibFor] = useState<'' | 'one' | 'deck'>('')
+  // UNSAVED WORK AND THE APPROVAL BAR (components/OnboardingReports): the bar under an onboarding report approves the
+  // saved version, so it has to know when the screen is ahead of it, and which version the last save made.
+  const [savedC, setSavedC] = useState<Any>(c)
+  const [version, setVersion] = useState('')
+  const savedAs = (d: Any, content?: Any) => { if (d?.ok) { if (content) setSavedC(content); if (d.updatedAt) setVersion(String(d.updatedAt)) } }
+  const unsaved = c !== savedC
+  useEffect(() => { window.dispatchEvent(new CustomEvent('stay:report', { detail: { id: initial.id, unsaved, version } })) }, [initial.id, unsaved, version])
   function switchTheme(k: string) {
     setThemeKey(k)
-    fetch('/api/reports', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, theme: k }) }).catch(() => {})
+    fetch('/api/reports', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, theme: k }) }).then(r => r.json()).then(d => savedAs(d)).catch(() => {})
   }
   /** Persist a style override the same way switchTheme persists: apply live, save quietly. */
   function setStyle(patchObj: Any) {
     const next = { ...c, style: { ...(c.style || {}), ...patchObj } }
     setC(next)
-    fetch('/api/reports', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, content: withNotesStamp(next) }) }).catch(() => {})
+    fetch('/api/reports', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: initial.id, content: withNotesStamp(next) }) }).then(r => r.json()).then(d => savedAs(d, next)).catch(() => {})
   }
   const [busy, setBusy] = useState('')
   const [attachMsg, setAttachMsg] = useState('')
@@ -2031,6 +2038,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
         body: JSON.stringify({ id: initial.id, content: withNotesStamp(c) }),
       })
       const d = await r.json()
+      savedAs(d, c)
       if (d?.ok) { setSavedFlash(true); setTimeout(() => setSavedFlash(false), 2000) }
       else { setAttachMsg(d && d.error === 'unauthorized' ? 'Session expired — refresh and sign in to save.' : 'Could not save — try again.') }
     } catch { setAttachMsg('Could not save — check your connection.') }
@@ -2051,11 +2059,13 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
     if (askTimer.current) clearTimeout(askTimer.current)
     askTimer.current = setTimeout(async () => {
       try {
+        const now = cRef.current
         const r = await fetch('/api/reports', {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: initial.id, content: withNotesStamp(cRef.current) }),
+          body: JSON.stringify({ id: initial.id, content: withNotesStamp(now) }),
         })
         const d = await r.json()
+        savedAs(d, now)
         if (d?.ok) { setAskSaved(true); setTimeout(() => setAskSaved(false), 1800) }
       } catch { /* the next keystroke tries again */ }
     }, 1200)
@@ -2955,7 +2965,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
   // THE SALES DECK'S OWN SLIDES RIDE ON THE SAME COUNT (2026-10-27). They are listed here rather
   // than in a second array because Present mode numbers every slide the deck renders, and a deck
   // that says "6 of 8" while showing twenty is the bug this list exists to prevent.
-  const onboardingSectionKeys = ['welcome', 'contact', 'market', 'agenda', 'team', 'overview', 'experience',
+  const onboardingSectionKeys = ['welcome', 'progress', 'contact', 'market', 'agenda', 'team', 'overview', 'experience',
     'ops', 'craft', 'marketing', 'dist', 'channels', 'direct', 'guestcare',
     'revenue', 'stack', 'lighthouse', 'listings', 'onbsteps', 'gpo', 'guesty', 'statement', 'video', 'close', 'notes',
     'unit', 'strategy', 'ramp', 'rampsteps', 'season', 'ai', 'tech', 'money', 'comms', 'checklist', 'nextup']
@@ -4407,6 +4417,7 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
 
           const CORE: { k: string; label: string }[] = [
             { k: 'welcome', label: 'Welcome' },
+            { k: 'progress', label: 'Your progress' },
             { k: 'agenda', label: 'Agenda' },
             { k: 'team', label: 'Your team' },
             { k: 'overview', label: 'About Stay Hospitality' },
@@ -4810,6 +4821,62 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
               </div>
             </Slide>
           ) })
+
+          // ── 1a · WHERE THE ONBOARDING STANDS (Jon, 2026-12-29: the onboarding's progress "gets ported into the owner
+          // onboarding reports"). Built from the owner's onboarding page by lib/onboarding-progress; every line can be
+          // typed over. Only a report connected to an onboarding has it.
+          if (!hid('progress') && Array.isArray(sec('progress').rows) && sec('progress').rows.length) {
+            const PG: Any = sec('progress'), pgRows: Any[] = PG.rows
+            const pgHome: Any[] = Array.isArray(PG.home) ? PG.home : [], pgWork: Any[] = Array.isArray(PG.work) ? PG.work : []
+            const pgDay = (d: string) => (/^\d{4}-\d{2}-\d{2}/.test(String(d || '')) ? new Date(String(d).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '')
+            const pgWord = (st: string) => (st === 'done' ? 'Done' : st === 'doing' ? 'In progress' : 'To come')
+            const pgPct = Math.round((100 * (Number(PG.done) || 0)) / Math.max(1, Number(PG.total) || pgRows.length))
+            slides.push({ key: 'progress', node: (
+              <Slide nav="Your progress" warn={edit} ground={GROUND.light}>
+                <div className="flex flex-col h-full">
+                  <div style={{ display: 'grid', gridTemplateColumns: '330px 1fr', columnGap: 46 }} className="flex-1 min-h-0">
+                    <div>
+                      <Title k="progress" />
+                      <div role="img" aria-label={(PG.done || 0) + ' of ' + (PG.total || pgRows.length) + ' steps done'} style={{ marginTop: 22, height: 6, borderRadius: 99, background: t.rule, overflow: 'hidden' }}>
+                        <div style={{ width: pgPct + '%', height: '100%', background: t.accent }} />
+                      </div>
+                      {PG.liveDate ? (
+                        <p style={{ marginTop: 20, fontSize: 13.5, color: t.muted }}>Planned live date<br /><span style={{ fontSize: 24, fontWeight: 600, color: t.ink }}>{new Date(String(PG.liveDate).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}</span></p>
+                      ) : null}
+                      {pgHome.slice(0, 5).map((r: Any, i: number) => (
+                        <p key={i} style={{ marginTop: i ? 6 : 18, fontSize: 12.5, lineHeight: 1.5, color: t.body }}><span style={{ color: t.muted }}>{r.k}</span>{'  '}{r.v}</p>
+                      ))}
+                      {pgHome.length > 5 ? <p style={{ marginTop: 6, fontSize: 12.5, color: t.muted }}>and {pgHome.length - 5} more</p> : null}
+                    </div>
+                    <div className="min-h-0 onb-scroll">
+                      {pgRows.map((r: Any, i: number) => (
+                        <div key={r.key || i} style={{ display: 'grid', gridTemplateColumns: '24px 150px 1fr 88px', columnGap: 14, alignItems: 'baseline', padding: '9.5px 0', borderTop: '1px solid ' + t.rule }}>
+                          <span aria-hidden style={{ width: 16, height: 16, borderRadius: 99, alignSelf: 'start', marginTop: 2, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: r.status === 'done' ? t.accent : 'transparent', border: '1.5px solid ' + (r.status === 'todo' ? t.cardBorder : t.accent), color: t.card }}>
+                            {r.status === 'done' ? <Check size={10} strokeWidth={3} /> : r.status === 'doing' ? <span style={{ width: 7, height: 7, borderRadius: 99, background: t.accent }} /> : null}
+                          </span>
+                          <span style={{ fontSize: 14, fontWeight: 600, color: t.ink }}>{r.label}</span>
+                          <span style={{ fontSize: 13, lineHeight: 1.5, color: t.body }}><Ed v={r.line || ''} set={v => patch('progress.rows.' + i + '.line', v)} edit={edit} multiline /></span>
+                          <span style={{ fontSize: 12, color: r.status === 'done' ? t.sub : t.muted, textAlign: 'right' }}>{r.status === 'done' && r.date ? pgDay(r.date) : pgWord(r.status)}</span>
+                        </div>
+                      ))}
+                      {pgWork.length ? (
+                        <p style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid ' + t.rule, fontSize: 12.5, lineHeight: 1.6, color: t.body }}>
+                          <span style={{ fontWeight: 600, color: t.ink }}>At the home: </span>
+                          {pgWork.slice(0, 6).map((w: Any) => w.what + (w.unit ? ' (' + w.unit + ')' : '') + (w.done ? ' done ' : ' planned ') + pgDay(w.date)).join(' · ')}
+                        </p>
+                      ) : null}
+                      {(PG.note || edit) ? (
+                        <p style={{ marginTop: 12, fontSize: 13, lineHeight: 1.55, color: t.body, paddingLeft: 14, borderLeft: '2px solid ' + t.accent }}>
+                          <Ed v={PG.note || ''} set={v => patch('progress.note', v)} edit={edit} multiline placeholder="Anything to add for the owner" />
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <Foot label="Your progress" />
+                </div>
+              </Slide>
+            ) })
+          }
 
           // ── 2 · AGENDA — two columns ───────────────────────────────────────
           // ── 1b · WHO IS PRESENTING (Jon, 2026-10-27: "have a place for Nick to add his face")
@@ -8123,11 +8190,11 @@ export function ReportView({ initial, canEdit, isTeam, gallery, listingTable: li
                       <div key={ci}>
                         {col.map((r: Any, i: number) => (
                           <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 54px', columnGap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: '1px solid ' + t.rule }}>
-                            <div style={{ fontSize: 13, lineHeight: 1.45, color: t.body }}>
+                            <div style={{ fontSize: 13, lineHeight: 1.45, color: r.done ? t.muted : t.body }}>
                               <Ed v={r.item || ''} set={v => patch('checklist.rows.' + (ci * half + i) + '.item', v)} edit={edit} multiline />
                             </div>
                             <div style={{ fontSize: 10.5, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: tagTone(r.who), textAlign: 'right' }}>
-                              <Ed v={r.who || ''} set={v => patch('checklist.rows.' + (ci * half + i) + '.who', v)} edit={edit} />
+                              {r.done ? <span style={{ color: t.muted }}>Done</span> : <Ed v={r.who || ''} set={v => patch('checklist.rows.' + (ci * half + i) + '.who', v)} edit={edit} />}
                             </div>
                           </div>
                         ))}

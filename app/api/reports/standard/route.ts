@@ -92,7 +92,8 @@ export async function POST(req: NextRequest) {
   put('techRows', arr(sec('tech').rows))
   put('moneyBody', str(sec('money').body)); put('moneyRules', arr(sec('money').rules))
   put('statementAlso', arr(sec('statement').also))
-  put('checklist', arr(sec('checklist').rows))
+  // a tick is this owner's progress (lib/onboarding-progress), never part of the standard
+  put('checklist', arr(sec('checklist').rows)?.map((r: any) => { const { done: _d, ...x } = r || {}; void _d; return x }))
   const support = sec('team').support || {}
   put('supportLabel', str(support.label)); put('supportNote', str(support.note)); put('supportEmail', str(support.email))
   // The on-the-call questions, per section.

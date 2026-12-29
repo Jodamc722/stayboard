@@ -9,6 +9,7 @@ import { requireReportLevel } from '@/lib/garden/access'
 import { makeCode } from '@/lib/owner-report'
 import { pageRows } from '@/lib/db-page'
 import { keepNewerNotes } from '@/lib/report-notes'
+import { notMigrated } from '@/lib/onboarding-reports'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,12 +40,16 @@ export async function GET(req: NextRequest) {
   }
   // THE GARDEN HOTEL'S REPORTS LIVE IN THIS TABLE TOO (2026-09-28) — same page, same editor —
   // marked listing_ids ['garden']. The VR desk lists the portfolio's; the hotel's page lists its own.
-  const { data, error } = await db
+  // An onboarding report connected to its owner's onboarding also says where it stands (lib/onboarding-reports).
+  const COLS = 'id, code, title, scope_label, period_start, period_end, as_of, theme, status, created_by, created_at, updated_at'
+  const list = (cols: string) => db
     .from('owner_reports')
-    .select('id, code, title, scope_label, period_start, period_end, as_of, theme, status, created_by, created_at, updated_at')
+    .select(cols)
     .not('listing_ids', 'cs', '["garden"]')
     .order('updated_at', { ascending: false })
     .limit(200)
+  let { data, error } = await list(COLS + ', oo_code, approval, approved_at')
+  if (error && notMigrated(error.message)) ({ data, error } = await list(COLS))   // before migration 260
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   // HAS THE OWNER OPENED IT? (2026-11-09.) The view beacon has recorded every share-link session
   // since 2026-10-29, but the only place to see it was the Views panel inside each report — so the
@@ -95,7 +100,7 @@ export async function PUT(req: NextRequest) {
   if (body.status != null) patch.status = str(body.status).slice(0, 40)
   const { error } = await supabaseAdmin().from('owner_reports').update(patch).eq('id', id)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, updatedAt: patch.updated_at })
 }
 
 export async function DELETE(req: NextRequest) {
@@ -131,6 +136,10 @@ export async function POST(req: NextRequest) {
   if (!src) return NextResponse.json({ error: 'not found' }, { status: 404 })
   const code = makeCode()
   const { id: _i, code: _c, created_at: _ca, updated_at: _ua, ...rest } = src
+  // A copy is a new draft: it keeps nothing of the first one's approval, and is connected to no owner until somebody
+  // connects it (the copy is usually for the next one).
+  for (const k of Object.keys(rest)) if (k === 'oo_code' || k.startsWith('approv')) delete rest[k]
+  if (rest.content && typeof rest.content === 'object' && src.oo_code) { rest.content = { ...rest.content }; delete rest.content.progress }
   const { data: ins, error: e2 } = await db.from('owner_reports').insert({
     ...rest, code, title: (str(src.title) + ' (copy)').slice(0, 160), status: 'draft', created_by: user.email || null,
   }).select('id, code').limit(1)

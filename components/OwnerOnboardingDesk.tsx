@@ -7,6 +7,7 @@
 import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksAdmin'
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
+import { OnboardingReportsCard } from './OnboardingReports'
 import { readRow, byLive, pendingOf, laneOf, stepStates, rowOfRecord, LANE_ORDER, LANE_TITLES, type Lane, type Read, type Pending, type Who } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -1149,7 +1150,7 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
         <button type="button" onClick={() => { const on = !rec.custom.paperworkOnly; const custom = on ? { ...rec.custom, paperworkOnly: true, askHome: false, askSupplies: false, askLinen: false, askPayout: true } : { ...rec.custom, paperworkOnly: false, askHome: true, askSupplies: true, askLinen: true }; setRec({ ...rec, custom }); patch({ custom }, on ? 'Paperwork only: no onboarding emails will go.' : 'Back to full onboarding.') }} className="rounded-lg border border-line px-2.5 py-1 font-semibold text-ink hover:border-ink/40">{rec.custom.paperworkOnly ? 'Switch to full onboarding' : 'Paperwork only: skip the emails'}</button>
       </div>
       <nav className="oo-noprint mb-5 flex flex-wrap items-center gap-1.5 text-[12.5px]" aria-label="Sections">
-        {[['intro', 'Intro email'], ['portal', 'Portal'], ['home', 'Home'], ['supplies', 'Supplies'], ['order', 'Order list'], ['linen', 'Linen'], ['paperwork', 'Paperwork']].map(([id, l]) => <a key={id} href={'#oo-' + id} className="rounded-full border border-line bg-white px-2.5 py-1 font-semibold text-ink hover:border-ink">{l}</a>)}
+        {[['intro', 'Intro email'], ['portal', 'Portal'], ['home', 'Home'], ['supplies', 'Supplies'], ['order', 'Order list'], ['linen', 'Linen'], ['paperwork', 'Paperwork'], ['report', 'Report']].map(([id, l]) => <a key={id} href={'#oo-' + id} className="rounded-full border border-line bg-white px-2.5 py-1 font-semibold text-ink hover:border-ink">{l}</a>)}
         <span className="ml-auto flex gap-3 text-muted"><button type="button" className="underline" onClick={() => window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: false }))}>Fold all</button><button type="button" className="underline" onClick={() => window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: true }))}>Open all</button></span>
       </nav>
       <DealCard rec={rec} onSave={deal => patch({ deal })} onAgreement={() => { window.dispatchEvent(new CustomEvent(FOLD_ALL, { detail: true })); setTimeout(() => document.getElementById('oo-paperwork')?.scrollIntoView({ behavior: 'smooth' }), 50) }} />
@@ -1336,6 +1337,8 @@ export function OwnerOnboardingReport({ code }: { code: string }) {
         </div>
 
         <div className="space-y-6 min-w-0">
+          {/* the owner's onboarding report: made here, approved by Jon, read in the portal (2026-12-29) */}
+          {rec.custom.paperworkOnly ? null : <OnboardingReportsCard code={code} className={card} />}
           {/* the timeline */}
           <section className={card}>
             <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mb-3">Timeline</h2>
