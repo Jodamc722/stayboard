@@ -107,11 +107,13 @@ function slackText(a: Alert, who: string): string {
  * The cron's job (every 5 minutes, from /api/cron/eve-reminders): fire what is due, nag the people
  * who haven't confirmed, close what is done. Returns a short tally for the run log.
  */
-export async function runHandoffs(): Promise<{ fired: number; nagged: number; closed: number; notes: string[] }> {
+// `notes` = real failures (a Slack post or nag that errored). `info` = decisions working as meant: held for the 7am
+// window, or not posted because the guest's report is old or answered (audit 12-29: a 6-day-old lockout failed every run).
+export async function runHandoffs(): Promise<{ fired: number; nagged: number; closed: number; notes: string[]; info: string[] }> {
   const alerts = await readAlerts()
   const now = Date.now()
   let fired = 0, nagged = 0, closed = 0
-  const notes: string[] = []
+  const notes: string[] = [], info: string[] = []
   let changed = false
   const { postToChannel, postThreadReply } = await import('./slack')
   // NOTHING BETWEEN 8PM AND 7AM ET (Jon, 2026-11-05) from Eve's alerts: the bell has it at once, the
@@ -129,7 +131,7 @@ export async function runHandoffs(): Promise<{ fired: number; nagged: number; cl
     if (a.source === 'eve') {
       try {
         const g = await here.guestReport(String(a.dedupe || ''), a.title, tags)
-        if (g && !g.post) { if (!g.again) notes.push(a.title + ': not posted, ' + g.why); return !!g.again }
+        if (g && !g.post) { if (!g.again) info.push(a.title + ': not posted, ' + g.why); return !!g.again }
         text = g ? g.text : null
       } catch { /* not checked: a safety report goes out as it was written */ }
     }
@@ -150,7 +152,7 @@ export async function runHandoffs(): Promise<{ fired: number; nagged: number; cl
     if (isDue(a, now)) {
       a.recipients = await recipientsFor(a)
       a.firedAt = new Date(now).toISOString()
-      if (a.channel && a.source === 'eve' && !open) { a.slackHeld = true; notes.push(a.title + ': Slack post held until 7am ET') }
+      if (a.channel && a.source === 'eve' && !open) { a.slackHeld = true; info.push(a.title + ': Slack post held until 7am ET') }
       // A quiet alert tags nobody — unless it was raised WITH names (a safety matter tags Jon and
       // Roberto in the one customer-care post rather than getting a second post in #leadership).
       else if (a.channel) a.slackHeld = await post(a)
@@ -167,7 +169,7 @@ export async function runHandoffs(): Promise<{ fired: number; nagged: number; cl
     if (shouldClose(a, now)) { a.closedAt = new Date(now).toISOString(); a.closedBy = 'auto'; closed++; changed = true }
   }
   if (changed) await writeAlerts(alerts, 'cron')
-  return { fired, nagged, closed, notes }
+  return { fired, nagged, closed, notes, info }
 }
 
 /**
