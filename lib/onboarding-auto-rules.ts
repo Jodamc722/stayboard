@@ -174,7 +174,7 @@ export function taskText(p: Pick<FilePlan, 'kind' | 'notes'>, charges: boolean):
     '3) Test the AC, every appliance, the Wi-Fi and the door lock.', '4) Note anything broken or missing, with photos.',
     ...p.notes.map((n, k) => (5 + k) + ') Also look at this: ' + n.replace(/\.$/, '') + '.'),
   ].join('\n'), UNTIL].join('\n\n')
-  if (p.kind === 'check') return ['A problem noted while onboarding this unit. ' + ACCESS, ...p.notes, 'Take photos, and write what you find in this task.', UNTIL].join('\n\n')
+  if (p.kind === 'check') return ['A problem noted while onboarding this unit. ' + ACCESS, ...p.notes, 'Write what you find in this task, with photos.', UNTIL].join('\n\n')
   return ['Full clean of the whole home before its first guest. Please use this task for the clean, not a departure clean. ' + ACCESS, UNTIL,
     charges ? 'Office: Lighthouse adds the owner charge when this is finished, so no cost line is needed here.' : 'Office: the owner is charged this listing\'s own cleaning fee. Please add that line here when the clean is finished.'].join('\n\n')
 }
