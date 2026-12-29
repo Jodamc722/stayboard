@@ -32,6 +32,8 @@ import {
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 import { gatherFacts } from './gm-desk-facts'
+import { SLACK_DEFAULT_CHANNEL, SLACK_AGENT, slackPlanOf, matchPerson, slackPostText, slackRefs, slackProblem, slackFromOp, needsSpanish, cleanNote, type SlackPlan } from './gm-desk-rules'
+import { lookUp, saveLookup } from './gm-desk-lookup'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const nowIso = () => new Date().toISOString()
@@ -59,7 +61,11 @@ export async function listDesk(opts: { done?: boolean } = {}): Promise<Item[]> {
   let q = sb.from('gm_desk_items').select('*').order('last_msg_at', { ascending: false, nullsFirst: false }).limit(400)
   if (!opts.done) q = q.neq('status', 'done')
   const { data } = check(await q)
-  return sortItems(((data || []) as any[]).map(itemFromRow))
+  const items = ((data || []) as any[]).map(itemFromRow)
+  // A Slack note on its way: read what became of it, a few a load (each is one small read).
+  const waiting = items.filter(it => it.kind === 'slack' && (it.draft?.slack?.state === 'queued' || it.draft?.slack?.state === 'deleting')).slice(0, 5)
+  for (const w of waiting) { const n = await slackRefresh(w).catch(() => w); const i = items.findIndex(x => x.id === w.id); if (i >= 0) items[i] = n }
+  return sortItems(items)
 }
 export async function itemById(id: string): Promise<Item | null> {
   const { data } = check(await supabaseAdmin().from('gm_desk_items').select('*').eq('id', id).maybeSingle())
@@ -218,7 +224,7 @@ export async function newAsk(text: string, by: string) {
  * budget brake is on. Then the model decides: a reminder (with its day), a tracker (with its questions), or a draft.
  * A day that has passed, or no day, becomes tomorrow and the line back says so.
  */
-export async function chatAsk(text: string, by: string): Promise<{ ok: true; item: Item; line: string } | { ok: false; why: string }> {
+export async function chatAsk(text: string, by: string, openId?: string): Promise<{ ok: true; item: Item; line: string } | { ok: false; why: string }> {
   const ask = str(text).replace(/\s+/g, ' ').trim().slice(0, 1500)
   if (!ask) return { ok: false, why: 'Type what you need.' }
   const sb = supabaseAdmin()
@@ -236,13 +242,21 @@ export async function chatAsk(text: string, by: string): Promise<{ ok: true; ite
   const brake = await budgetBlock('gm-desk-edit')
   if (brake) return kept('Claude is paused for now.')
   const { model, fallback } = await modelPairFor('gm-desk-edit')
-  const r = await anthropicMessages(key, { model, max_tokens: 1500, system: CHAT_PROMPT, messages: [{ role: 'user', content: nowLineET() + '\nToday: ' + today + '\nJon: ' + maskSecrets(ask) }] }, fallback, 'gm-desk-edit')
+  // The item Jon has open, if any, so "send a note to Guillermo about this" knows what "this" is. Never a private one.
+  const open = openId ? await itemById(openId).catch(() => null) : null
+  const ctx = open && !open.private ? '\nOpen item: ' + maskSecrets([open.title, open.sender, open.what, open.todo].filter(Boolean).join(' · ')).slice(0, 600) : ''
+  const r = await anthropicMessages(key, { model, max_tokens: 1500, system: CHAT_PROMPT, messages: [{ role: 'user', content: nowLineET() + '\nToday: ' + today + ctx + '\nJon: ' + maskSecrets(ask) }] }, fallback, 'gm-desk-edit')
   const a = r.ok ? readChat(textOf(r.data)) : null
   if (!a) return kept(r.ok ? 'I could not tell what that was.' : 'Claude did not answer.')
   let kind: Kind, row: Record<string, unknown>, due: string, defaulted: boolean
   if (a.type === 'draft') {
     const c = clampDue(a.ask.due, today); kind = a.ask.kind; due = c.due; defaulted = c.defaulted
     row = { kind, title: a.ask.title, what: a.ask.what, plan: a.ask.plan, draft: { to: [], cc: [], subject: a.ask.subject, body: a.ask.body }, owner: kind === 'task' ? null : 'Jon', due: a.ask.due ? due : null }
+  } else if (a.type === 'slack') {
+    kind = 'slack'; due = today; defaulted = false
+    const plan = await slackPlanFor(a, open && !open.private ? [open.title, open.what, open.todo].join('\n') : '')
+    row = { kind, bucket: 'needs_you', title: a.title, what: 'Slack note to ' + a.people.join(' and ') + ' in #' + plan.channel + '.', todo: 'Check it, then tap Send to Slack',
+      plan: '', draft: { to: ['#' + plan.channel], cc: [], subject: '', body: a.bodyEn, slack: plan }, owner: 'Jon', due: today }
   } else if (a.type === 'tracker') {
     const c = clampDue(a.due, today); kind = 'tracker'; due = c.due; defaulted = c.defaulted
     const q = cleanQuestions(a.questions, [])
@@ -253,8 +267,18 @@ export async function chatAsk(text: string, by: string): Promise<{ ok: true; ite
   }
   const up = check(await sb.from('gm_desk_items').update({ ...row, updated_at: nowIso() }).eq('id', saved.id).eq('updated_at', saved.updated_at).select('*'))
   if (!(up.data || []).length) return kept('It changed while I was reading it.')
-  const item = itemFromRow((up.data as any[])[0])
+  let item = itemFromRow((up.data as any[])[0])
   check(await sb.from('gm_desk_versions').insert({ item_id: item.id, by: 'Claude', changes: [{ field: 'title', before: saved.title, after: item.title }, { field: 'due', before: saved.due, after: item.due }] }))
+  if (a.type === 'slack') {
+    // What the desk checked before writing it: the work the note is about, read-only, on the item's receipt.
+    const res = await lookUp([a.topic, a.bodyEn, open && !open.private ? open.title + '\n' + open.what : ''].join('\n')).catch(() => null)
+    if (res) {
+      const refs = res.openTasks.slice(0, 5).map(id => ({ kind: 'bz_task' as const, id }))
+      const withRefs = refs.length && item.draft?.slack ? await sb.from('gm_desk_items').update({ draft: { ...item.draft, slack: { ...item.draft.slack, refs } }, updated_at: nowIso() }).eq('id', item.id).eq('updated_at', item.updated_at).select('*') : null
+      if (withRefs && (withRefs.data || []).length) item = itemFromRow((withRefs.data as any[])[0])
+      item = (await saveLookup(item, res).catch(() => null)) || item
+    }
+  }
   return { ok: true, item, line: chatLine(kind, item.title, item.due || due, defaulted && kind !== 'email' && kind !== 'task') }
 }
 
@@ -817,4 +841,113 @@ export async function useFreshDraft(id: string, by: string): Promise<{ ok: true 
 async function jonChose(itemId: string, field: string): Promise<boolean> {
   const { data } = await supabaseAdmin().from('gm_desk_versions').select('by,changes').eq('item_id', itemId).is('undone_at', null).limit(50)
   return ((data || []) as any[]).some(v => !/^Claude/.test(str(v.by)) && (v.changes || []).some((c: any) => c.field === field))
+}
+
+
+// ── Slack notes (Jon 2026-12-29). Rules and reasons: lib/gm-desk-rules.ts, "Slack notes from the chat box". ──────────
+
+const SLACK_PEOPLE_KEY = 'gm_desk_slack_people'   // { aliases: { "ronnie": "U..." } } — Jon's names for people; kept out of the repo
+
+/** Who and where: the people against the Slack directory (aliases first), the channel by name, else the team room. */
+async function slackPlanFor(a: { people: string[]; channel: string; bodyEn: string; bodyEs: string }, _context: string): Promise<SlackPlan> {
+  const { getDirectory } = await import('./slack')
+  const dir = await getDirectory().catch(() => ({ users: [], channels: [] } as any))
+  const set = await getSettingFresh<any>(SLACK_PEOPLE_KEY, {}).catch(() => ({}))
+  const aliases: Record<string, string> = {}
+  for (const [k, v] of Object.entries((set && set.aliases) || {})) aliases[String(k).toLowerCase()] = String(v)
+  const users = ((dir.users || []) as any[]).filter(u => !u.guest).map(u => ({ id: str(u.id), name: str(u.name) }))
+  const name = a.channel || SLACK_DEFAULT_CHANNEL
+  const ch = ((dir.channels || []) as any[]).find(c => str(c.name).toLowerCase() === name) || null
+  return slackPlanOf({
+    channel: name, channelId: ch && ch.isMember !== false ? str(ch.id) : null, people: a.people.map(p => matchPerson(p, users, aliases)),
+    en: a.bodyEn, es: needsSpanish(name) ? a.bodyEs : '', refs: [], state: 'draft', opId: null, ts: null, note: ch && ch.isMember === false ? 'The Eve bot is not in #' + name + ' yet.' : '', at: null,
+  })
+}
+
+async function saveSlack(it: Item, plan: SlackPlan, extra: Record<string, unknown>, what: string, by: string): Promise<{ ok: true; item: Item } | { ok: false; why: string }> {
+  const at = nowIso()
+  const receipt = [...it.receipt, { at, by, what }].slice(-50)
+  const r = check(await supabaseAdmin().from('gm_desk_items').update({ draft: { ...it.draft, slack: plan }, receipt, updated_at: at, ...extra }).eq('id', it.id).eq('updated_at', it.updated_at).select('*'))
+  const row = ((r.data || []) as any[])[0]
+  return row ? { ok: true, item: itemFromRow(row) } : { ok: false, why: 'It changed while you were looking at it. It has been reloaded.' }
+}
+
+/**
+ * Send to Slack: Jon's press. Queues ONE agent_ops slack_post (the Eve bot, every agent-post check at run time, within
+ * five minutes). Nothing else posts from the desk. The item moves to In progress until the post is in or refused.
+ */
+export async function slackSend(id: string, by: string): Promise<{ ok: true; item: Item } | { ok: false; why: string; item?: Item }> {
+  const it = await itemById(id)
+  if (!it) return { ok: false, why: 'That item is gone.' }
+  const plan = it.draft?.slack
+  if (it.kind !== 'slack' || !plan) return { ok: false, why: 'This is not a Slack note.', item: it }
+  if (plan.state === 'queued' || plan.state === 'posted') return { ok: false, why: plan.state === 'posted' ? 'It is already in Slack.' : 'It is already on its way.', item: it }
+  const why = slackProblem(it)
+  if (why) return { ok: false, why, item: it }
+  const body = str(it.draft?.body).trim()
+  const { cleanArgs } = await import('./agent-ops-rules')
+  const args = { channel: plan.channelId, text: slackPostText(plan, body), threadTs: null, agent: SLACK_AGENT, now: true, refs: slackRefs(plan, body) }
+  const c = cleanArgs('slack_post', args)
+  if (!c.ok) return { ok: false, why: 'Slack would not take it: ' + c.error, item: it }
+  const ins = await supabaseAdmin().from('agent_ops').insert({ op: 'slack_post', args, dry: false, requested_by: 'gm-desk:' + by }).select('id')
+  const opId = Number(((ins.data || []) as any[])[0]?.id)
+  if (ins.error || !opId) return { ok: false, why: 'It could not be queued just now. Nothing was posted.', item: it }
+  return saveSlack(it, { ...plan, state: 'queued', opId, note: '', at: nowIso() }, { status: 'open', bucket: 'waiting', owner: 'Eve bot' }, 'queued for #' + plan.channel + ' (Send to Slack)', by)
+}
+
+/** Read what became of the queued post and say so on the item. A held or failed post comes back to For you. */
+export async function slackRefresh(it: Item): Promise<Item> {
+  const plan = it.draft?.slack
+  if (it.kind !== 'slack' || !plan || !plan.opId || (plan.state !== 'queued' && plan.state !== 'deleting')) return it
+  const { data } = await supabaseAdmin().from('agent_ops').select('status,result').eq('id', plan.opId).maybeSingle()
+  const got = slackFromOp(data as any)
+  if (!got) return it
+  if (plan.state === 'deleting') {
+    const gone = got.state === 'posted' || got.state === 'deleted'
+    const s = await saveSlack(it, { ...plan, state: gone ? 'deleted' : 'posted', note: gone ? '' : 'The delete did not go through: ' + got.note }, gone ? { status: 'done' } : {}, gone ? 'deleted from Slack' : 'delete failed', 'Slack')
+    return s.ok ? s.item : it
+  }
+  const extra = got.state === 'posted' ? {} : { status: 'failed', bucket: 'needs_you', owner: 'Jon' }
+  const s = await saveSlack(it, { ...plan, state: got.state, ts: got.ts, note: got.note }, extra, got.state === 'posted' ? 'posted in #' + plan.channel : (got.state === 'held' ? 'held: ' : 'not posted: ') + got.note.slice(0, 160), 'Slack')
+  return s.ok ? s.item : it
+}
+
+/** Delete from Slack: the bot's own post, through the agent_ops slack_delete (its own message only, checked at run time). */
+export async function slackDelete(id: string, by: string): Promise<{ ok: true; item: Item } | { ok: false; why: string; item?: Item }> {
+  const it = await itemById(id)
+  const plan = it?.draft?.slack
+  if (!it || !plan || plan.state !== 'posted' || !plan.ts || !plan.channelId) return { ok: false, why: 'There is no post of this note to delete.', item: it || undefined }
+  const args = { channel: plan.channelId, ts: plan.ts, threadTs: null, agent: SLACK_AGENT }
+  const ins = await supabaseAdmin().from('agent_ops').insert({ op: 'slack_delete', args, dry: false, requested_by: 'gm-desk:' + by }).select('id')
+  const opId = Number(((ins.data || []) as any[])[0]?.id)
+  if (ins.error || !opId) return { ok: false, why: 'The delete could not be queued just now.', item: it }
+  return saveSlack(it, { ...plan, state: 'deleting', opId }, {}, 'asked to delete it from Slack', by)
+}
+
+/** Redo Spanish: the Spanish half from the English as it stands now (Jon edited it). Shown before anything posts. */
+export async function slackSpanish(id: string, by: string): Promise<{ ok: true; item: Item } | { ok: false; why: string; item?: Item }> {
+  const it = await itemById(id)
+  const plan = it?.draft?.slack
+  if (!it || !plan) return { ok: false, why: 'This is not a Slack note.' }
+  const body = str(it.draft?.body).trim()
+  const key = process.env.ANTHROPIC_API_KEY
+  if (!key) return { ok: false, why: 'Claude is not set up.', item: it }
+  const brake = await budgetBlock('gm-desk-edit')
+  if (brake) return { ok: false, why: brake, item: it }
+  const { model, fallback } = await modelPairFor('gm-desk-edit')
+  const r = await anthropicMessages(key, { model, max_tokens: 800, system: 'Translate this short Slack note for a cleaning and maintenance team into plain, friendly Spanish. Keep names, unit names and times exactly. Return ONLY the Spanish text.', messages: [{ role: 'user', content: maskSecrets(body) }] }, fallback, 'gm-desk-edit')
+  const es = r.ok ? cleanNote(textOf(r.data)) : ''
+  if (!es) return { ok: false, why: 'Claude did not answer. Try again.', item: it }
+  return saveSlack(it, { ...plan, en: body, es }, {}, 'Spanish redone from the edit', by)
+}
+
+/** Look it up now, on Jon's tap (any item that is not private). */
+export async function lookNow(id: string): Promise<{ ok: true; item: Item } | { ok: false; why: string }> {
+  const it = await itemById(id)
+  if (!it) return { ok: false, why: 'That item is gone.' }
+  if (it.private) return { ok: false, why: 'Private mail is never looked up.' }
+  const res = await lookUp([it.title, it.what, it.todo, it.sender].join('\n')).catch(() => null)
+  if (!res) return { ok: false, why: 'The look-up did not answer. Try again.' }
+  const saved = await saveLookup(it, res).catch(() => null)
+  return saved ? { ok: true, item: saved } : { ok: false, why: 'It changed while I was looking. Try again.' }
 }

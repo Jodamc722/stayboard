@@ -52,7 +52,9 @@ export type Draft = { to: string[]; cc: string[]; subject: string; body: string;
   /** Jon's own draft, written before the other side's newest message (that message's time). */
   before?: string
   /** The sorter's new draft for that newest message, one tap away ("Use the new draft"). */
-  fresh?: { to: string[]; cc: string[]; subject: string; body: string; at?: string } }
+  fresh?: { to: string[]; cc: string[]; subject: string; body: string; at?: string }
+  /** A Slack note from the chat box (kind 'slack'): where it goes, who is tagged, the Spanish half, and what became of it. */
+  slack?: SlackPlan }
 export type Audit = { bucket: Bucket; what: string; agreed: boolean } | null
 export type Receipt = { at: string; by: string; what: string }
 /** One open question on a tracker. asked_at is when a follow-up was SENT (sending is off, so only drafted_at moves). */
@@ -333,12 +335,15 @@ export const CHAT_PROMPT = `Jon, who runs Stay Hospitality, typed a line into hi
 - A reminder ("remind me to ...", "don't let me forget ..."): {"type":"reminder","title": the thing to do in under 70 characters,"due":"YYYY-MM-DD" or ""}
 - A tracker: something with open questions to chase until answered ("track building access ...", "follow up until ... answers", a list of questions): {"type":"tracker","title": under 70 characters,"what": one sentence on why it matters,"due": first follow-up "YYYY-MM-DD" or "","questions":[{"q": one question,"who": who owes the answer, or ""}]}
 - An email or a task he wants drafted ("email Ryan ...", "ask Gus to ..."): {"type":"draft","kind":"email" or "task","title": what Yes does, under 60 characters,"what": one sentence,"subject": the subject or task name,"body": the email in Jon's voice (short, warm, direct, no emoji, signed "Jon") or the task steps one per line,"plan": up to 3 short steps,"due":"YYYY-MM-DD" or ""}
+- A Slack note to the team ("send a note to Guillermo and Ronnie in Slack", "ask Ronnie in the chat if ...", "message the crew that ..."): {"type":"slack","title": what Send does, under 60 characters,"people":[each person to tag, as Jon wrote the name, at most 2],"channel": the channel name if Jon named one, else "","topic": the unit, building or work it is about in a few words, or "","body_en": the note in English, one to three short plain sentences, friendly and direct, no greeting, no names or tags (they are added in front), no emoji,"body_es": the same note in Spanish, same length}
+When an "Open item" line is given, Jon is looking at that item: use its facts (who asked, which unit, what for) and never more.
 A plain "follow up on X" with no questions is a reminder. Dates: use the Today line to turn "Friday" or "next week" into a day; never a day before Today.
 Never invent a name, figure, date or promise he did not give. Never add an email address. Never write a door code, lock code or password: write "in the vault".`
 export type ChatAsk =
   | { type: 'reminder'; title: string; due: string | null }
   | { type: 'tracker'; title: string; what: string; due: string | null; questions: { q: string; who: string }[] }
   | { type: 'draft'; ask: NewAsk }
+  | { type: 'slack'; title: string; people: string[]; channel: string; topic: string; bodyEn: string; bodyEs: string }
 export function readChat(text: unknown): ChatAsk | null {
   const j = parseJson(text)
   if (!j) return null
@@ -350,12 +355,19 @@ export function readChat(text: unknown): ChatAsk | null {
     return title ? { type: 'tracker', title, what: one(j.what, 400), due: validDay(j.due), questions: qs } : null
   }
   if (j.type === 'draft') { const a = readNewAsk(JSON.stringify(j)); return a ? { type: 'draft', ask: a } : null }
+  if (j.type === 'slack') {
+    const title = one(j.title, 120), bodyEn = cleanNote(j.body_en), bodyEs = cleanNote(j.body_es)
+    const people = (Array.isArray(j.people) ? j.people : []).map((x: unknown) => one(x, 60).replace(/^@+/, '')).filter(Boolean).slice(0, 6)
+    const channel = one(j.channel, 80).replace(/^#+/, '').toLowerCase()
+    return title && bodyEn && people.length ? { type: 'slack', title, people, channel: /^[a-z0-9._-]{1,80}$/.test(channel) ? channel : '', topic: one(j.topic, 80), bodyEn, bodyEs } : null
+  }
   return null
 }
 /** The one line back under the chat box. */
 export function chatLine(kind: Kind, title: string, due: string | null, defaulted: boolean): string {
   const day = due ? new Date(due + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : ''
   if (kind === 'reminder') return (defaulted ? 'No day given, so ' : 'Got it. ') + 'I\'ll remind you on ' + day + ': ' + title
+  if (kind === 'slack') return 'Slack note ready for you to check: ' + title + '. Nothing goes out until you tap Send to Slack.'
   if (kind === 'tracker') return 'Tracker made: ' + title + '. First follow-up ' + day + (defaulted ? ' (no day given, so tomorrow).' : '.')
   return 'Drafted: ' + title + '. Nothing happens until your Yes.'
 }
@@ -1028,6 +1040,7 @@ export function itemFromRow(r: any): Item {
     bucket: isBucket(r?.bucket) ? r.bucket : 'look_into', title: str(r?.title), sender: str(r?.sender), what: str(r?.what), todo: str(r?.todo),
     plan: str(r?.plan), draft: d ? { to: arr(d.to), cc: arr(d.cc), subject: str(d.subject), body: str(d.body), ...(d.at ? { at: str(d.at) } : {}),
       ...(d.before ? { before: str(d.before) } : {}),
+      ...(d.slack && typeof d.slack === 'object' ? { slack: slackPlanOf(d.slack) } : {}),
       ...(d.fresh && typeof d.fresh === 'object' && str(d.fresh.body).trim() ? { fresh: { to: arr(d.fresh.to), cc: arr(d.fresh.cc), subject: str(d.fresh.subject), body: str(d.fresh.body), ...(d.fresh.at ? { at: str(d.fresh.at) } : {}) } } : {}) } : null,
     contacts: arr(r?.contacts), owner: r?.owner ? str(r.owner) : null, due: r?.due ? str(r.due).slice(0, 10) : null,
     amount: r?.amount == null ? null : Number(r.amount), reason: str(r?.reason), status: (STATUSES as readonly string[]).includes(str(r?.status)) ? r.status : 'open',
@@ -1139,4 +1152,150 @@ export function splitCodeReservations<T extends { guest_email?: unknown }>(rows:
   const set = new Set(people.map(low))
   const mine = rows.filter(r => { const e = low(r.guest_email); return !!e && set.has(e) })
   return { mine, others: rows.length - mine.length }
+}
+
+
+// ── Slack notes from the chat box, and look-ups (Jon 2026-12-29) ────────────────────────────────────────────────────
+// "The GMS should be a prompt feature shouldn't just draft emails ... if Ryan says something I should be able to say hey
+// send a note to Guillermo and Ronnie in the chat and Slack to confirm if the work been done". And: "if there's urgent
+// things, it should auto do a search to get some of the information without waiting for me to prompt it".
+//
+// A typed "send a note to ..." becomes a desk item of kind 'slack' that shows the message, the channel, who is tagged
+// and what the desk checked first. NOTHING POSTS until Jon taps Send to Slack (send mode 'press', the only mode built:
+// the other two are his to choose, see SEND_MODES). Send queues the post as an agent_ops slack_post row, so the post
+// goes out from the Eve bot through every check agent posts already pass (codes, contact details, private terms, the
+// done-check against Breezeway, the channel, the daily cap). The bot cannot translate its own posts, so the note
+// carries its Spanish under the English, as agent posts do.
+//
+// Look-ups only read: the open unit's reservation, Breezeway work, guest issues and the ops channels in Slack. They
+// are kept on the item's receipt as lines by "Look-up" ("WHERE | WHAT"), so no new column is needed.
+
+export const SLACK_AGENT = 'GM desk'
+export const SLACK_DEFAULT_CHANNEL = 'vr-ops-team-projects'   // Jon 12-18: Broward notes go to the team there, as a group
+export const SLACK_MAX_TAGS = 2                               // the agent post rule (lib/agent-ops-rules SP_MAX_TAGS)
+export const SLACK_MAX_CHARS = 3000                           // under the post rule's 3,500 with the label and tags
+export const LOOKUP_BY = 'Look-up'
+export const LOOKUP_MAX = 8
+
+export type SlackPerson = { name: string; id: string | null; full?: string }
+export type SlackState = 'draft' | 'queued' | 'posted' | 'held' | 'failed' | 'deleting' | 'deleted'
+export type SlackRefLine = { kind: 'bz_task'; id: string }
+export type SlackPlan = {
+  channel: string; channelId: string | null; people: SlackPerson[]
+  /** The English the Spanish was made from: when Jon edits the draft's body, the Spanish is out of date until redone. */
+  en: string; es: string
+  refs: SlackRefLine[]; state: SlackState; opId: number | null; ts: string | null; note: string; at: string | null
+}
+
+export const SEND_MODES = [
+  { key: 'press', label: 'Every message waits for your press', what: 'You see the message, channel and tags, then tap Send to Slack.' },
+  { key: 'team_now', label: 'Team notes go out, the rest waits', what: 'A Slack note you typed to named staff in an ops channel posts at once, with 10 minutes to delete it.' },
+  { key: 'eve', label: "Eve's own limits decide", what: 'Whatever Eve may already post in Slack by herself goes out from here too.' },
+] as const
+export type SendMode = typeof SEND_MODES[number]['key']
+/** Only 'press' is built. Any other stored value still waits for the press until Jon chooses and that mode is built. */
+export const sendModeOf = (_v: unknown): SendMode => 'press'
+
+const SLACK_STATES: readonly SlackState[] = ['draft', 'queued', 'posted', 'held', 'failed', 'deleting', 'deleted']
+const SLACK_ID = /^[CG][A-Z0-9]{8,12}$/
+const USER_ID = /^[UW][A-Z0-9]{6,12}$/
+const TS = /^\d{9,11}\.\d{6}$/
+
+/** One short note, cleaned: no tags, no @channel, no codes or passwords, whitespace tidied. */
+export function cleanNote(v: unknown): string {
+  return maskSecrets(str(v).replace(/<[@!#][^>]*>/g, ' ').replace(/@(channel|here|everyone)\b/gi, ' ').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()).slice(0, SLACK_MAX_CHARS)
+}
+
+export function slackPlanOf(v: any): SlackPlan {
+  const people = (Array.isArray(v?.people) ? v.people : []).slice(0, 6).map((p: any) => ({ name: str(p?.name).slice(0, 60), id: USER_ID.test(str(p?.id)) ? str(p.id) : null, ...(p?.full ? { full: str(p.full).slice(0, 80) } : {}) })).filter((p: SlackPerson) => p.name)
+  const refs = (Array.isArray(v?.refs) ? v.refs : []).filter((r: any) => r?.kind === 'bz_task' && /^[A-Za-z0-9_-]{1,64}$/.test(str(r?.id))).slice(0, 5).map((r: any) => ({ kind: 'bz_task' as const, id: str(r.id) }))
+  const op = Number(v?.opId)
+  return {
+    channel: str(v?.channel).replace(/^#+/, '').slice(0, 80), channelId: SLACK_ID.test(str(v?.channelId)) ? str(v.channelId) : null, people,
+    en: str(v?.en), es: str(v?.es), refs, state: (SLACK_STATES as readonly string[]).includes(str(v?.state)) ? v.state : 'draft',
+    opId: Number.isInteger(op) && op > 0 ? op : null, ts: TS.test(str(v?.ts)) ? str(v.ts) : null, note: str(v?.note).slice(0, 300), at: v?.at ? str(v.at) : null,
+  }
+}
+
+/** Does this channel get the Spanish half? The ops rooms, where the team reads Spanish first. */
+export const needsSpanish = (channel: string) => /^vr-/.test(low(channel).replace(/^#/, ''))
+
+/** A first name or alias against the Slack directory: exactly one person, or nobody. Aliases first (Jon's names for people). */
+export function matchPerson(name: string, users: { id: string; name: string }[], aliases: Record<string, string> = {}): SlackPerson {
+  const n = low(name).replace(/^@+/, '')
+  const alias = aliases[n]
+  if (alias && USER_ID.test(alias)) { const u = users.find(x => x.id === alias); return { name, id: alias, ...(u ? { full: u.name } : {}) } }
+  const exact = users.filter(u => low(u.name) === n)
+  const first = exact.length ? exact : users.filter(u => low(u.name).split(/\s+/)[0] === n)
+  return first.length === 1 ? { name, id: first[0].id, full: first[0].name } : { name, id: null }
+}
+
+/** The post as it will read in Slack: the label, the tags on their own line, the English, then the Spanish. */
+export function slackPostText(plan: SlackPlan, body: string): string {
+  const tags = plan.people.filter(p => p.id).map(p => '<@' + p.id + '>').join(' ')
+  const es = needsSpanish(plan.channel) && plan.es.trim() ? '\n\n' + plan.es.trim() : ''
+  return "Jon's AI assistant (" + SLACK_AGENT + '):\n' + (tags ? tags + '\n' : '') + body.trim() + es
+}
+/** The done-check refs: each Breezeway task the note asks about, with the lines it belongs to (the English and Spanish). */
+export function slackRefs(plan: SlackPlan, body: string): { kind: 'bz_task'; id: string; lines: string[] }[] {
+  const lines = [body.trim().split('\n')[0], needsSpanish(plan.channel) ? plan.es.trim().split('\n')[0] : ''].filter(Boolean).map(l => l.slice(0, 300))
+  return lines.length ? plan.refs.map(r => ({ kind: 'bz_task', id: r.id, lines })) : []
+}
+
+/** Why Send is not offered yet, in words; null when it can go. */
+export function slackProblem(it: Pick<Item, 'kind' | 'status' | 'draft'>): string | null {
+  const p = it.draft?.slack
+  if (it.kind !== 'slack' || !p) return 'This is not a Slack note.'
+  if (it.status !== 'open' && it.status !== 'failed') return null
+  if (!p.channelId) return p.channel ? 'The channel #' + p.channel + ' was not found in Slack.' : 'Say which channel it goes to.'
+  const missing = p.people.filter(x => !x.id).map(x => x.name)
+  if (missing.length) return 'Not found in Slack: ' + missing.join(', ') + '.'
+  if (p.people.length > SLACK_MAX_TAGS) return 'Tag at most ' + SLACK_MAX_TAGS + ' people in one post.'
+  const body = str(it.draft?.body).trim()
+  if (!body) return 'The note is empty.'
+  if (body.length > SLACK_MAX_CHARS) return 'The note is too long for one post.'
+  if (needsSpanish(p.channel) && (!p.es.trim() || p.en.trim() !== body)) return 'The Spanish is out of date with your edit. Tap Redo Spanish.'
+  if (/<!(channel|here|everyone)\b|@(channel|here|everyone)\b/i.test(body)) return 'No @channel or @here in a desk note.'
+  return null
+}
+
+/** What became of a queued post, from its agent_ops row. */
+export function slackFromOp(row: { status?: unknown; result?: any } | null): { state: SlackState; ts: string | null; note: string } | null {
+  if (!row) return null
+  const st = str(row.status), r = row.result || {}
+  if (st === 'queued' || st === 'running') return null
+  if (st === 'done' && TS.test(str(r.ts))) return { state: 'posted', ts: str(r.ts), note: '' }
+  if (st === 'done' && r.deleted) return { state: 'deleted', ts: null, note: '' }
+  if (st === 'done') return { state: 'posted', ts: null, note: '' }
+  if (st === 'refused' && r.held) return { state: 'held', ts: null, note: str(r.error).slice(0, 300) }
+  return { state: 'failed', ts: null, note: (st === 'blocked' ? 'Slack posts from Lighthouse need their standing yes: ' : '') + str(r.error || st).slice(0, 280) }
+}
+
+// ── Look-ups ──
+const URGENT_RE = /\b(urgent|asap|emergency|right away|immediately|locked out|lock ?out|can'?t get in|no (hot )?water|leak(ing|s)?|flood(ing|ed)?|no (a\/?c|ac|air|heat|power|electricity)|smoke|fire|gas smell|broken (lock|door|window)|guest (is )?(waiting|stuck|upset))\b/i
+/** An item worth looking up on its own: it needs Jon, it is not private, and it is due now or reads as urgent. */
+export function isUrgent(it: Pick<Item, 'bucket' | 'private' | 'status' | 'due' | 'title' | 'what' | 'todo' | 'kind'>, today: string): boolean {
+  if (it.private || it.bucket !== 'needs_you' || it.status !== 'open' || isOwnKind(it.kind)) return false
+  if (it.due && it.due <= today) return true
+  return URGENT_RE.test([it.title, it.what, it.todo].join(' '))
+}
+export const lookupLine = (where: string, what: string): string => maskSecrets(str(where).replace(/\|/g, '/').trim()).slice(0, 80) + ' | ' + maskSecrets(str(what).replace(/\s+/g, ' ').trim()).slice(0, 240)
+/** The look-up lines on an item, newest look-up only. */
+export function foundOf(it: Pick<Item, 'receipt'>): { where: string; what: string; at: string }[] {
+  const rows = (it.receipt || []).filter(r => r.by === LOOKUP_BY && r.what.includes(' | '))
+  if (!rows.length) return []
+  const last = rows[rows.length - 1].at.slice(0, 16)
+  return rows.filter(r => r.at.slice(0, 16) === last).map(r => { const i = r.what.indexOf(' | '); return { where: r.what.slice(0, i), what: r.what.slice(i + 3), at: r.at } })
+}
+export const lookedUp = (it: Pick<Item, 'receipt'>) => (it.receipt || []).some(r => r.by === LOOKUP_BY)
+/** Unit names named in a text: the longest listing names first, whole words only, at most 2. */
+export function unitsIn(text: string, names: { id: string; name: string }[]): { id: string; name: string }[] {
+  const t = ' ' + low(text).replace(/[^a-z0-9#]+/g, ' ') + ' '
+  const out: { id: string; name: string }[] = []
+  for (const n of [...names].filter(x => low(x.name).length >= 4).sort((a, b) => b.name.length - a.name.length)) {
+    const k = ' ' + low(n.name).replace(/[^a-z0-9#]+/g, ' ').trim() + ' '
+    if (k.trim() && t.includes(k) && !out.some(o => o.id === n.id)) out.push(n)
+    if (out.length >= 2) break
+  }
+  return out
 }
