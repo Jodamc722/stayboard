@@ -15,7 +15,7 @@ const TYPES: { k: TypeKey; label: string }[] = [{ k: 'clean', label: 'Departures
 const TAG: Record<TypeKey, string> = { clean: '', inspection: 'Insp · ', maintenance: 'Maint · ', other: 'Task · ' }
 const T0 = 8 * 60
 
-type PTask = LTask & { pending?: Pending }
+type PTask = LTask & { pending?: Pending; replaced?: boolean }
 type Toast = { text: string; undo?: () => Promise<void>; error?: boolean; at: number }
 const json = (u: string, body: unknown) => fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async r => ({ r, j: await r.json().catch(() => null) as any })).catch(() => ({ r: null as Response | null, j: null as any }))
 
@@ -58,7 +58,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged, reload = 0
   useEffect(() => {
     if (!askKey) return
     let live = true
-    fetch('/api/ops-v3/lanes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date, people: askFor.map(p => ({ name: p, id: idNum(p) })) }) })
+    fetch('/api/ops-v3/lanes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date, markets: desks, people: askFor.map(p => ({ name: p, id: idNum(p) })) }) })
       .then(r => (r.ok ? r.json() : null)).catch(() => null)
       .then(j => { if (live) setInfo(j && j.ok ? { people: j.people || {}, homebase: !!j.homebase?.read } : { people: {}, homebase: false }) })
     return () => { live = false }
@@ -150,6 +150,9 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged, reload = 0
           </li>))}</ul>
       </section> : null}
 
+      {/* Vic 589: a team member's move on a task replaces the owner's staged cancel. Say so, so the owner can cancel it again. */}
+      {(() => { const rep = tasks.filter(t => t.replaced); return rep.length ? <p className="rounded-xl border px-3 py-2 text-[12.5px]" style={{ borderColor: NAVY, color: NAVY }}>
+        <b>{rep.length === 1 ? 'A team move replaced your staged cancel' : `${rep.length} team moves replaced your staged cancels`}</b> · {rep.slice(0, 4).map(t => t.unit).join(' · ')}{rep.length > 4 ? ` and ${rep.length - 4} more` : ''}. Tap the task to cancel it again.</p> : null })()}
       <Box title={`Not assigned · ${tray.length}`} right={tray.length ? <div className="flex items-center gap-2">
         <select value={to} onChange={e => setTo(e.target.value)} aria-label="Assign to" className="h-8 rounded-lg border border-line bg-white px-2 text-[12.5px]"><option value="">Assign to…</option>{names.map(n => <option key={n} value={n}>{n}</option>)}</select>
         <button disabled={!to || !picked.size} onClick={assignPicked} className="h-8 rounded-lg px-3 text-[12.5px] font-semibold text-white disabled:!bg-[#C4C7CE]" style={{ background: NAVY }}>Assign {picked.size || ''}</button>
@@ -201,7 +204,7 @@ export function OpsScheduleDay({ api, markets, desks, date, onStaged, reload = 0
                       {b.waitFrom != null ? <div className="absolute inset-y-1 rounded" title="Waiting for checkout" style={{ left: pos(b.waitFrom), width: `calc(${pos(b.start)} - ${pos(b.waitFrom)})`, background: 'repeating-linear-gradient(135deg,#E7E9EF 0 4px,#F7F8FA 4px 8px)' }} /> : null}
                       <div role="button" tabIndex={0} draggable={canMove} onDragStart={e => { e.dataTransfer.setData('application/x-ops-move', JSON.stringify({ id: t.id, from: p })) }}
                         onClick={() => { if (t.pending !== 'new') setSheet(t) }} onKeyDown={e => { if (e.key === 'Enter' && t.pending !== 'new') setSheet(t) }}
-                        className={`absolute overflow-hidden rounded py-0.5 text-[11px] leading-[1.25] ${canMove ? 'cursor-grab' : 'cursor-pointer'} ${b.end - b.start < 45 ? 'px-1' : 'px-1.5'}`} title={`${TAG[ty]}${t.unit} · ${clock(b.start)}–${clock(b.end)} · ${t.pending === 'new' ? 'new, not pushed' : t.pending === 'cancel' ? 'cancel on Push' : t.pending ? 'staged, Push to send' : arrivalWord(s)}`}
+                        className={`absolute overflow-hidden rounded py-0.5 text-[11px] leading-[1.25] ${canMove ? 'cursor-grab' : 'cursor-pointer'} ${b.end - b.start < 45 ? 'px-1' : 'px-1.5'}`} title={`${TAG[ty]}${t.unit} · ${clock(b.start)}–${clock(b.end)} · ${t.pending === 'new' ? 'new, not pushed' : t.pending === 'cancel' ? 'cancel on Push' : t.replaced ? 'a team move replaced your cancel' : t.pending ? 'staged, Push to send' : arrivalWord(s)}`}
                         style={{ ...vpos(t.id), ...pendLook, ...(t.pending === 'cancel' ? { textDecoration: 'line-through', opacity: 0.7 } : {}), left: pos(b.start), width: `calc(${pos(b.end)} - ${pos(b.start)})`, background: ty === 'clean' ? st.bg : bs === 'cleaning' ? SAND : '#EEF0F6', color: ty === 'clean' ? st.fg : NAVY, border: ty === 'clean' ? borderOf(bs, b.late) : `1.5px solid ${b.late ? RED : '#EEF0F6'}`, borderLeft: ty === 'clean' ? undefined : `4px solid ${ty === 'inspection' ? NAVY : SLATE}` }}>
                         {b.end - b.start < 45 ? <div className="truncate font-bold">{tiny(t.short)}</div> : ty === 'clean' ? <>
                           <div className="truncate font-bold">{t.unit}{more.length ? ` + ${more.join(', ')}` : ''}</div>

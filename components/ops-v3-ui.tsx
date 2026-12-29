@@ -57,7 +57,7 @@ export function useDay(api: string, markets: string[] | null, date: string, relo
   const isToday = date === todayET()
   // A past day reads as all happened, a future day as nothing yet; the done flags carry the rest.
   const nowMin = isToday ? now : date < todayET() ? 24 * 60 : toMin(DAY_START)!
-  const tasks: LTask[] = useMemo(() => (cc ? cc.tasks.filter(t => !markets || markets.includes(t.market)).map(t => ({ ...t, unit: deskUnit(t.unit, t.building), building: deskBuilding(t.building, t.unit), short: unitOnly(t.unit, t.building) })) : []), [cc, markets])
+  const tasks: LTask[] = useMemo(() => (cc ? cc.tasks.filter(t => !markets || markets.includes(t.market)).map(t => ({ ...t, name: t.shortName && t.shortName !== t.name ? t.shortName : t.name, unit: deskUnit(t.unit, t.building), building: deskBuilding(t.building, t.unit), short: unitOnly(t.unit, t.building) })) : []), [cc, markets])
   const people = cc ? Object.keys(cc.onShift).filter(p => !markets || tasks.some(t => t.assignees.includes(p))) : []
   return { cc, stays, roster, tasks, people, nowMin, isToday, shiftMin: cc ? cc.shiftMin : 480 }
 }
