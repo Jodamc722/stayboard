@@ -41,7 +41,7 @@ const isDone = (s: any) => /complet|finish|close|approv|done|delet|cancel/i.test
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').trim().split(/\s+/).length
 const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
 
-export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en'): Promise<Built> {
+export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en', opts: { hours?: boolean } = {}): Promise<Built> {
   const { t, pick } = translator(lang)
   // FREE TEXT (Bree 2026-12-18): English lines written by agents or rules go through tx() and are translated in one call
   // at the end for a Spanish brief (lib/brief-free-text-rules). Day names follow the brief's language.
@@ -296,7 +296,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // rest. The row order IS the instruction. ------------------------------------------------------
   // EXPECTED HOURS (Jon 12-30: "total hours allocated, and next to the housekeeper ... expected hours worked"; Bree's
   // spec). Behind ops_brief.show_expected_hours (default off). Time only, from Eric's DRR minutes + the allowance.
-  const ehOn = await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
+  const ehOn = opts.hours === true || await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
   const eh = ehOn ? await briefHours(today, market).catch(() => null) : null
   const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
   const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
@@ -425,12 +425,15 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // issues (lib/glitch-market), today's-only inspection count in the headline, the 4 PM line to Karla (in the clock, which this layout leaves to the board), and the
   // yesterday recap. The agents' field_run_inputs are not shown in this layout.
   void steps; void arrivalsTable; void walkIns
+  const prioPart = { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) }
+  const cleansPart = { html: block(pick('Departure cleans — by cleaner, same-day turns first', 'Limpiezas de salida — por persona, primero los del mismo día'), cleansTable, A, cleans.length) }
   const parts = [
     { html: masthead(A, pick('Field Run', 'Ruta del día') + ' — ' + market, pick('Field coordinator', 'Coordinador de campo'), day(today)) },
     { html: headline(A, head, links) },
     { html: recapHtml, optional: true },
-    { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) },
-    { html: block(pick('Departure cleans — by cleaner, same-day turns first', 'Limpiezas de salida — por persona, primero los del mismo día'), cleansTable, A, cleans.length) },
+    // CLEANS FIRST (Jon 12-30, card "Yes, cleans first"): with expected hours on, the cleans and the total hours line open
+    // the body, above Top priorities. Switch off = today's order, unchanged.
+    ...(ehOn ? [cleansPart, prioPart] : [prioPart, cleansPart]),
     { html: inspLines.length ? section(pick('Check or inspect — today', 'Revisar o inspeccionar — hoy'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: inspAhead.length ? section(pick('Upcoming inspections — not today', 'Próximas inspecciones — no son hoy'), inspAhead, { cap: 6, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: otherBlocks.length ? block(pick('Supervisor tasks', 'Tareas de supervisión'), otherBlocks.join(''), A) : '', optional: true },
