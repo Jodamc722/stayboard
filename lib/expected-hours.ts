@@ -97,7 +97,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
 export async function briefHours(date: string, market: string) {
   const [all, st, ...days] = await Promise.all([expectedHours(date, 'All'), turnsStaffing(date).catch(() => null), ...briefMarkets(market).map(m => expectedHours(date, m))])
   if (!all.drrOk) return null
-  return { all, days, totals: briefTotals(days), staffing: st ? combinedLine(st, briefMarkets(market)) : null }
+  return { all, days, totals: briefTotals(days), staffing: st ? briefMarkets(market).filter(m => st.markets[m]).map(m => ({ market: m, line: st.markets[m] })) : null }
 }
 
 /** CLEANS FIRST (Jon 12-30; Hazel's rules): one staffing line per market for a day. Expected = that market's departure
@@ -120,10 +120,12 @@ export async function turnsStaffing(date: string, label?: { en: string; es: stri
   for (const s of shifts) {
     if (s.open || !s.name) continue
     if (notField(s.name)) continue
-    if (crew && crew.deptOf(s.name, s.role) !== 'housekeeping') continue
-    if (!crew && !/clean|housekeep/i.test(str(s.role))) continue
     const cleansIn: Record<string, number> = {}
     STAFF_MARKETS.forEach((m, i) => { const p = days[i].people.find(x => nameMatches(x.name, s.name)); if (p) cleansIn[m] = p.cleans.length })
+    // Hazel 12-30: anyone holding departure cleans that day is crew, whatever the roster says. Otherwise the roster decides.
+    const holds = Object.keys(cleansIn).length > 0
+    if (!holds && crew && crew.deptOf(s.name, s.role) !== 'housekeeping') continue
+    if (!holds && !crew && !/clean|housekeep/i.test(str(s.role))) continue
     const staff = crew ? Object.values(crew.staff).find(r => nameMatches(r.name, s.name)) : undefined
     const mk = shiftMarket(cleansIn, staff?.area || s.department || s.role)
     if (mk && mk in shiftMin) shiftMin[mk] += shiftMinutes(s.startAt, s.endAt)
@@ -136,7 +138,7 @@ export async function turnsStaffing(date: string, label?: { en: string; es: stri
   return { date, markets }
 }
 
-/** The same line for a brief's markets together (the Broward Field Run covers Broward + North). */
+/** The same line for several markets summed (kept for callers that want one total; the Field Run shows one line per market). */
 export function combinedLine(st: NonNullable<Awaited<ReturnType<typeof turnsStaffing>>>, markets: string[], label?: { en: string; es: string }): StaffingLine {
   let e = 0, sh = 0, nt = 0
   for (const m of markets) { const x = st.markets[m]; if (x) { e += x.expectedMin; sh += x.shiftMin; nt += x.noTime } }

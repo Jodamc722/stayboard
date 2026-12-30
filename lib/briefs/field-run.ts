@@ -347,7 +347,8 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
   const th = (x: string, right = false) => `<th style="padding:4px 6px 4px 0;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6D7480;text-align:${right ? 'right' : 'left'}">${x}</th>`
   const ehTotal = eh && (eh.totals.expectedMin > 0 || eh.totals.noTime > 0) ? `<p style="margin:4px 0 6px;font-size:12.5px;color:#0A175F"><b>${pick('Total hours allocated', 'Horas asignadas')}: ${hm(eh.totals.expectedMin)}</b>${eh.totals.noTime ? ` + ${eh.totals.noTime} ${eh.totals.noTime === 1 ? pick('clean with no time', 'limpieza sin tiempo') : pick('cleans with no time', 'limpiezas sin tiempo')}` : ''} · ${eh.totals.people === 0 ? pick('nobody assigned yet', 'nadie asignado aún') : `${eh.totals.people} ${eh.totals.people === 1 ? pick('housekeeper', 'persona de limpieza') : pick('housekeepers', 'personas de limpieza')}`}</p>` : ''
   // Staffing line (Hazel 12-30): the day's turns against field cleaners on shift, time only, same switch.
-  const ehStaff = eh && eh.staffing ? `<p style="margin:0 0 6px;font-size:12.5px;color:#0A175F">${esc(pick(eh.staffing.en, eh.staffing.es))}</p>` : ''
+  // One line per market (Hazel 12-30): the Broward run shows North on its own line, never summed into Broward.
+  const ehStaff = eh && eh.staffing && eh.staffing.length ? `<p style="margin:0 0 6px;font-size:12.5px;color:#0A175F">${eh.staffing.map(x => (eh.staffing!.length > 1 ? `<b>${esc(x.market)}</b> · ` : '') + esc(pick(x.line.en, x.line.es))).join('<br>')}</p>` : ''
   const cleansTable = cleans.length
     ? ehTotal + ehStaff + `<table width="100%" cellspacing="0" cellpadding="0"><tr>${th('#')}${th(pick('Unit', 'Unidad'))}${th(pick('Guest lands', 'Llega'))}${th(pick('Status', 'Estado'), true)}</tr>${unassignedRows}${confirmRows}${personRows}</table>`
     : `<p style="margin:6px 0 0;font-size:13px;color:#6D7480">${t('Nothing on the board today.')}</p>`
