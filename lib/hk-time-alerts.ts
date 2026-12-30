@@ -12,7 +12,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { getSetting } from './app-settings'
 import { etDay } from './bulletin'
 import { etStartMs } from './bulletin-today'
-import { nameMatches } from './person-name'
+import { nameMatches, nameMatchesRoster } from './person-name'
 import { JON_SLACK_ID } from './slack-rules'
 import { peopleToday } from './saver-inactivity'
 import { getTaskAutomation } from './auto-inspections'
@@ -37,30 +37,41 @@ export async function timeAlertsOn(): Promise<boolean> {
 type Candidate = { rule: 'not_started' | 'hours'; key: string; manager: 'miami' | 'broward' | null; market: string | null; person?: string; send: boolean; reason: string; inputs: any; text?: { en: string; es: string }; taskIds?: string[] }
 
 /** Everything the two rules decide right now, sent or held, with the reason. Reads only. */
-export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean } = {}): Promise<{ day: string; homebaseOk: boolean; candidates: Candidate[]; noMatch: string[]; error?: string }> {
+export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean } = {}): Promise<{ day: string; homebaseOk: boolean; candidates: Candidate[]; noMatch: string[]; dropped: { name: string; reason: string }[]; error?: string }> {
   const day = etDay()
   const dayStartMs = etStartMs(day)
   const now = etMin(nowMs)
   const s = await htaSettings()
   const [{ people, homebaseOk }, auto, kpiCfg] = await Promise.all([
-    peopleToday(nowMs),
+    peopleToday(nowMs, { keepAgency: true, rosterMatch: true }),
     getTaskAutomation().catch(() => null),
     getSetting<any>('hk_kpi_alerts', null).catch(() => null),
   ])
-  if (!homebaseOk) return { day, homebaseOk, candidates: [], noMatch: [], error: 'Homebase not reachable: nothing is sent' }
+  if (!homebaseOk) return { day, homebaseOk, candidates: [], noMatch: [], dropped: [], error: 'Homebase not reachable: nothing is sent' }
   // Never tracked: supervisors, people who work mostly off Breezeway, accounts that are not staff, and hidden people.
   const list = (x: any): string[] => (Array.isArray(x) ? x.map(str).filter(Boolean).slice(0, 50) : [])
   const notField = notFieldOf({ sup: Object.values((auto as any)?.supervisors || {}).map(str).filter(Boolean), list: [...list(kpiCfg?.outsideBreezeway), ...list(kpiCfg?.excludeStaff)] }, nameMatches)
   const hidden = await getSetting<any>('brief_hide_people', null).then(v => list(v?.names)).catch(() => [] as string[])
-  const tracked = people.filter(p => !notField(p.name) && !hidden.some(h => nameMatches(h, p.name)))
+  // Everyone left out, with why (Nico 12-30: a dropped person must never be silent).
+  const dropped: { name: string; reason: string }[] = []
+  const tracked = people.filter(p => {
+    if (notField(p.name)) { dropped.push({ name: p.name, reason: 'supervisor or on the not-tracked lists' }); return false }
+    if (hidden.some(h => nameMatches(h, p.name))) { dropped.push({ name: p.name, reason: 'hidden (brief_hide_people)' }); return false }
+    return true
+  })
   const out: Candidate[] = []
   const shown = displayNames(tracked.map(p => p.name))
   // CLOCKED IN, NO BREEZEWAY MATCH (Nico 12-30: Homebase and Breezeway spell some names differently). Such a person would
   // drop out silently, so they are listed (first names only) for the dry run and the held log.
   const { getTimecards } = await import('./homebase-labor')
   const cards = await getTimecards(day, day)
-  const noMatch = Array.from(new Set(cards.filter(c => c.open && c.name && (!c.role || /housekeep|clean|turn/i.test(str(c.role))) && !notField(c.name) && !hidden.some(h => nameMatches(h, c.name)) && !people.some(p => nameMatches(c.name, p.name))).map(c => str(c.name))))
-  for (const n of noMatch) out.push({ rule: 'not_started', key: 'nomatch:' + n, manager: null, market: null, person: n, send: false, reason: 'clocked in, no Breezeway match', inputs: {} })
+  // Breezeway name ↔ Homebase card, with the roster fallback ("shaany espinoza" ↔ "Shaany Christian").
+  const cardNames = Array.from(new Set(cards.map(c => str(c.name)).filter(Boolean)))
+  const cardOf = (bzName: string): string | null => cardNames.find(n => nameMatches(n, bzName)) || nameMatchesRoster(bzName, cardNames)
+  const matched = new Set(people.map(p => cardOf(p.name)).filter(Boolean) as string[])
+  // ALL of today's cards (Nico 12-30: open-only was empty once people clocked out).
+  const noMatch = cardNames.filter(n => { const c = cards.find(x => str(x.name) === n); return (!c?.role || /housekeep|clean|turn/i.test(str(c.role))) && !matched.has(n) && !notField(n) && !hidden.some(h => nameMatches(h, n)) })
+  for (const n of noMatch) out.push({ rule: 'not_started', key: 'nomatch:' + n, manager: null, market: null, person: n, send: false, reason: 'on Homebase today, no Breezeway match', inputs: {} })
 
   // ---- Rule 1: vacancy of each waiting clean, from its linked reservation (unknown = not vacant).
   const waitIds = tracked.flatMap(p => p.tasks.filter(t => t.kind === 'clean' && !t.started_at && !t.finished_at).map(t => t.id))
@@ -101,10 +112,11 @@ export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean 
       const dupIds = new Set(eh.dups.map(d => d.id))
       const rows: Record<'miami' | 'broward', HoursRow[]> = { miami: [], broward: [] }
       for (const p of tracked) {
-        const mine = cards.filter(c => nameMatches(c.name, p.name))
+        const cn = cardOf(p.name)
+        const mine = cn ? cards.filter(c => str(c.name) === cn) : []
         // Names and hours only: the timecard's wage and cost never leave here.
         const clockedMin = mine.length ? Math.round(mine.reduce((a, c) => a + (Number(c.hours) || 0), 0) * 60) : null
-        const ehp = eh.people.find(x => nameMatches(x.name, p.name))
+        const ehp = eh.people.find(x => nameMatches(x.name, p.name)) || eh.people.find(x => x.name === nameMatchesRoster(p.name, eh.people.map(y => y.name)))
         const cleans: HtaClean[] = (ehp?.cleans || []).map(c => ({ id: c.id, unit: c.unit, min: c.min, share: c.share, done: c.done, est: !!c.est, dup: !!c.dup }))
         const runningMin: Record<string, number> = {}
         for (const t of p.tasks) if (t.kind === 'clean' && t.started_at && !t.finished_at) runningMin[t.id] = Math.max(0, Math.round((nowMs - Date.parse(t.started_at)) / 60000))
@@ -122,7 +134,7 @@ export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean 
       }
     }
   }
-  return { day, homebaseOk, candidates: out, noMatch }
+  return { day, homebaseOk, candidates: out, noMatch, dropped }
 }
 
 /** The dry run: what would send now and what was held, with the text. Never writes, never calls Slack. */
@@ -130,8 +142,8 @@ export async function htaDryRun(nowMs = Date.now(), o: { forceHours?: boolean } 
   const s = await htaSettings()
   const r = await evaluateNow(nowMs, o)
   const show = (c: Candidate) => ({ rule: c.rule, person: c.person || null, manager: c.manager, wouldGoTo: c.send ? (recipientFor(s, c.market || (c.manager === 'miami' ? 'Miami' : c.manager === 'broward' ? 'Broward' : null)) ? (s.mode === 'calibration' ? 'Jon (test)' : 'manager') : 'nobody (mode ' + s.mode + ')') : null, reason: c.reason, inputs: c.inputs, ...(c.text ? { text: bodyOf(s, c.manager ? s.names[c.manager] : 'team', c.text) } : {}) })
-  return { ok: true, dryRun: true, mode: s.mode, at: new Date(nowMs).toISOString(), day: r.day, homebaseOk: r.homebaseOk, ...(r.error ? { error: r.error } : {}), clockedInNoBreezewayMatch: r.noMatch,
-    wouldSend: r.candidates.filter(c => c.send).map(show), held: r.candidates.filter(c => !c.send).map(show) }
+  return { ok: true, dryRun: true, mode: s.mode, at: new Date(nowMs).toISOString(), day: r.day, homebaseOk: r.homebaseOk, ...(r.error ? { error: r.error } : {}), clockedInNoBreezewayMatch: r.noMatch, leftOut: r.dropped,
+    wouldSend: r.candidates.filter(c => c.send).map(show), held: r.candidates.filter(c => !c.send && c.reason !== 'no departure cleans').map(show) }
 }
 
 /** The cron pass. */
@@ -158,7 +170,7 @@ export async function htaPass(nowMs = Date.now()): Promise<{ ok: boolean; reason
     const { error: he } = await db.from(LOG).upsert(rows, { onConflict: 'day,key', ignoreDuplicates: true })
     if (he) why.push('held log: ' + String(he.message || he).slice(0, 80))
   }
-  const heldRows = r.candidates.filter(c => !c.send && !/no departure clean waiting|not on the clock|works mostly off/.test(c.reason)).map(c => ({ day, key: heldKey(c.rule, c.key, c.reason), rule: c.rule, manager: c.manager, mode: s.mode, sent: false, reason: c.reason, inputs: c.inputs }))
+  const heldRows = r.candidates.filter(c => !c.send && !/no departure clean|not on the clock|works mostly off/.test(c.reason)).map(c => ({ day, key: heldKey(c.rule, c.key, c.reason), rule: c.rule, manager: c.manager, mode: s.mode, sent: false, reason: c.reason, inputs: c.inputs }))
   const seen = new Set<string>()
   await hold(heldRows.filter(x => !claimed.has(x.key) && !seen.has(x.key) && (seen.add(x.key), true)).slice(0, 200))
   let sent = 0
