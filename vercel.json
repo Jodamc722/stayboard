@@ -377,6 +377,10 @@
       "schedule": "15 11,12 * * *"
     },
     {
+      "path": "/api/cron/hk-time-alerts",
+      "schedule": "2,17,32,47 13-21 * * *"
+    },
+    {
       "path": "/api/cron/saver-inactivity",
       "schedule": "1,16,31,46 13-23 * * *"
     },

@@ -350,6 +350,10 @@ export async function hkPass(nowMs = Date.now()) {
   const pp = perPerson && (overSlot || paceSlot) && Object.keys(r0s).length ? await peopleByMarket(nowMs, { pace: { Miami: rc('Miami'), Broward: rc('Broward') } }).catch(() => null) : null
   const hrs = !perPerson && overSlot ? await hoursByMarket(nowMs).catch(() => null) : null
   const ot = pp && paceSlot ? await otItems(nowMs, pp).catch(() => null) : null
+  // ONE ALERT, NOT TWO (Nico's time alerts, Jon 12-30): while app_settings hk_time_alerts is in calibration or live, the
+  // per-person pace/person lines are logged here as held and not sent. Turning it off brings them back. The turn alerts
+  // (a guest arriving within 3 h, clean not started) and everything else are unchanged.
+  const htaOn = await import('./hk-time-alerts').then(x => x.timeAlertsOn()).catch(() => false)
   for (const m of HK_MARKETS) {
     const to = recipientFor(s, m)
     if (!to) { results.push({ market: m, skipped: 'no recipient' }); continue }
@@ -358,10 +362,15 @@ export async function hkPass(nowMs = Date.now()) {
       const x: any = r0s[m]
       if (!x || x.error) throw new Error(x?.error || 'could not read the market')
       const base: HkItem[] = calib && !quietDm && !inCalibrationSlot(now) ? [] : x.items
-      const persons = pp ? personItems(m, pp, pt, { eod: overSlot, pace: paceSlot }) : []
+      const persons0 = pp ? personItems(m, pp, pt, { eod: overSlot, pace: paceSlot }) : []
+      const persons = htaOn ? persons0.filter(i => i.trigger !== 'pace' && i.trigger !== 'person') : persons0
       const over = hrs ? overHours({ day: hrs.day, nowMs, week: hrs.week[m], today: hrs.today[m], t }) : []
       const r = { items: [...base, ...persons, ...(ot ? ot[m] : []), ...over], otherTracked: x.otherTracked as number }
       const { data: said } = await db.from(LOG).select('task_id,level,sent_at').eq('day', day).eq('market', m).limit(2000)
+      if (persons0.length > persons.length) {
+        const held = newItems(persons0.filter(i => !persons.includes(i)), ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
+        if (held.length) await db.from(LOG).insert(held.map(i => ({ day, market: m, task_id: i.key, trigger: i.trigger, level: i.level, sent_at: new Date(nowMs).toISOString(), mode: s.mode, payload: { line: i.log ?? i.en, held: 'hk_time_alerts' } }))).then(() => null, () => null)
+      }
       const fresh = newItems(r.items, ((said || []) as any[]).map(x => ({ key: str(x.task_id), level: Number(x.level) || 0 })))
       const last = ((said || []) as any[]).reduce((a, x) => Math.max(a, Date.parse(x.sent_at) || 0), 0) || null
       if (calib && quietDm && fresh.length) {
