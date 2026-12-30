@@ -11,6 +11,8 @@ import { loadIntel, renderIntel, INTEL_STRIP_RE, type IntelCtx } from '@/lib/lis
 import { requireLevel } from '@/lib/access'
 import { bustOpsDay } from '@/lib/ops-day'
 import { neverAssignRefusal } from '@/lib/never-assign'
+import { taskLineCtx } from '@/lib/expected-task-line'
+import { withExpectedBlock } from '@/lib/expected-hours-rules'
 
 // STAY INTEL now lives in lib/listingIntel.ts and is written FOR THE CLEANER: the deadline, how
 // long the stay that just ended was, what guests keep saying about this unit, and what the last
@@ -54,6 +56,8 @@ async function handlePost(req: NextRequest) {
   } catch (e) { console.error('assign: loadIntel failed', e) }
   // Our block is wrapped in [STAY SCHEDULE]...[/STAY SCHEDULE]; everything outside it (manual NOTEs,
   // Breezeway edits) is PRESERVED across pushes. Re-push replaces only our block = idempotent.
+  // EXPECTED TIME (Jon 12-30): behind expected_hours.taskLine; null = off or Eric's feed not current. Never blocks a push.
+  const etl = await taskLineCtx().catch(() => null)
   async function handleItem(it: any) {
     const listingId = String(it?.listingId || '').trim()
     const date = String(it?.date || '').slice(0, 10)
@@ -83,11 +87,13 @@ async function handlePost(req: NextRequest) {
       const currentDesc = String((clean.description ?? clean.raw?.description) || '')
       const foreign = currentDesc.replace(/\[STAY SCHEDULE\][\s\S]*?\[\/STAY SCHEDULE\]/g, '').replace(INTEL_STRIP_RE, '').trim()
       const envelope = '[STAY SCHEDULE]\n' + composed + '\n[/STAY SCHEDULE]'
-      const finalDesc = ((foreign ? foreign + '\n\n' : '') + envelope).slice(0, 3500)
+      let etBlock: string | null = null
+      try { if (etl) etBlock = await etl.blockFor(listingId, assigneeIds) } catch (e) { console.error('assign: expected time failed', e) }
+      const finalDesc = withExpectedBlock(composed ? (foreign ? foreign + '\n\n' : '') + envelope : currentDesc, etBlock).slice(0, 3500)
       const payload: Record<string, any> = { assignments: assigneeIds }
       const baseName = String(clean.name || 'Clean').replace(/\s*⚠ SAME-DAY TURN\s*$/, '').trimEnd()
       payload.name = sdt ? (baseName + '  ⚠ SAME-DAY TURN') : baseName
-      if (composed) payload.description = finalDesc
+      if (composed || (etl && finalDesc !== currentDesc.trim())) payload.description = finalDesc
       const r = await updateBreezewayTask(clean.id, payload)
       if (!r.ok) { results.push({ listingId, date, ok: false, taskId: clean.id, error: 'Breezeway ' + r.status + ': ' + r.text.slice(0, 140) }); return }
       let descriptionSaved: boolean | null = null
