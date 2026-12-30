@@ -31,6 +31,24 @@ export function isBotanicaSource(source: unknown): boolean {
   return /airbnb/i.test(x) && !/hotel\s*tonight/i.test(x)
 }
 
+// THE CLEANING FEE IS ALWAYS IN (Jon, 2026-12-30: "make sure ADRs and gross revenue always includes the cleaning fee"; first
+// said 2026-08-22: "It's just part of ADR and our management agreement").
+// Botanica's cleaning fee is ROOM revenue. Every report that adds up Guesty money puts each stay's fee through
+// splitCleaning() ONCE, after any Expedia split, and adds `rent` to accommodation and `cleaning` to the cleaning line.
+// So a Botanica fee is in ADR, RevPAR and gross revenue on every basis (net, before channel fees, gross) and is never on a
+// cleaning line as well, which would count it twice. No report takes an option that leaves it out. From the cutover on the
+// same thing is done by segment-stays (total = rent + fee). A stay with no fee on it adds nothing: none is made up.
+
+/** Is a Guesty listing Botanica's? By its building or its name, active or not. */
+export function isBotanicaListing(l: { building?: unknown; nickname?: unknown; title?: unknown; name?: unknown } | null | undefined): boolean {
+  return !!l && /botanica/i.test([l.building, l.nickname, l.title, l.name].map(s).join(' '))
+}
+/** Where a stay's cleaning fee is counted: `rent` = part of ADR and accommodation, `cleaning` = its own line. The two always add back to the fee. */
+export function splitCleaning(fee: unknown, botanica: boolean): { rent: number; cleaning: number } {
+  const n = Number(fee), f = Number.isFinite(n) ? n : 0
+  return botanica ? { rent: f, cleaning: 0 } : { rent: 0, cleaning: f }
+}
+
 /** The night a Guesty stay must stop at (exclusive), or null when the whole stay is after the cutover. */
 export function guestyUntil(checkIn: string, checkOut: string): string | null {
   if (!checkIn || checkIn >= BOTANICA_CUTOVER) return null

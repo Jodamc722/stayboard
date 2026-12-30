@@ -32,7 +32,7 @@ import { resolveEntity } from './entity'
 export const STALE_HOURS = 36
 export const BRAIN_SOURCE = 'business brain (nightly build)'
 export const BILLED_NOTE = 'billed to owner, not true cost'
-export const BRAIN_NIGHTS_BASIS = `${NET_BASIS_NOTE}; real stays only, spread evenly over their nights. Nights counted once per apartment (a whole-and-parts set is one apartment); occupancy = guest nights ÷ (available − owner nights); ADR = net ÷ guest listing-nights; RevPAR = net ÷ available nights. Blocked nights read as vacant (the calendar is not stored in v1).`
+export const BRAIN_NIGHTS_BASIS = `${NET_BASIS_NOTE}, except Botanica's cleaning fee, which is room revenue and is in; real stays only, spread evenly over their nights. Nights counted once per apartment (a whole-and-parts set is one apartment); occupancy = guest nights ÷ (available − owner nights); ADR = net ÷ guest listing-nights; RevPAR = net ÷ available nights. Blocked nights read as vacant (the calendar is not stored in v1).`
 
 export type BrainTable = 'fact_unit_day' | 'fact_maintenance_event' | 'unit_health_daily' | 'owner_month' | 'vendor_month' | 'dim_unit' | 'dim_building'
 

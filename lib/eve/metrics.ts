@@ -25,6 +25,7 @@ import { bucketFor, familyFor } from '@/lib/marketing'
 import { todayET, shiftDay, lc, num, round2, normStar, DEAD_LISTING, pageRows } from './ctx'
 import { LIVE_STAY_STATUSES, channelFeeOf, NET_BASIS_NOTE } from '@/lib/basis'
 import { isOwnerOrFriendsFamily } from '@/lib/owner-audit'
+import { isBotanicaListing, splitCleaning } from '@/lib/garden/botanica-rule'
 
 export type MetricRow = { day: string; scope: string; metric: string; value: number | null; n: number }
 
@@ -56,7 +57,7 @@ export type MetricDef = {
 // The new keys have history only from the first night this code runs (three days back); the metrics
 // job with ?backfill=90 fills the rest, and until then `trend` says "no data yet", which is true.
 const LEGACY_MONEY = 'LEGACY basis: accommodation (fareAccommodationAdjusted) + cleaning, BEFORE the channel fee; counts closed/reserved requests and owner stays. Does not match the KPI board.'
-const ONE_BASIS = `${NET_BASIS_NOTE}. Real stays only (${LIVE_STAY_STATUSES.join(' / ')}); owner and friends-and-family stays are left out.`
+const ONE_BASIS = `${NET_BASIS_NOTE}, except Botanica's cleaning fee, which is room revenue and is in. Real stays only (${LIVE_STAY_STATUSES.join(' / ')}); owner and friends-and-family stays are left out.`
 
 /** The catalogue. Anything Eve can trend has to be declared here so she cannot invent a metric name. */
 export const METRICS: MetricDef[] = [
@@ -234,7 +235,9 @@ export async function computeRange(from: string, to: string): Promise<MetricRow[
     if (!ci || !co) continue
     const totalNights = Math.max(1, num(r.nights) || 1)
     const owner = ownerish(r)
-    const netPerNight = owner ? 0 : Math.max(0, num(r.accom) - channelFeeOf(num(r.fee_inc), num(r.fee))) / totalNights
+    // Botanica's cleaning fee is room revenue (lib/garden/botanica-rule).
+    const botFee = splitCleaning(num(r.clean), isBotanicaListing({ building: meta[String(r.listing_id)]?.building })).rent
+    const netPerNight = owner ? 0 : Math.max(0, num(r.accom) + botFee - channelFeeOf(num(r.fee_inc), num(r.fee))) / totalNights
     const scopes = scopesOf(r.listing_id)
     for (let d = ci > from ? ci : from; d < co && d <= to; d = shiftDay(d, 1)) {
       if (!dayIndex[d]) continue

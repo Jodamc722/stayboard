@@ -10,6 +10,7 @@
 //       net_accom   = gross_accom − channel_fee
 //     `money_total` is never used: it is a payout figure with four possible meanings.
 //   • cleaning_rev sits on the CHECK-OUT day (the day the clean is earned), not spread over nights
+//   • BOTANICA's cleaning fee is room revenue: it is in gross_accom and net_accom, and cleaning_rev is 0
 //   • owner_stay = the shared owner / friends-and-family test (lib/owner-audit) — inventory
 //     decisions, kept apart from guest nights
 //   • the day's departure clean is the Breezeway task that says it is one (lib/breezeway
@@ -39,7 +40,8 @@ import { isOwnerOrFriendsFamily } from '@/lib/owner-audit'
 import { isDepartureCleanName } from '@/lib/breezeway'
 import { isTaskDone, isTaskGone } from '@/lib/task-categories'
 import type { DimUnit } from './spine'
-import { rcExpediaSplit, rcGrossAccom, type RcStay } from './rc-rules'
+import { rcExpediaSplit, rcBotanicaCleaning, rcGrossAccom, type RcStay } from './rc-rules'
+import { botanicaIds } from '@/lib/garden/botanica-ids'
 import { str, num, dOf, etDay, etHour, addDays, daysBetween, round2, round4, readIn, pageRead, upsertBatches, type BuildResult } from './shared'
 
 const RES_COLS = 'id,listing_id,check_in,check_out,nights,status,source,guest_name,'
@@ -102,6 +104,9 @@ export async function buildUnitDays(from: string, to: string, units: DimUnit[], 
   // Revenue Center's Expedia cleaning split, over the stays Revenue Center would read for this same
   // window (check-out after `from`): a stay that only checks out on `from` is not in its pull.
   rcExpediaSplit(stays.filter(x => x.co > from))
+  // Botanica's cleaning fee is room revenue: into gross and net accommodation, off cleaning_rev.
+  const bot = await botanicaIds()
+  rcBotanicaCleaning(stays, id => bot.has(id))
 
   const nights: Record<string, Night> = {}                 // listing|day -> the stay(s) holding that night
   const arrivals: Record<string, boolean> = {}

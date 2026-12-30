@@ -10,6 +10,8 @@ import { rollupBuilding } from './optimize-score'
 import { attributeCombined, type Combo } from './report-combined'
 import type { Basis } from './basis'
 import { isOwnerOrFriendsFamily } from './owner-audit'
+import { splitCleaning } from './garden/botanica-rule'
+import { botanicaIds } from './garden/botanica-ids'
 import { type ReportCalendar, type BigDatesSection, type BigEvent } from './report-calendar'
 
 // ---------- ENGINE VERSION (2026-11-09, pass 3) ----------
@@ -350,6 +352,13 @@ export async function pullReservations(listingIds: string[], from: string, toExc
       r.grossFare = Math.max(0, r.grossFare - m) // cleaning is bundled into the gross fare too
     }
   }
+  // Botanica's cleaning fee is room revenue (lib/garden/botanica-rule): in the fare on every basis, never on the cleaning line.
+  const bot = list.length ? await botanicaIds() : new Set<string>()
+  for (const r of list) {
+    if (r.fare <= 0 && r.grossFare <= 0) continue // an owner stay with no rate stays a stay with no rate
+    const fee = splitCleaning(r.cleaning, bot.has(r.listing_id))
+    r.fare += fee.rent; r.grossFare += fee.rent; r.cleaning = fee.cleaning
+  }
   return list
 }
 
@@ -535,7 +544,7 @@ export async function bookingsSince(listingIds: string[], since: string, asOf: s
   let all: any[] = []
   for (let i = 0; i < 10; i++) {
     const { data } = await db.from('guesty_reservations')
-      .select('id, listing_id, check_in, check_out, nights, status, source, created_at, grossFare:raw->money->>fareAccommodationAdjusted, fare:raw->money->>fareAccommodation')
+      .select('id, listing_id, check_in, check_out, nights, status, source, created_at, grossFare:raw->money->>fareAccommodationAdjusted, fare:raw->money->>fareAccommodation, cleaning:raw->money->>fareCleaning')
       .in('status', CONFIRMED).in('listing_id', listingIds)
       // ET days, not UTC ones: `since` and `asOf` are Miami calendar dates (see etDayStartUtc).
       .gte('created_at', etDayStartUtc(since)).lt('created_at', etDayStartUtc(addDays(asOf, 1)))
@@ -544,13 +553,14 @@ export async function bookingsSince(listingIds: string[], since: string, asOf: s
     all = all.concat(data)
     if (data.length < 1000) break
   }
+  const bot = all.length ? await botanicaIds() : new Set<string>()
   // AN OWNER'S OWN STAY IS NOT A BOOKING WE WON (2026-11-09 audit). Owner holds arrive as confirmed
   // reservations with source "owner" and no fare; they were being counted here as new "Direct"
   // bookings at $0, which inflated the count and nights and dragged the slide's ADR down.
   const rows = all.filter(r => r.check_in && r.check_out && !OWNER_SRC.test(String(r.source || '').trim().toLowerCase())).map(r => {
     const nights = Math.max(1, num(r.nights) || daysBetween(String(r.check_in).slice(0, 10), String(r.check_out).slice(0, 10)))
     return { unit: names[String(r.listing_id)] || 'Unit', checkIn: String(r.check_in).slice(0, 10), checkOut: String(r.check_out).slice(0, 10), nights,
-      revenue: Math.round((num(r.grossFare) || num(r.fare)) * 100) / 100, channel: CHANNEL_NAME(String(r.source || '').toLowerCase()), booked: etDayOf(r.created_at) || String(r.created_at).slice(0, 10) }
+      revenue: Math.round(((num(r.grossFare) || num(r.fare)) + splitCleaning(r.cleaning, bot.has(String(r.listing_id))).rent) * 100) / 100, channel: CHANNEL_NAME(String(r.source || '').toLowerCase()), booked: etDayOf(r.created_at) || String(r.created_at).slice(0, 10) }
   })
   const count = rows.length, nights = rows.reduce((a, r) => a + r.nights, 0), revenue = Math.round(rows.reduce((a, r) => a + r.revenue, 0))
   const leads = rows.map(r => daysBetween(r.booked, r.checkIn)).filter(d => d >= 0)

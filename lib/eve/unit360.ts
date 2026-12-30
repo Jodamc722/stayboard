@@ -123,7 +123,7 @@ const perf = (r: UnitRevenue | undefined, windowNights: number) => ({
   occupancy_pct: r ? r.occupancy : 0, nights_booked: r ? r.nights : 0, nights_available: r ? r.available : windowNights,
 })
 
-const REV_BASIS = `${NET_BASIS_NOTE}; real stays only (${LIVE_STAY_STATUSES.join(' / ')}), prorated to the window. Owner stays hold the unit: their nights count as booked at zero revenue, which lowers ADR in an owner-heavy window. The Properties page shows ADR before the channel fee, so it reads a little higher.`
+const REV_BASIS = `${NET_BASIS_NOTE}, except Botanica's cleaning fee, which is room revenue and is in; real stays only (${LIVE_STAY_STATUSES.join(' / ')}), prorated to the window. Owner stays hold the unit: their nights count as booked at zero revenue, which lowers ADR in an owner-heavy window. The Properties page shows ADR before the channel fee, so it reads a little higher.`
 
 // ───────────────────────────────────────────────────────────── the business brain, when fresh
 // (2026-11-10) Performance and maintenance come from the nightly brain (lib/eve/brain-data.ts) when

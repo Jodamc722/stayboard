@@ -37,8 +37,8 @@ export type SegRoom = { id: string; name: string; type: string; segment: Segment
 //   other  PARKING (Guesty invoice lines titled Parking) and, in Cloudbeds, what is on the reservation beyond
 //          rooms and taxes (add-on items).
 // Jon, 2026-11-23: "parking and cleaning is rev but cleaning is part of ADR … parking separate … rev fee
-// leave out". So `total` — what revenue, ADR and RevPAR add up — is rent + cleaning (or rent alone on "rent
-// only"); parking and add-ons are revenue shown on their own line, never in ADR; Guesty's revenue fee,
+// leave out". So `total` — what revenue, ADR and RevPAR add up — is rent + cleaning, always
+// (Jon, 2026-12-30: the fee is never left out; the "rent only" switch is gone); parking and add-ons are revenue shown on their own line, never in ADR; Guesty's revenue fee,
 // service, marketing and the other pass-through lines are not counted anywhere.
 // `from`/`to` are a room's OWN nights when they differ from the booking's (a room move, a second room for part of the
 // stay): Cloudbeds counts a room only on the nights it is held, and so does everything here (roomsOn / roomNights).
@@ -64,8 +64,8 @@ export type SegStay = {
 /** FILTERS (Jon, 2026-11-23: "make sure we have filter options always, for any report"). Every field
  *  optional; an empty filter changes nothing. Channel names are the grouped ones (lib/garden/revenue
  *  channelName). los = nights of the whole stay; lead = days between booking and arrival. */
-export type StayFilter = { rentOnly?: boolean; channels?: string[]; types?: string[]; wings?: string[]; losMin?: number; losMax?: number; leadMin?: number; leadMax?: number; origin?: 'cloudbeds' | 'guesty' }
-export const filterActive = (f?: StayFilter | null) => !!f && !!(f.rentOnly || (f.channels && f.channels.length) || (f.types && f.types.length) || (f.wings && f.wings.length) || f.losMin != null || f.losMax != null || f.leadMin != null || f.leadMax != null || f.origin)
+export type StayFilter = { channels?: string[]; types?: string[]; wings?: string[]; losMin?: number; losMax?: number; leadMin?: number; leadMax?: number; origin?: 'cloudbeds' | 'guesty' }
+export const filterActive = (f?: StayFilter | null) => !!f && !!((f.channels && f.channels.length) || (f.types && f.types.length) || (f.wings && f.wings.length) || f.losMin != null || f.losMax != null || f.leadMin != null || f.leadMax != null || f.origin)
 const D = /^\d{1,4}$/
 /** Read a filter from a query string: ch, rt, wing (| separated), los and lead ("min-max", either side blank), origin. */
 export function parseFilter(sp: { get(k: string): string | null }): StayFilter {
@@ -77,7 +77,6 @@ export function parseFilter(sp: { get(k: string): string | null }): StayFilter {
   if (list('ch').length) f.channels = list('ch'); if (list('rt').length) f.types = list('rt'); if (list('wing').length) f.wings = list('wing')
   if (losMin != null) f.losMin = losMin; if (losMax != null) f.losMax = losMax; if (leadMin != null) f.leadMin = leadMin; if (leadMax != null) f.leadMax = leadMax
   if (o === 'cloudbeds' || o === 'guesty') f.origin = o
-  if (sp.get('rev') === 'rent') f.rentOnly = true
   return f
 }
 /** Days between the booking and the arrival, the one figure every report uses (lib/garden/booking-window). */
@@ -221,9 +220,7 @@ export function narrow(all: { rooms: SegRoom[]; stays: SegStay[] }, scope: Scope
   // By room type or wing, a stay is kept by the room it is in whichever side that room is listed on (a hotel booking can sit in a Botanica room).
   const roomOk = types || wings ? new Set(all.rooms.filter(r => (!types || types.has(r.type)) && (!wings || wings.has(r.wing))).map(r => r.name)) : null
   const stays: (SegStay & { rooms: string[] })[] = []
-  // Rent only: the same stays with the fee income left out of what is added up (it is still carried, to show).
-  const src = f?.rentOnly ? all.stays.map(st => ({ ...st, total: st.rent, parts: st.parts.map(p => ({ ...p, total: p.rent })) })) : all.stays
-  for (const st of src) {
+  for (const st of all.stays) {
     if (f?.origin && st.origin !== f.origin) continue
     if (chans && !chans.has(chan(st.source))) continue
     if (f?.losMin != null && st.nights < f.losMin) continue

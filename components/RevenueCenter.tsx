@@ -711,7 +711,7 @@ export function RevenueCenter({ data }: { data: RevenueData }) {
               </table>
             </div>
             <div className="px-4 py-2.5 border-t border-line text-[11px] text-muted">
-              Confirmed, checked-in and checked-out stays only. Occ = all occupied nights; ADR, RevPAR and the indices use guest nights only (owner and friends-and-family nights out). Net = accommodation after the channel fee incl. its tax. Indices need 3+ units in the building; smaller buildings show —. Default sort surfaces the biggest opportunities first (lowest RGI). Δ compares total revenue to {d.prev.from} – {d.prev.to}. Hover a flag badge for reasons.
+              Confirmed, checked-in and checked-out stays only. Occ = all occupied nights; ADR, RevPAR and the indices use guest nights only (owner and friends-and-family nights out). Net = accommodation after the channel fee incl. its tax. Botanica&apos;s cleaning fee is room revenue, so it is in its accommodation and ADR, not under Cleaning. Indices need 3+ units in the building; smaller buildings show —. Default sort surfaces the biggest opportunities first (lowest RGI). Δ compares total revenue to {d.prev.from} – {d.prev.to}. Hover a flag badge for reasons.
             </div>
           </section>
         </>

@@ -22,7 +22,8 @@ import { LIVE_STAY_STATUSES, channelFeeOf } from '@/lib/basis'
 import { isOwnerOrFriendsFamily } from '@/lib/owner-audit'
 import { unitRevenue } from '@/lib/unit-revenue'
 import { loadUnits } from './spine'
-import { rcExpediaSplit, rcGrossAccom, rcOutOfScopeReason, type RcStay } from './rc-rules'
+import { rcExpediaSplit, rcBotanicaCleaning, rcGrossAccom, rcOutOfScopeReason, type RcStay } from './rc-rules'
+import { isBotanicaListing } from '@/lib/garden/botanica-rule'
 import { str, dOf, addDays, daysBetween, round2, todayET, monthEndOf, pageRead } from './shared'
 
 type Fig = { guestNights: number; ownerNights: number; net: number }
@@ -54,7 +55,7 @@ export async function reconcileMonth(month: string) {
   const closed = lastDay < today
 
   // Listings, as Revenue Center reads them (every status; it filters in code).
-  const { data: lrows, error: lerr } = await db.from('guesty_listings').select('id,nickname,title,status').limit(1000) // deliberate cap: one row per listing, ~300
+  const { data: lrows, error: lerr } = await db.from('guesty_listings').select('id,nickname,title,building,status').limit(1000) // deliberate cap: one row per listing, ~300
   if (lerr) throw new Error('listings did not load: ' + lerr.message)
   const listing: Record<string, any> = {}
   for (const l of ((lrows || []) as any[])) listing[str(l.id)] = l
@@ -98,6 +99,7 @@ export async function reconcileMonth(month: string) {
     })
   }
   rcExpediaSplit(stays)
+  rcBotanicaCleaning(stays, id => isBotanicaListing(listing[id]))
 
   const rcTotal = zero()
   const rcBy: Record<string, Fig> = {}

@@ -35,7 +35,7 @@ function summary(all: { rooms: SegRoom[]; stays: SegStay[] }, scope: Scope, from
     if (x.checkIn >= from && x.checkIn <= to) arrivals++
     if ((x.balance || 0) > 0) { owed += x.balance || 0; owedN++ }
   }
-  return { scope, label: SEGMENT_LABEL[scope], rooms: R.length, blocked: R.filter(r => r.blocked).length, days, ...line(a, sellableRooms(R), days), rent: r0(rent), fees: r0(fees), other: r0(other), otherPct: rent ? r1((other / rent) * 100) : null, feePct: rent ? r1((fees / rent) * 100) : null, adrRent: a.nights ? r0(rent / a.nights) : null, adrAll: a.nights ? r0((rent + fees) / a.nights) : null, revparAll: sellableRooms(R) && days ? r0((rent + fees) / (sellableRooms(R) * days)) : null, arrivals, cancelled, cancelRate: a.stays + cancelled ? r0((cancelled / (a.stays + cancelled)) * 100) : 0, lostRevenue: r0(lost), owed: r0(owed), owedStays: owedN, avgStay: a.stays ? r1(losSum / a.stays) : null, oneNightPct: a.stays ? r0((one / a.stays) * 100) : null, weekPlusPct: a.stays ? r0((week / a.stays) * 100) : null }
+  return { scope, label: SEGMENT_LABEL[scope], rooms: R.length, blocked: R.filter(r => r.blocked).length, days, ...line(a, sellableRooms(R), days), rent: r0(rent), fees: r0(fees), other: r0(other), otherPct: rent ? r1((other / rent) * 100) : null, feePct: rent ? r1((fees / rent) * 100) : null, arrivals, cancelled, cancelRate: a.stays + cancelled ? r0((cancelled / (a.stays + cancelled)) * 100) : 0, lostRevenue: r0(lost), owed: r0(owed), owedStays: owedN, avgStay: a.stays ? r1(losSum / a.stays) : null, oneNightPct: a.stays ? r0((one / a.stays) * 100) : null, weekPlusPct: a.stays ? r0((week / a.stays) * 100) : null }
 }
 
 export async function gardenDepth(from: string, to: string, scope: Scope = 'all', filter?: StayFilter | null) {
@@ -100,13 +100,13 @@ export async function gardenDepth(from: string, to: string, scope: Scope = 'all'
     byChannel: Object.entries(chan).map(([channel, c]) => ({ channel, ...line(c, 0, 0), rent: r0(c.rent), fees: r0(c.fees), other: r0(c.other), feePct: c.rent ? r1((c.fees / c.rent) * 100) : null, share: totalRev ? r0((c.revenue / totalRev) * 100) : 0, lead: c.leadN ? r0(c.lead / c.leadN) : null, cancelled: c.cancelled, cancelRate: c.stays + c.cancelled ? r0((c.cancelled / (c.stays + c.cancelled)) * 100) : 0 })).sort((a, b) => b.revenue - a.revenue),
     byLos: LOS.map((label, i) => ({ label, ...line(los[i], 0, 0) })), byLead: LEAD.map((label, i) => ({ label, ...line(lead[i], 0, 0) })),
     owed: owedList,
-    partial: !!all.partial, filter: f || {}, rentOnly: !!f?.rentOnly,
+    partial: !!all.partial, filter: f || {},
     // THE CUBE (Jon, 2026-11-23: "multiple ways of viewing data, booking window, LOS, etc"): one line per
     // stay per room with its nights and revenue INSIDE the period, and what it can be grouped by. The page
     // groups it any way asked (components/GardenViews). No guest name on it.
     //   c channel · l nights of the whole stay · d days booked ahead (null unknown) · a arrival · b booked on
     //   s side · w wing · t room type · n nights in the period · r revenue in the period · x 1 = cancelled / no-show
-    //   e rent in the period · f cleaning fees in the period (r is e + f, or e alone on "rent only") · p parking and add-ons
+    //   e rent in the period · f cleaning fees in the period (r is e + f) · p parking and add-ons
     //   k share of one stay this line is (1 / rooms on the stay), so stays add up to whole numbers
     cube: S.flatMap(x => {
       const a = Math.max(lo, ms(x.checkIn)), b = Math.min(hi, ms(x.checkOut)), n = Math.max(0, Math.round((b - a) / DAY))

@@ -116,17 +116,15 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
   const [windowOpen, setWindowOpen] = useState(false)
   const [tick, setTick] = useState(0)
   const [copied, setCopied] = useState('')
-  // REVENUE = RENT + CLEANING, or rent alone; parking is its own line (Jon and the revenue team, 2026-11-23). Travels with the filters.
-  const [rentOnly, setRentOnlyState] = useState(false)
-  const setRentOnly = (v: boolean) => { setRentOnlyState(v); try { const u = new URL(location.href); if (v) u.searchParams.set('rev', 'rent'); else u.searchParams.delete('rev'); history.replaceState(null, '', u.toString()) } catch {} }
-  const fq = useMemo(() => filterQuery(filter) + (rentOnly ? '&rev=rent' : ''), [filter, rentOnly])
+  // REVENUE AND ADR = RENT + CLEANING, always; parking is its own line (Jon and the revenue team, 2026-11-23; Jon, 2026-12-30: the cleaning fee is never left out).
+  const fq = useMemo(() => filterQuery(filter), [filter])
   const filterN = filter.ch.length + filter.rt.length + filter.wing.length + (filter.los ? 1 : 0) + (filter.lead ? 1 : 0) + (filter.origin ? 1 : 0)
   const setFilter = (f: Filter) => { setFilterState(f); try { const u = new URL(location.href); for (const k of ['ch', 'rt', 'wing', 'los', 'lead', 'origin']) u.searchParams.delete(k); new URLSearchParams(filterQuery(f).slice(1)).forEach((v, k) => u.searchParams.set(k, v)); history.replaceState(null, '', u.toString()) } catch {} }
   const [scope, setScopeState] = useState<Scope>('all')
   const setScope = (v: Scope) => { setScopeState(v); try { const u = new URL(location.href); if (v === 'all') u.searchParams.delete('scope'); else u.searchParams.set('scope', v); history.replaceState(null, '', u.toString()) } catch {} }
 
   // The period lives in the URL, so a link or a reload opens the same one.
-  useEffect(() => { try { const sp = new URLSearchParams(location.search); const sc = sp.get('scope'); if (sc === 'garden' || sc === 'botanica') setScopeState(sc); if (sp.get('rev') === 'rent') setRentOnlyState(true); const vw = sp.get('view'); if (vw && ['views', 'los', 'depth', 'bookings', 'ahead'].includes(vw)) setTab(vw as Tab); const L = (k: string) => (sp.get(k) || '').split('|').filter(Boolean); const R = (k: string, o: [string, string][]) => o.some(x => x[0] === sp.get(k)) ? sp.get(k)! : ''; setFilterState({ ch: L('ch'), rt: L('rt'), wing: L('wing'), los: R('los', LOS_OPTS), lead: R('lead', LEAD_OPTS), origin: R('origin', ORIGIN_OPTS) }); const f = sp.get('from'), t = sp.get('to'); if (f && t && /^\d{4}-\d{2}-\d{2}$/.test(f) && /^\d{4}-\d{2}-\d{2}$/.test(t) && t >= f) { setRange([f, t]); setPreset(PRESETS.find(p => { const r = p.range(todayNY()); return r[0] === f && r[1] === t })?.key || 'custom') } } catch {} }, [])
+  useEffect(() => { try { const sp = new URLSearchParams(location.search); const sc = sp.get('scope'); if (sc === 'garden' || sc === 'botanica') setScopeState(sc); const vw = sp.get('view'); if (vw && ['views', 'los', 'depth', 'bookings', 'ahead'].includes(vw)) setTab(vw as Tab); const L = (k: string) => (sp.get(k) || '').split('|').filter(Boolean); const R = (k: string, o: [string, string][]) => o.some(x => x[0] === sp.get(k)) ? sp.get(k)! : ''; setFilterState({ ch: L('ch'), rt: L('rt'), wing: L('wing'), los: R('los', LOS_OPTS), lead: R('lead', LEAD_OPTS), origin: R('origin', ORIGIN_OPTS) }); const f = sp.get('from'), t = sp.get('to'); if (f && t && /^\d{4}-\d{2}-\d{2}$/.test(f) && /^\d{4}-\d{2}-\d{2}$/.test(t) && t >= f) { setRange([f, t]); setPreset(PRESETS.find(p => { const r = p.range(todayNY()); return r[0] === f && r[1] === t })?.key || 'custom') } } catch {} }, [])
   const go = (r: [string, string], key: string) => { setRange(r); setPreset(key); try { const u = new URL(location.href); u.searchParams.set('from', r[0]); u.searchParams.set('to', r[1]); history.replaceState(null, '', u.toString()) } catch {} }
   const load = useCallback(async () => {
     setLoading(true)
@@ -223,11 +221,8 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
       </div>
       {/* Row 2: which side, which revenue, and the filters behind one button. */}
       <div className="flex items-center gap-2 flex-wrap">
-        <div className="inline-flex rounded-lg border border-line overflow-hidden text-[12.5px]" title="Botanica = the rooms sold as Botanica through Guesty (matched by room number). Garden = every other room.">
+        <div className="inline-flex rounded-lg border border-line overflow-hidden text-[12.5px]" title="Botanica = the Airbnb bookings. Garden = every other channel.">
           {([['all', 'Whole property'], ['garden', 'Garden'], ['botanica', 'Botanica']] as [Scope, string][]).map(([k, l]) => <button key={k} onClick={() => setScope(k)} className={'px-3 py-1.5 font-semibold border-l border-line first:border-l-0 ' + (scope === k ? 'bg-brand-600 text-white' : 'bg-white text-muted hover:text-ink')}>{l}{d?.segments ? <span className="ml-1 font-normal opacity-80">{d.segments[k]}</span> : null}</button>)}
-        </div>
-        <div className="inline-flex rounded-lg border border-line overflow-hidden text-[12.5px]" title="Cleaning counts in revenue and ADR. Parking and add-ons are shown separately. Taxes and the Guesty revenue fee are never included.">
-          {([[false, 'With cleaning'], [true, 'Rent only']] as [boolean, string][]).map(([k, l]) => <button key={l} onClick={() => setRentOnly(k)} className={'px-3 py-1.5 font-semibold border-l border-line first:border-l-0 ' + (rentOnly === k ? 'bg-ink text-white' : 'bg-white text-muted hover:text-ink')}>{l}</button>)}
         </div>
         <button onClick={() => setShowFilters(v => !v)} className={`inline-flex items-center gap-1.5 text-[12.5px] font-semibold px-3 py-1.5 rounded-lg border ${filterN ? 'bg-brand-50 text-brand-800 border-brand-300' : 'bg-white text-muted border-line hover:text-ink'}`}><SlidersHorizontal size={13} /> Filters{filterN ? ` · ${filterN}` : ''}<ChevronDown size={12} className={showFilters || filterN ? 'rotate-180' : ''} /></button>
         {filterN ? <button onClick={() => setFilter(NO_FILTER)} className="inline-flex items-center gap-1 text-[12px] font-semibold px-1.5 py-1.5 rounded-lg text-muted hover:text-ink"><X size={12} /> Clear</button> : null}
@@ -295,9 +290,9 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
 
       {/* The period in six numbers, each against the one before it. */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-        <Kpi label={future ? 'On the books' : 'Revenue'} value={money(b.revenue)} sub={rentOnly ? 'rent only' : `rent ${money(b.rent)} + cleaning ${money(b.fees)}`}>{prevCovered ? <Delta cur={b.revenue} prev={p.revenue} unit="pct" /> : null}</Kpi>
+        <Kpi label={future ? 'On the books' : 'Revenue'} value={money(b.revenue)} sub={`rent ${money(b.rent)} + cleaning ${money(b.fees)}`}>{prevCovered ? <Delta cur={b.revenue} prev={p.revenue} unit="pct" /> : null}</Kpi>
         <Kpi label="Occupancy" value={pct(b.occupancy)} sub={`${b.nights.toLocaleString()} room nights`}>{prevCovered ? <Delta cur={b.occupancy} prev={p.occupancy} unit="pts" /> : null}</Kpi>
-        <Kpi label="ADR" value={money(b.adr)} sub={rentOnly ? `with cleaning ${money(b.adrAll)}` : `rent only ${money(b.adrRent)}`}>{prevCovered ? <Delta cur={b.adr} prev={p.adr} unit="pct" /> : null}</Kpi>
+        <Kpi label="ADR" value={money(b.adr)} sub={b.fees ? 'cleaning included' : 'per room night'}>{prevCovered ? <Delta cur={b.adr} prev={p.adr} unit="pct" /> : null}</Kpi>
         <Kpi label="RevPAR" value={money(b.revpar)} sub={`${d.rooms} rooms`}>{prevCovered ? <Delta cur={b.revpar} prev={p.revpar} unit="pct" /> : null}</Kpi>
         <Kpi label="Stays" value={b.bookings.toLocaleString()} sub={(() => { const c = dd?.ok ? dd.split?.find((x: any) => x.scope === scope) : null; return (c?.avgStay != null ? `avg stay ${c.avgStay} nights · ` : '') + `${b.cancelled} cancelled` })()}>{prevCovered ? <Delta cur={b.bookings} prev={p.bookings} unit="pct" /> : null}</Kpi>
         <Kpi label={future ? 'Booked so far' : 'Booked in period'} value={past || !future ? String(d.booked.bookings) : '—'} sub={past || !future ? `${money(d.booked.revenue)}${d.booked.cancelled ? ` · ${d.booked.cancelled} since cancelled` : ''}` : 'not started yet'} />
@@ -311,7 +306,7 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
         {d.today && range[0] <= t0 && range[1] >= t0 ? <span>Today {pct(d.today.occupancy)} occupied · {d.today.arrivals} arriving · {d.today.departures} leaving</span> : null}
         <details className="basis-full sm:basis-auto">
           <summary className="cursor-pointer font-semibold hover:text-ink select-none">How this is counted</summary>
-          <p className="mt-1 max-w-3xl leading-relaxed">{scope === 'all' ? 'Whole property' : scope === 'garden' ? 'Garden rooms only' : 'Botanica rooms only'}: {d.rooms} rooms{d.segments?.blocked ? `, ${d.segments.blocked} of them blocked in Cloudbeds` : ''}.{d.guesty?.bookings ? ` Includes ${d.guesty.bookings} Botanica booking${d.guesty.bookings === 1 ? '' : 's'} from Guesty (${money(d.guesty.revenue)}).` : ''} Rent is the room charge before taxes (Cloudbeds) or the accommodation fare (Guesty). Cleaning is the Guesty cleaning fee and counts in ADR. Parking (Guesty) and add-on items (Cloudbeds) are revenue shown separately, not in ADR. Taxes, and the Guesty revenue, service and marketing fees, are not counted. A stay is counted on the side that sold it: Guesty bookings are Botanica, Cloudbeds bookings are Garden, even in a Botanica room number.{d.basis?.gross ? ` ${d.basis.gross.toLocaleString()} Cloudbeds stay${d.basis.gross === 1 ? ' has' : 's have'} no breakdown yet and count${d.basis.gross === 1 ? 's' : ''} at the reservation total.` : ''}</p>
+          <p className="mt-1 max-w-3xl leading-relaxed">{scope === 'all' ? 'Whole property' : scope === 'garden' ? 'Garden rooms only' : 'Botanica rooms only'}: {d.rooms} rooms{d.segments?.blocked ? `, ${d.segments.blocked} of them blocked in Cloudbeds` : ''}.{d.guesty?.bookings ? ` Includes ${d.guesty.bookings} Botanica booking${d.guesty.bookings === 1 ? '' : 's'} from Guesty (${money(d.guesty.revenue)}).` : ''} Rent is the room charge before taxes (Cloudbeds) or the accommodation fare (Guesty). Cleaning is the Airbnb cleaning fee, and it always counts in revenue and ADR. Parking (Guesty) and add-on items (Cloudbeds) are revenue shown separately, not in ADR. Taxes, and the Guesty revenue, service and marketing fees, are not counted. A stay is counted on the side that sold it: Airbnb bookings are Botanica, every other channel is Garden, whatever the room number.{d.basis?.gross ? ` ${d.basis.gross.toLocaleString()} Cloudbeds stay${d.basis.gross === 1 ? ' has' : 's have'} no breakdown yet and count${d.basis.gross === 1 ? 's' : ''} at the reservation total.` : ''}</p>
         </details>
       </div>
 
@@ -321,7 +316,7 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
       {/* One chart. */}
       <div className="rounded-xl border border-line bg-white p-3.5">
         <div className="flex items-center gap-2 flex-wrap mb-3">
-          <span className="text-[13px] font-semibold text-ink">{metric === 'revenue' ? (rentOnly ? 'Rent' : 'Revenue (rent + cleaning)') : metric === 'occupancy' ? 'Occupancy' : 'ADR'} by {grain}</span>
+          <span className="text-[13px] font-semibold text-ink">{metric === 'revenue' ? 'Revenue (rent + cleaning)' : metric === 'occupancy' ? 'Occupancy' : 'ADR'} by {grain}</span>
           <span className="text-[11.5px] text-muted">{series.some(x => x.future) ? 'lighter bars are still to come (on the books today)' : ''}</span>
           <div className="ml-auto inline-flex rounded-lg border border-line overflow-hidden text-[12px]">
             {(['revenue', 'occupancy', 'adr'] as Metric[]).map(m => <button key={m} onClick={() => setMetric(m)} className={'px-3 py-1 font-semibold border-l border-line first:border-l-0 ' + (metric === m ? 'bg-ink text-white' : 'bg-white text-muted hover:text-ink')}>{m === 'revenue' ? 'Revenue' : m === 'occupancy' ? 'Occupancy' : 'ADR'}</button>)}
