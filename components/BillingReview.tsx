@@ -483,6 +483,55 @@ function SendToAccounting({ month }: { month: string }) {
   )
 }
 
+
+// REIMBURSE (Jon, 2026-12-30: "charge the owner for the work and reimburse it later"). A credit for an audited
+// charge lands on the owner's next month that has not gone to accounting, as a minus line. Never edits a sent month.
+type Credit = { id: string; taskId: string; ownerName: string; unit: string; title: string; fromMonth: string; toMonth: string; amount: number; reason: string; by: string; at: string }
+const CREDITS_EVENT = 'billing-credits'
+function ReimburseBtn({ t, month }: { t: Task; month: string }) {
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    const amt = window.prompt('Credit back how much of ' + money(t.billedAmount) + '? It goes on this owner\u2019s next month that has not been sent, as a minus line.', String(t.billedAmount))
+    if (amt == null) return
+    const reason = window.prompt('Why? (the owner sees this on the credit line)', '')
+    if (reason == null) return
+    setBusy(true)
+    const r = await fetch('/api/billing/credit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: t.id, month, amount: amt.replace(/[$,]/g, ''), reason }) }).then(x => x.json()).catch(() => ({ ok: false, error: 'Network error' }))
+    setBusy(false)
+    if (!r?.ok) { window.alert(r?.error || 'Not saved'); return }
+    window.dispatchEvent(new Event(CREDITS_EVENT))
+  }
+  return <button disabled={busy} onClick={go} title="Credit this charge back on the owner's next unsent month" className="text-[11.5px] font-semibold text-muted hover:text-ink disabled:opacity-40">{busy ? 'Saving…' : 'Reimburse'}</button>
+}
+function CreditsStrip({ month, isGm }: { month: string; isGm: boolean }) {
+  const [d, setD] = useState<{ landing: Credit[]; against: Credit[] } | null>(null)
+  const load = useCallback(() => { fetch('/api/billing/credit?month=' + month).then(r => r.json()).then(r => setD(r?.ok ? r : null)).catch(() => setD(null)) }, [month])
+  useEffect(() => { load(); const f = () => load(); window.addEventListener(CREDITS_EVENT, f); return () => window.removeEventListener(CREDITS_EVENT, f) }, [load])
+  if (!d || (!d.landing.length && !d.against.length)) return null
+  const undo = async (id: string) => {
+    const r = await fetch('/api/billing/credit', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }).then(x => x.json()).catch(() => ({ ok: false, error: 'Network error' }))
+    if (!r?.ok) window.alert(r?.error || 'Not removed'); else load()
+  }
+  const row = (c: Credit, where: string) => (
+    <li key={c.id + where} className="flex items-baseline gap-2 flex-wrap text-[12.5px]">
+      <span className="text-ink">{c.ownerName} · {c.unit}</span>
+      <span className="text-muted truncate grow basis-48">{c.title} — {c.reason}</span>
+      <span className="text-muted">{where}</span>
+      <span className="text-ink font-semibold tabular-nums">-{money(c.amount)}</span>
+      {isGm ? <button onClick={() => undo(c.id)} className="text-[11.5px] font-semibold text-muted hover:text-ink">Undo</button> : null}
+    </li>
+  )
+  return (
+    <div className="rounded-2xl bg-white ring-1 ring-line px-4 py-3">
+      <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1">Credits</div>
+      <ul className="space-y-0.5">
+        {d.landing.map(c => row(c, 'on this month (billed ' + c.fromMonth + ')'))}
+        {d.against.map(c => row(c, 'lands on ' + c.toMonth))}
+      </ul>
+    </div>
+  )
+}
+
 function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, checkMany, filtered, month }: {
   owners: ApOwner[]
   open: Record<string, boolean>
@@ -550,6 +599,7 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
         <IconBtn title="Download every owner statement as PDFs (ZIP): every finished billable job, audited or not" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
         {isGm && month && !filtered ? <SendToAccounting month={month} /> : null}
       </div>
+      {month ? <CreditsStrip month={month} isGm={isGm} /> : null}
 
       {billing.map(o => {
         const k = o.owner.ownerId || '—'
@@ -599,6 +649,7 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
                           {t.gmBy ? <span className="text-muted hidden md:inline" title={'Audited by ' + t.gmBy + (t.gmAt ? ' on ' + short(t.gmAt) : '')}>· {who(t.gmBy)}</span> : null}
                           <span className="flex-1" />
                           <InlineAmount t={t} canEdit={isGm} onEdit={onEdit} className="text-ink font-semibold tabular-nums" />
+                          {isGm && month && t.billedAmount > 0 ? <ReimburseBtn t={t} month={month} /> : null}
                           {t.reportUrl ? <a href={t.reportUrl} target="_blank" rel="noreferrer" title="Open the job in Breezeway" className="text-muted hover:text-ink"><ExternalLink size={11} /></a> : null}
                         </li>
                       ))}
