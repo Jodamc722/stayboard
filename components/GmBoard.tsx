@@ -8,7 +8,7 @@ import { GmDesk, Completed, Style, SimpleStyle } from '@/components/GmDesk'
 import { SECTIONS, AREAS, OWNER_NOTE, OLD_DAYS, dueChoices, filterBoard, etDay, plusDays, draftBlanks, fillBlanks, type Act } from '@/lib/gm-board-rules'
 import { TODO_SECTIONS, REPEATS, subtaskLine, eveTop, type TodoItem, type TodoSection, type Subtask } from '@/lib/gm-todo-rules'
 import { readLine } from '@/lib/gm-desk-rules'
-import { safetyLine, type SafetyRow } from '@/lib/gm-safety-rules'
+import { safetyLine, type SafetyFeed } from '@/lib/gm-safety-rules'
 
 type Agent = { key: string; name: string; role: string }
 type Strip = { forYou: number; archived: number; worth: number }
@@ -52,7 +52,8 @@ export function GmBoard() {
   const [adding, setAdding] = useState<TodoSection | null>(null)
   const [eve, setEve] = useState<{ at: string; picked: number } | null>(null)
   // Guest safety from Breezeway (GM desk 12-30): open reported hazards in occupied units. Read only; they close in Breezeway.
-  const [safety, setSafety] = useState<SafetyRow[]>([])
+  const [safe, setSafe] = useState<SafetyFeed | null>(null)
+  const safety = safe?.rows || []
   const [eveBusy, setEveBusy] = useState(false)
   const [undo, setUndo] = useState<null | (() => Promise<void>)>(null)
   const say = (m: string, u: null | (() => Promise<void>) = null) => { setToast(m); setUndo(() => u); setTimeout(() => setToast(t => { if (t === m) { setUndo(null); return null } return t }), u ? 9000 : 6000) }
@@ -62,7 +63,7 @@ export function GmBoard() {
       const r = await fetch('/api/gm/todo', { cache: 'no-store' })
       const j = await r.json().catch(() => ({}))
       if (!r.ok || !j?.ok) { setErr(j?.error || j?.message || 'The board could not be read just now.'); return }
-      setErr(null); setNotReady(!!j.notReady); setEve(j.eve || null); setSafety(Array.isArray(j.safety) ? j.safety : []); setItems(j.items || []); setStrip(j.strip || { forYou: 0, archived: 0, worth: 0 }); setAgents(j.agents || []); setLastRunAt(j.state?.lastRunAt || null)
+      setErr(null); setNotReady(!!j.notReady); setEve(j.eve || null); setSafe(j.safety && Array.isArray(j.safety.rows) ? j.safety : null); setItems(j.items || []); setStrip(j.strip || { forYou: 0, archived: 0, worth: 0 }); setAgents(j.agents || []); setLastRunAt(j.state?.lastRunAt || null)
     } catch { setErr('The board could not be read just now.') }
   }, [])
   useEffect(() => { load() }, [load])
@@ -193,14 +194,19 @@ export function GmBoard() {
           </div> : null}
           {!items ? <p className="gs-empty">Loading…</p> : null}
           {items && !shown.length ? <div className="gs-empty"><h2>Nothing here</h2><p>{owner || area ? 'Nothing matches these filters.' : 'New asks land here when they need you.'}</p></div> : null}
+          {safe?.problem ? <section className="gb-safe" aria-label="Guest safety now">
+            <h3 className="gb-red">Guest safety now</h3>
+            <p className="gb-safe-warn">{safe.problem === 'stale' ? 'Couldn\u2019t check Breezeway: its copy here has not updated for over a day and a half. Check Breezeway directly for open guest reports.' : 'Couldn\u2019t check Breezeway just now. This does not mean everything is safe. Check Breezeway directly for open guest reports.'}</p>
+          </section> : null}
           {safety.length ? <section className="gb-safe" aria-label="Guest safety now">
-            <h3 className="gb-red">Guest safety now <span>{safety.length}</span></h3>
+            <h3 className="gb-red">Guest safety now <span>{safety.length + (safe?.more || 0)}</span></h3>
             <p className="gb-safe-note">Open Breezeway reports in units with a guest today. Each one leaves this list when its Breezeway task is finished or closed.</p>
             <div className="gb-list">{safety.map(r => <a key={r.key} className="gb-item gb-srow" href={r.link} target="_blank" rel="noopener noreferrer">
               <span className="gb-kind">{r.kind}</span>
               <span className="gb-t">{r.unit}: {r.title}<small>{safetyLine(r, today)}{r.urgent ? ' · Marked urgent' : ''}</small></span>
               <em>Open in Breezeway</em>
             </a>)}</div>
+            {safe?.more ? <p className="gb-safe-note">{safe.more} more not shown here. They are in Breezeway.</p> : null}
           </section> : null}
           {items && !notReady ? <div className="gb-eveline">
             <span>{eve ? `Eve ordered this list at ${new Date(eve.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}.` : 'Eve has not ordered this list yet.'} You can move anything; she won't move it back.</span>
@@ -517,6 +523,8 @@ function BoardStyle() {
 @media (min-width:900px){.gb .gb-hadd{display:inline-block}.gb-add-m{display:none}}
 .gb-eveline{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 14px;margin:18px 2px 0;font-size:14px;color:var(--soft)}
 .gb-safe-note{margin:-2px 2px 8px;font-size:14px;color:var(--soft)}
+.gb-list+.gb-safe-note{margin:8px 2px 0}
+.gb-safe-warn{background:#fff;border-left:4px solid #A3271F;border-radius:14px;padding:14px 16px;margin:0;font-size:15px;color:var(--ink)}
 .gb .gb-srow{display:flex;gap:12px;align-items:center;padding:16px;min-height:68px;color:var(--ink);text-decoration:none;font-weight:600;font-size:16px;border-left:4px solid #A3271F}
 .gb .gb-srow:focus-visible{outline:3px solid #7C8BE0;outline-offset:-3px}
 .gb .gb-srow em{flex:none;font-style:normal;font-weight:600;font-size:14px;color:var(--navy);text-decoration:underline;text-underline-offset:3px}

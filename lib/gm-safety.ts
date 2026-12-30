@@ -1,18 +1,23 @@
 // GUEST SAFETY ON THE TO-DO (server). Reads the Breezeway mirror and today's stays; rules in lib/gm-safety-rules.ts.
 // READ ONLY: no write, no model call, no send. JON ONLY: called from readTodo (/api/gm/todo is requireAdmin('owner')).
-// Columns are the task's own fields; no guest name, phone or email is read, and codes in a task name are masked.
+// Columns are the task's own fields. The description is cut to the guest's own words (guestSaid) the moment it arrives;
+// its header (guest name and phone) and the troubleshooting tips are dropped there and never kept, logged or returned.
+// Codes in a name or extract are masked.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { isLiveStay } from './stay-status'
 import { maskSecrets } from './gm-desk-rules'
 import { etDay } from './gm-board-rules'
-import { OPEN_STATUSES, REPORT_DAYS, safetyRows, type BzTask, type SafetyRow } from './gm-safety-rules'
+import { OPEN_STATUSES, REPORT_DAYS, safetyRows, safetyFeed, mirrorStale, guestSaid, type BzTask, type SafetyFeed } from './gm-safety-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
-const TASK_COLS = 'id,name,status,reference_property_id,home_id,type_department,synced_at,created:raw->>created_at,prio:raw->type_priority,reported:raw->reported_issue'
+const TASK_COLS = 'id,name,status,reference_property_id,home_id,type_department,synced_at,created:raw->>created_at,prio:raw->type_priority,reported:raw->reported_issue,desc:raw->>description'
 
-/** Open, reported safety tasks on units with a guest in them today. Best-effort: on any read error, []. */
-export async function guestSafety(): Promise<SafetyRow[]> {
+/**
+ * Open, reported safety tasks on units with a guest in them today. A failed read or a stale mirror is NOT an empty list:
+ * it comes back as problem 'read' or 'stale' so the page says it could not check (an empty list would read as all safe).
+ */
+export async function guestSafety(): Promise<SafetyFeed> {
   try {
     const db = supabaseAdmin()
     const now = new Date()
@@ -26,13 +31,17 @@ export async function guestSafety(): Promise<SafetyRow[]> {
       .order('id', { ascending: false }).limit(400) // deliberate cap: open reported tasks across ~290 units
     if (tr.error) throw new Error(tr.error.message)
     const tasks: BzTask[] = ((tr.data || []) as any[]).map(t => ({
-      id: str(t.id), name: str(t.name), status: str(t.status),
+      id: str(t.id), name: str(t.name), said: guestSaid(t.desc), status: str(t.status),
       priority: typeof t.prio === 'string' ? t.prio : str(t.prio?.code || t.prio?.name || ''),
       reported: t.reported, created: str(t.created), synced_at: str(t.synced_at),
       listing_id: str(t.reference_property_id), home_id: t.home_id, department: str(t.type_department),
     }))
     const lids = Array.from(new Set(tasks.map(t => str(t.listing_id)).filter(Boolean)))
-    if (!lids.length) return []
+    // Is the mirror alive? Its newest sync of any open task.
+    const nr = await db.from('breezeway_tasks_sync').select('synced_at').in('status', OPEN_STATUSES as unknown as string[]).order('synced_at', { ascending: false }).limit(1)
+    if (nr.error) throw new Error(nr.error.message)
+    if (mirrorStale((nr.data as any[])?.[0]?.synced_at, now.toISOString())) return { rows: [], more: 0, problem: 'stale' }
+    if (!lids.length) return safetyFeed([])
     const [sr, lr] = await Promise.all([
       db.from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', lids.slice(0, 300))
         .lte('check_in', today + 'T23:59:59').gte('check_out', today).limit(1000), // deliberate cap: today's stays at a few units
@@ -47,9 +56,9 @@ export async function guestSafety(): Promise<SafetyRow[]> {
       today, now: now.toISOString(), live: isLiveStay,
       unitOf: t => names[str(t.listing_id)] || '',
     })
-    return rows.map(r => ({ ...r, title: maskSecrets(r.title).slice(0, 140), unit: maskSecrets(r.unit).slice(0, 60) }))
+    return safetyFeed(rows.map(r => ({ ...r, title: maskSecrets(r.title).slice(0, 140), unit: maskSecrets(r.unit).slice(0, 60) })))
   } catch (e: any) {
     console.error('[gm-safety] ' + str(e?.message || e).slice(0, 160))
-    return []
+    return { rows: [], more: 0, problem: 'read' }
   }
 }

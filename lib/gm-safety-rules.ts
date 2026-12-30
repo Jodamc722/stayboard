@@ -37,6 +37,13 @@ const KINDS: [SafetyKind, RegExp][] = [
 // A safety word in these phrases is not a hazard ("washer keeps locking", "low water pressure" is not a leak).
 const NOT_HAZARD = /\b(washer|washing machine|dryer|dishwasher)\b[^.]*\block/i
 
+const ORDER = KINDS.map(k => k[0])
+/** The more harmful of two kinds (list order: gas first, lock last). */
+export function worse(a: SafetyKind | null, b: SafetyKind | null): SafetyKind | null {
+  if (!a || !b) return a || b
+  return ORDER.indexOf(a) <= ORDER.indexOf(b) ? a : b
+}
+
 export function safetyKind(name: unknown): SafetyKind | null {
   const t = str(name)
   if (!t.trim()) return null
@@ -47,6 +54,27 @@ export function safetyKind(name: unknown): SafetyKind | null {
   }
   return null
 }
+
+/**
+ * The guest's own words from the CCS glitch template: only the text after "WHAT THE GUEST SAID", up to the first of
+ * "TROUBLESHOOT FIRST", "UNIT HISTORY", "STAY INTEL", "ACCESS:" or "HISTORY:". The header above holds the guest's name and phone, and the tips below mention breakers and valves (false
+ * matches), so neither is kept. No markers = ''.
+ */
+const SAID_ENDS = ['TROUBLESHOOT FIRST', 'UNIT HISTORY', 'STAY INTEL', 'ACCESS:', 'HISTORY:']
+export function guestSaid(description: unknown): string {
+  const d = str(description)
+  const a = d.indexOf('WHAT THE GUEST SAID')
+  if (a < 0) return ''
+  // It ends at the FIRST next block: the tips, or the unit history and access block (which names the guest and can
+  // hold access notes). No end marker at all = nothing kept, rather than the rest of the description.
+  const start = a + 'WHAT THE GUEST SAID'.length
+  const ends = SAID_ENDS.map(m => d.indexOf(m, start)).filter(i => i >= 0)
+  if (!ends.length) return ''
+  const b = Math.min(...ends)
+  return d.slice(start, b).replace(/[─━—_=\-]{3,}/g, ' ').replace(/[^\S\n]+/g, ' ').replace(/\s*\n\s*/g, ' ').replace(/[\s?]+$/, '').trim().slice(0, 600)
+}
+/** A task name the template cut short ("…", or "..."), or one that is only the lead-in. */
+export const nameCut = (name: unknown) => /(…|\.\.\.)\s*$/.test(str(name).trim()) || cleanName(name) === 'Reported issue'
 
 const GUEST = /^\s*guest\s+reported\b/i
 const FIELD = /^\s*field\s+reported\b/i
@@ -67,8 +95,29 @@ export function cleanName(name: unknown): string {
   return t.charAt(0).toUpperCase() + t.slice(1)
 }
 
-export type BzTask = { id: string; name: string; status: string; priority?: string | null; reported?: unknown; created?: string | null; synced_at?: string | null; listing_id?: string | null; home_id?: string | number | null; department?: string | null }
+export type BzTask = { id: string; name: string; said?: string; status: string; priority?: string | null; reported?: unknown; created?: string | null; synced_at?: string | null; listing_id?: string | null; home_id?: string | number | null; department?: string | null }
 export type Stay = { listing_id: string; check_in: string; check_out: string; status: string }
+/** A short extract: the first sentence, at most 120 characters, cut on a word. */
+export function extract(text: unknown, max = 120): string {
+  const t = str(text).replace(/\s+/g, ' ').trim()
+  const first = (t.match(/^.+?[.!?](\s|$)/) || [t])[0].trim()
+  if (first.length <= max) return first.replace(/[.!?]$/, '')
+  const cut = first.slice(0, max)
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), 40)).replace(/[,;:\s]+$/, '') + '…'
+}
+
+/**
+ * The row's title: the cleaned name, unless the template cut it short ("…", or the name is just the start of what the
+ * guest said, as Breezeway caps names at about 70 characters). Then a short extract of the guest's own words.
+ */
+export function titleOf(name: unknown, said: unknown): string {
+  const n = cleanName(name), w = str(said).trim() ? cleanName(said) : ''
+  if (!w) return n
+  const head = (x: string) => x.toLowerCase().replace(/[^a-z0-9 ]/g, '').slice(0, 24)
+  if (nameCut(name) || (w.length > n.length && head(w) === head(n))) return extract(w)
+  return n
+}
+
 export type SafetyRow = {
   key: string                 // 'bz:<task id>'
   taskId: string
@@ -120,7 +169,8 @@ export function safetyRows(input: {
     const status = str(t.status) as SafetyRow['status']
     if (!(OPEN_STATUSES as readonly string[]).includes(status)) continue
     if (!isReported(t)) continue
-    const kind = safetyKind(t.name)
+    // The name and the guest's own words (the template cuts names short); the more harmful kind of the two wins.
+    const kind = worse(safetyKind(t.name), safetyKind(t.said))
     if (!kind) continue
     const created = asIso(t.created)
     if (!created || hoursBetween(created, now) > REPORT_DAYS * 24) continue
@@ -133,7 +183,7 @@ export function safetyRows(input: {
     seen.add(id)
     out.push({
       key: 'bz:' + id, taskId: id, kind,
-      title: cleanName(t.name),
+      title: titleOf(t.name, t.said),
       unit: str(input.unitOf(t)).trim() || 'Unit',
       status, urgent: /^urgent$/i.test(str(t.priority)),
       guest: inNow ? 'in_house' : 'arriving',
@@ -146,7 +196,19 @@ export function safetyRows(input: {
   const harm = (r: SafetyRow) => { const i = HARM.indexOf(r.kind); return i < 0 ? HARM.length : i }
   const pri = (r: SafetyRow) => (r.urgent ? 0 : 1)
   out.sort((a, b) => harm(a) - harm(b) || pri(a) - pri(b) || (a.guest === b.guest ? 0 : a.guest === 'in_house' ? -1 : 1) || a.created.localeCompare(b.created))
-  return out.slice(0, SAFETY_MAX)
+  return out
+}
+
+/** What the page gets: the first SAFETY_MAX rows, how many more there are, and whether the check itself worked. */
+export type SafetyFeed = { rows: SafetyRow[]; more: number; problem: null | 'read' | 'stale' }
+export function safetyFeed(all: SafetyRow[]): SafetyFeed {
+  return { rows: all.slice(0, SAFETY_MAX), more: Math.max(0, all.length - SAFETY_MAX), problem: null }
+}
+/** The mirror is stale when its newest open-task sync is older than STALE_HOURS (or there is none at all). */
+export function mirrorStale(newestSync: unknown, now: string): boolean {
+  const s = str(newestSync)
+  if (!s) return true
+  return hoursBetween(asIso(s), now) > STALE_HOURS
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
