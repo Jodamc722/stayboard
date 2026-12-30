@@ -11,7 +11,8 @@
 //       netota (DEFAULT) — accommodation before the channel fee: the ADR Home, Revenue Center and
 //                          PriceLabs report (lib/kpi `adr`, room only since 2026-09-03)
 //       net              — after the channel fee: the owner statement's Net
-//       gross            — accommodation + cleaning: what the Botanica report quotes
+//       gross            — accommodation + cleaning
+//     BOTANICA: its cleaning fee is room revenue, so it is in all three (lib/garden/botanica-rule splitCleaning)
 //   • RevPAR = the same revenue ÷ available nights, so RevPAR = occupancy × ADR on every basis
 //
 // FIXED 2026-09-28 (audit P1-4): the window ran from `to − days` (days + 1 nights of denominator)
@@ -25,7 +26,8 @@
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { pageRows } from '@/lib/db-page'
 import { basisTriple, channelFeeOf, LIVE_STAY_STATUSES, type Basis, type BasisRaw } from '@/lib/basis'
-import { BOTANICA_CUTOVER } from '@/lib/garden/botanica-rule'
+import { BOTANICA_CUTOVER, splitCleaning } from '@/lib/garden/botanica-rule'
+import { botanicaIds } from '@/lib/garden/botanica-ids'
 
 const LIVE_RES = LIVE_STAY_STATUSES
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -70,7 +72,7 @@ export async function unitRevenue(from: string, to: string, basis: Basis = DEFAU
   const acc: Record<string, BasisRaw> = {}
   // BOTANICA LEFT GUESTY ON 2026-12-08 (lib/garden/botanica-rule): its listings count only nights before the cutover,
   // stays and available nights alike. From the cutover on, Botanica is reported from Cloudbeds.
-  const bot = await botanicaIds(db)
+  const bot = await botanicaIds()
   const botEnd = toExcl < BOTANICA_CUTOVER ? toExcl : BOTANICA_CUTOVER
   const botAvail = Math.max(0, daysBetween(from, botEnd))
 
@@ -94,9 +96,10 @@ export async function unitRevenue(from: string, to: string, basis: Basis = DEFAU
     const share = inWindow / total
 
     const a = (acc[id] ||= { accomNum: 0, accomGrossNum: 0, cleaningNum: 0, feeNum: 0, occNights: 0, availNights: isBot ? botAvail : windowNights })
-    a.accomNum += num(r.fareBase) * share
-    a.accomGrossNum += num(r.fare) * share
-    a.cleaningNum += num(r.cleaning) * share
+    const fee = splitCleaning(num(r.cleaning), isBot)
+    a.accomNum += (num(r.fareBase) + fee.rent) * share
+    a.accomGrossNum += (num(r.fare) + fee.rent) * share
+    a.cleaningNum += fee.cleaning * share
     a.feeNum = (a.feeNum || 0) + channelFeeOf(num(r.channelFeeInc), num(r.channelFee)) * share
     a.occNights += inWindow
   }
@@ -124,10 +127,4 @@ export function windowFor(v?: string) { return REV_WINDOWS.find(w => w.key === v
 export function windowRange(days: number, todayIso: string): { from: string; to: string } {
   const to = todayIso
   return { from: addDays(to, -(Math.max(1, days) - 1)), to }
-}
-
-/** Every Guesty listing that is Botanica's (building or name), active or not. */
-async function botanicaIds(db: ReturnType<typeof supabaseAdmin>): Promise<Set<string>> {
-  const { data } = await db.from('guesty_listings').select('id,nickname,title,building').limit(2000)
-  return new Set(((data || []) as any[]).filter(l => /botanica/i.test([l.building, l.nickname, l.title].map(x => (x == null ? '' : String(x))).join(' '))).map(l => String(l.id)))
 }

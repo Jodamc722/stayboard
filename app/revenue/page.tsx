@@ -23,6 +23,7 @@ import { marketOf } from '@/lib/segments'
 import { isOwnerOrFriendsFamily } from '@/lib/owner-audit'
 import { bucketFor, familyFor, otaGroupFor } from '@/lib/marketing'
 import { LIVE_STAY_STATUSES, channelFeeOf } from '@/lib/basis'
+import { isBotanicaListing, splitCleaning } from '@/lib/garden/botanica-rule'
 
 export const dynamic = 'force-dynamic'
 // YTD pulls ~3 ranges of reservations incl. raw money JSON - needs more than the default fn timeout.
@@ -220,6 +221,15 @@ function expediaCleaningFix(list: { r: RawResv; c: Comp }[]) {
   }
 }
 
+// Botanica's cleaning fee is room revenue (lib/garden/botanica-rule): it moves from the cleaning line into accommodation,
+// so ADR, RevPAR, gross and net all carry it and the total stays the same. Runs after the Expedia split.
+function botanicaCleaningIn(list: { r: RawResv; c: Comp }[], bot: Set<string>) {
+  for (const x of list) {
+    const fee = splitCleaning(x.c.cleaning, bot.has(x.r.listing_id))
+    x.c.grossAccom += fee.rent; x.c.netAccom += fee.rent; x.c.cleaning = fee.cleaning
+  }
+}
+
 export type UnitRow = {
   id: string; name: string; building: string; market: string; owner: string; bedrooms: number | null
   nightsSold: number; occ: number; bookings: number
@@ -355,6 +365,8 @@ export default async function RevenuePage({ searchParams }: { searchParams?: { f
     expediaCleaningFix(curX)
     expediaCleaningFix(prevX)
     expediaCleaningFix(lyX)
+    const bot = new Set(listings.filter(isBotanicaListing).map(l => String(l.id)))
+    botanicaCleaningIn(curX, bot); botanicaCleaningIn(prevX, bot); botanicaCleaningIn(lyX, bot)
 
     const activeIds = new Set(active.map(l => String(l.id)))
     const currency = 'USD'

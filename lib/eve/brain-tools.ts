@@ -36,9 +36,9 @@ const MEASURE_ALIAS: Record<string, string> = {
   upkeep: 'billed_upkeep', billed: 'billed_upkeep', maint_cost_billed: 'billed_upkeep', upkeep_billed: 'billed_upkeep', owner_stays: 'owner_nights',
 }
 const MEASURE_BASIS: Record<string, string> = {
-  net_accom: BRAIN_NIGHTS_BASIS, gross_accom: 'Accommodation before the channel fee, real stays only, spread evenly over their nights; no cleaning.',
+  net_accom: BRAIN_NIGHTS_BASIS, gross_accom: 'Accommodation before the channel fee, real stays only, spread evenly over their nights; no cleaning, except Botanica\'s fee, which is room revenue.',
   occupied_nights: BRAIN_NIGHTS_BASIS, available_nights: BRAIN_NIGHTS_BASIS, occupancy: BRAIN_NIGHTS_BASIS, adr: BRAIN_NIGHTS_BASIS, revpar: BRAIN_NIGHTS_BASIS, owner_nights: BRAIN_NIGHTS_BASIS,
-  cleaning_rev: 'The departing stay\'s cleaning fee, on its check-out day.',
+  cleaning_rev: 'The departing stay\'s cleaning fee, on its check-out day. Botanica has none here: its fee is in accommodation.',
   glitches: 'Guest issues filed that day on the glitch board.',
   refunds: 'Refunds approved on guest issues filed that day.',
   maint_events: 'Things that broke or were fixed, opened that day: guest issues, non-routine Breezeway maintenance tasks, work orders (a glitch and the task pushed from it are one event; routine PM, filters and deep cleans are left out).',

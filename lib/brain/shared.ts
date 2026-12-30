@@ -47,8 +47,9 @@ export type BuildResult = { rows: number; partial: boolean; error?: string; note
  *       fix window no longer joins two DIFFERENT named parts, a second report from another source
  *       inside 72 h is the same incident, and the part words match on word edges. Forces one deep
  *       rebuild so every fact_maintenance_event row and today's unit_health_daily use the new rule.
+ *   4 — 2026-12-30: Botanica's cleaning fee is in gross_accom and net_accom, not cleaning_rev.
  */
-export const DEFS_VERSION = 3
+export const DEFS_VERSION = 4
 
 export const TZ = 'America/New_York'
 export const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))

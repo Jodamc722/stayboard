@@ -16,6 +16,10 @@
 //              read in the same window is moved out of accommodation (and out of net, when net is
 //              larger than it). The modal is per window, so the brain builds in calendar-month
 //              chunks: a month in the brain then uses the same modal as that month on Revenue Center.
+//   BOTANICA   its cleaning fee is room revenue (lib/garden/botanica-rule): after the Expedia split it moves out of
+//              cleaning and into accommodation, gross and net (botanicaCleaningIn on the page, rcBotanicaCleaning here).
+import { splitCleaning } from '@/lib/garden/botanica-rule'
+
 export const RC_EXPEDIA_RE = /expedia|hotels\.com|orbitz|egencia|travelocity/
 export const RC_DEAD = ['inactive', 'disabled', 'archived', 'deleted']
 
@@ -72,5 +76,13 @@ export function rcExpediaSplit<T extends RcStay>(list: T[]): void {
         x.split = cl
       }
     }
+  }
+}
+
+/** botanicaCleaningIn, as Revenue Center runs it. Mutates the stays; run it once, after rcExpediaSplit. */
+export function rcBotanicaCleaning<T extends RcStay>(list: T[], isBotanica: (listingId: string) => boolean): void {
+  for (const x of list) {
+    const fee = splitCleaning(x.cleaning, isBotanica(x.listingId))
+    x.grossAccom += fee.rent; x.netAccom += fee.rent; x.cleaning = fee.cleaning
   }
 }

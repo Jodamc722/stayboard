@@ -17,7 +17,7 @@
 //     test). They still HOLD nights, so they come off the "open nights" a unit has left to sell.
 //   - MONEY = accommodation the guest paid before channel fees (fareAccommodationAdjusted, falling
 //     back to fareAccommodation) — Revenue Center's "gross accommodation" and /marketing's headline.
-//     No cleaning, no taxes. The month-vs-budget block alone is NET — THE ONE NET of lib/basis
+//     No cleaning, no taxes, except Botanica's cleaning fee, which is room revenue (lib/garden/botanica-rule). The month-vs-budget block alone is NET — THE ONE NET of lib/basis
 //     (accommodation − hostServiceFeeIncTax, else hostServiceFee) — because the budget it is compared
 //     with is net accommodation.
 //   - SAME-STORE (2026-11-09). The portfolio grew, so "up on last year" is partly just more units.
@@ -44,6 +44,7 @@ import { bucketFor, familyFor, otaGroupFor } from './marketing'
 import { rollupBuilding } from './optimize-score'
 import { monthBudget } from './money-source'
 import { LIVE_STAY_STATUSES, channelFeeOf } from './basis'
+import { isBotanicaListing, splitCleaning } from './garden/botanica-rule'
 
 export type SalesSide = { bookings: number; nights: number; revenue: number; cancelled: number; cancelledRevenue: number }
 export type SalesPeriod = {
@@ -231,8 +232,12 @@ const ownerish = (r: any): boolean => {
   const tagBlob = Array.isArray(r.tags) ? r.tags.map((t: any) => String(t)).join(' ') : ''
   return isOwnerOrFriendsFamily(str(r.source), tagBlob, str(r.guest_name))
 }
-/** Accommodation the guest paid, before channel fees. */
-const accom = (r: any): number => num(r.fare) || num(r.fareBase)
+/** Accommodation the guest paid, before channel fees. Botanica's includes its cleaning fee (`botFee`, set by markBotanica). */
+const accom = (r: any): number => (num(r.fare) || num(r.fareBase)) + num(r.botFee)
+/** Botanica's cleaning fee is room revenue (lib/garden/botanica-rule): carry it on the row so accom() counts it. */
+function markBotanica(rows: any[], bot: Set<string>) {
+  for (const r of rows) r.botFee = splitCleaning(r.cleaning, bot.has(str(r.listing_id))).rent
+}
 /** Accommodation after the channel fee — THE ONE NET (lib/basis channelFeeOf). */
 const netAccom = (r: any): number => Math.max(0, accom(r) - channelFeeOf(r.feeInc, r.fee))
 const stayNights = (r: any): number => Math.max(1, num(r.nights) || diffDays(dOf(r.check_in), dOf(r.check_out)) || 1)
@@ -244,10 +249,10 @@ function channelOf(source: string): { name: string; family: 'direct' | 'manual' 
   return { name: otaGroupFor(source), family: 'ota' }
 }
 
-const BOOKED_COLS = 'id,listing_id,check_in,check_out,nights,status,source,guest_name,created_at,' +
+const BOOKED_COLS = 'id,listing_id,check_in,check_out,nights,status,source,guest_name,created_at,cleaning:raw->money->>fareCleaning,' +
   'fare:raw->money->>fareAccommodationAdjusted,fareBase:raw->money->>fareAccommodation,tags:raw->tags'
 const STAY_COLS = BOOKED_COLS + ',feeInc:raw->money->>hostServiceFeeIncTax,fee:raw->money->>hostServiceFee'
-const CANCEL_COLS = 'id,listing_id,listing_name,check_in,check_out,nights,status,source,guest_name,created_at,' +
+const CANCEL_COLS = 'id,listing_id,listing_name,check_in,check_out,nights,status,source,guest_name,created_at,cleaning:raw->money->>fareCleaning,' +
   'fare:raw->money->>fareAccommodationAdjusted,fareBase:raw->money->>fareAccommodation,tags:raw->tags,changed:raw->>lastUpdatedAt'
 
 type Read = { rows: any[]; truncated: boolean }
@@ -321,6 +326,9 @@ async function compute(today: string): Promise<SalesReport> {
   if (staysNow.truncated) notes.push('the on-the-books read stopped early — pace figures are floors')
   if (staysLy.truncated) notes.push('last year\'s on-the-books read stopped early — pace comparisons lean in this year\'s favour')
   if (listingRead.truncated) notes.push('the listings read stopped early — some units are missing from the pace table')
+
+  const bot = new Set(listingRead.rows.filter(isBotanicaListing).map(l => str(l.id)))
+  for (const read of [bookedNow, bookedLy, staysNow, staysLy, cancelRead]) markBotanica(read.rows, bot)
 
   // ---- listings ----
   type L = { id: string; name: string; building: string; active: boolean; created: string }
