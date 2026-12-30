@@ -7,8 +7,9 @@
 //         SpreadsheetML output, which Excel opened reluctantly and rendered poorly.
 //   zip — one standalone .xlsx per owner, named "<Owner> - Billable Labor - <Month>.xlsx",
 //         for dropping straight into each owner's statement. $0 owners are skipped.
-// done=1 → completed work only (matches the board default). reviewed=1 → only lines that are
-// GM-approved (review_state = 'gm_approved'; the close-out set).
+// done=1 → completed work only (matches the board default). reviewed=1 → the statement set (lib/billing-send
+// onStatement): every finished, billable Ready line, audited by the GM or not (Jon, 2026-12-30). The CSV says
+// which lines the GM has audited.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { RULE_RATE } from '@/lib/billing-rules'
@@ -18,6 +19,7 @@ import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H, STAY_LOGO_PNG_BASE64 } from '@/l
 import { buildBillingPdf, type PdfOwner } from '@/lib/billing-pdf'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
+import { onStatement, auditedLabel, statementCounts } from '@/lib/billing-send'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -93,11 +95,11 @@ function linesOf(t: BillingTask): Line[] {
 }
 
 function toCsv(tasks: BillingTask[]): string {
-  const head = ['Billing owner', 'Unit', 'Building', 'Date', 'Task', 'Department', 'Line type', 'Description', 'Hours', 'Rate', 'Amount', 'Assignee', 'Status', 'Excluded', 'Note']
+  const head = ['Billing owner', 'Unit', 'Building', 'Date', 'Task', 'Department', 'Line type', 'Description', 'Hours', 'Rate', 'Amount', 'Assignee', 'Status', 'Excluded', 'Audited by GM', 'Note']
   const rows: string[] = [head.join(',')]
   for (const t of tasks) {
     for (const l of linesOf(t)) {
-      rows.push([l.owner, l.unit, l.building, l.date, l.task, l.dept, l.kind, l.description, l.hours, l.rate, money(t.excluded ? 0 : l.amount), l.assignee, l.status, l.excluded ? 'yes' : '', l.note].map(esc).join(','))
+      rows.push([l.owner, l.unit, l.building, l.date, l.task, l.dept, l.kind, l.description, l.hours, l.rate, money(t.excluded ? 0 : l.amount), l.assignee, l.status, l.excluded ? 'yes' : '', auditedLabel(t), l.note].map(esc).join(','))
     }
   }
   return rows.join('\n')
@@ -558,8 +560,9 @@ export async function GET(req: NextRequest) {
     scoped = scoped.filter(t => !t.rule || t.rule.bucket === 'ready')
     if (doneOnly) scoped = scoped.filter(t => /complet|close|approv|finish/.test(t.status) || t.finishedAt || t.overrideAmount != null)
     if (sp.get('reviewed') === '1') {
-      // The close-out set: only lines that passed ops review AND GM sign-off (billing_adjustments.review_state).
-      scoped = scoped.filter(t => t.reviewState === 'gm_approved')
+      // The statement set (Jon, 2026-12-30): every finished billable line, audited or not. The GM's sign-off
+      // only records the audit; a wrong charge is credited back later, never held.
+      scoped = scoped.filter(onStatement)
     }
 
     if (format === 'zip') {
@@ -638,9 +641,11 @@ export async function GET(req: NextRequest) {
 
 
 // ── SEND TO ACCOUNTING (Jon, 2026-12-09: "There should be a send button for me on Lighthouse that when
-// ready it will send to Bethany"). POST { month, check?: true }: one Excel file per owner, final-approved
-// work only, $0 owners skipped, emailed to Bethany from Jon's mailbox (so it sits in his Sent). check:true only reports what would go.
-// GM only. Lines still waiting for approval are not sent and are counted in the email.
+// ready it will send to Bethany"). POST { month, check?: true }: one Excel file per owner, $0 owners skipped,
+// emailed to Bethany from Jon's mailbox (so it sits in his Sent). check:true only reports what would go.
+// GM only. Since 2026-12-30 (Jon: "even if I don't approve it, it shows up on the billable") every finished
+// billable line goes, audited or not; a CSV of every line rides along with an "Audited by GM" column, and the
+// email says how many are not audited yet. The owner files stay as owners see them (no audit column).
 const ACCOUNTING_TO = ['bethany@stay-hospitality.com']
 const BILLING_SENT_KEY = 'billing_sent'
 
@@ -653,8 +658,8 @@ export async function POST(req: NextRequest) {
   if (!/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ ok: false, error: 'Pick a month.' }, { status: 400 })
   try {
     const { tasks } = await billingMonth(month)
-    const approved = tasks.filter(t => t.reviewState === 'gm_approved' && !t.excluded)
-    const waiting = tasks.filter(t => t.reviewState !== 'gm_approved' && !t.excluded && t.billedAmount > 0)
+    const counts = statementCounts(tasks)
+    const approved = counts.lines
     const def = await getSetting<{ rate: number }>('billing_default_rate', { rate: 40 })
     const chargeRate = Number(def?.rate) > 0 ? Number(def.rate) : 40
     const byOwner: Record<string, BillingTask[]> = {}
@@ -671,24 +676,27 @@ export async function POST(req: NextRequest) {
       files.push({ filename: cleanName(o) + ' - Billable Labor - ' + label + '.xlsx', content: makeXlsx([ownerSheetData(month, o, ts, chargeRate, {})]), contentType: XLSX_MIME })
     }
     const total = Math.round(rows.reduce((s2, r) => s2 + r.total, 0) * 100) / 100
-    const waitingAmt = Math.round(waiting.reduce((s2, t) => s2 + t.billedAmount, 0) * 100) / 100
     const sent = await getSetting<Record<string, any>>(BILLING_SENT_KEY, {}).catch(() => ({} as Record<string, any>))
     const already = sent?.[month] || null
-    if (body?.check) return NextResponse.json({ ok: true, month, owners: rows.length, total, waiting: waiting.length, waitingAmt, already })
-    if (!rows.length) return NextResponse.json({ ok: false, error: 'Nothing final-approved to bill in ' + label + '.' }, { status: 400 })
+    const lines = rows.reduce((s2, r) => s2 + r.jobs, 0)
+    const audit = { lines, audited: counts.audited, auditedAmt: counts.auditedAmt, notAudited: counts.notAudited, notAuditedAmt: counts.notAuditedAmt }
+    if (body?.check) return NextResponse.json({ ok: true, month, owners: rows.length, total, ...audit, already })
+    if (!rows.length) return NextResponse.json({ ok: false, error: 'Nothing to bill in ' + label + '.' }, { status: 400 })
+    // Every line, with the audit column, for accounting's own check. Never attached to an owner's statement.
+    files.push({ filename: label + ' billables - all lines (audit).csv', content: Buffer.from(toCsv(approved), 'utf8'), contentType: 'text/csv' })
     const fmt = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const unassigned = rows.find(r => /unassigned/i.test(r.owner))
-    const html = '<p>Hi Bethany,</p><p>Attached are the ' + label + ' billables, one file per owner: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total) + ' in total. Only final-approved work is included.</p>'
+    const html = '<p>Hi Bethany,</p><p>Attached are the ' + label + ' billables, one file per owner: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total) + ' in total.</p>'
       + '<table style="border-collapse:collapse;font-size:13px">' + rows.map(r => '<tr><td style="padding:2px 12px 2px 0">' + xesc(r.owner) + '</td><td style="padding:2px 12px 2px 0;text-align:right">' + r.jobs + ' job' + (r.jobs === 1 ? '' : 's') + '</td><td style="text-align:right">' + fmt(r.total) + '</td></tr>').join('') + '</table>'
       + (unassigned ? '<p>"Unassigned owner" (' + fmt(unassigned.total) + ') is work on units with no owner attached in Guesty yet, so it cannot go on a statement until the owner is attached.</p>' : '')
-      + (waiting.length ? '<p>' + waiting.length + ' more job' + (waiting.length === 1 ? ' is' : 's are') + ' still waiting for approval (' + fmt(waitingAmt) + ') and ' + (waiting.length === 1 ? 'is' : 'are') + ' not included.</p>' : '')
+      + (counts.notAudited ? '<p>' + counts.notAudited + ' of the jobs (' + fmt(counts.notAuditedAmt) + ') are billed but not audited by me yet. They are marked "no" in the Audited by GM column of the attached all-lines file. If one turns out to be wrong, it comes back to the owner as a credit on a later month.</p>' : '<p>I have audited every job on these files.</p>')
       + (already ? '<p>This replaces the ' + label + ' files sent on ' + xesc(String(already.at || '').slice(0, 10)) + '.</p>' : '')
       + '<p>Thanks,<br>Jon</p>'
     // From Jon's own mailbox, like the other Lighthouse emails (Resend is not set up on this app).
     const { sendGmail } = await import('@/lib/gmail-send')
     const r = await sendGmail({ fromEmail: 'jon@stay-hospitality.com', to: ACCOUNTING_TO, cc: [], subject: label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total), html, attachments: files, source: 'billing-accounting', largeUpload: true })
     if (!r.ok) return NextResponse.json({ ok: false, error: 'Email not sent: ' + (r.error || 'unknown') }, { status: 502 })
-    const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, waiting: waiting.length }
+    const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, lines, notAudited: counts.notAudited }
     await setSetting(BILLING_SENT_KEY, { ...(sent || {}), [month]: stamp }, gate.access.email || null)
     return NextResponse.json({ ok: true, month, ...stamp })
   } catch (e: any) {
