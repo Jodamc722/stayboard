@@ -66,7 +66,11 @@ export function hm(min: number): string { const m = Math.max(0, Math.round(min))
  *  still in); anything else is 'unknown', which is treated as not vacant. */
 export type Vacancy = 'vacant' | 'guest' | 'unknown'
 export type NotStarted = { fire: boolean; reason: string; inputs: { clockIn: string | null; lastActivity: string | null; clockFrom: string | null; clean: string | null; minutes: number }; nextUnit?: string; lastUnit?: string; lastFinish?: number }
-export function notStarted(p: HtaPerson, nowMs: number, o: { dayStartMs: number; vacancy: Record<string, Vacancy>; limits?: Partial<HtaLimits> }): NotStarted {
+/** "13:30" → 810 (ET minutes); junk → null. Guesty's plannedDeparture on today's checkout (Nico 12-30). */
+export function hhmm(x: unknown): number | null { const m = /^(\d{1,2}):(\d{2})/.exec(String(x ?? '').trim()); if (!m) return null; const v = Number(m[1]) * 60 + Number(m[2]); return v >= 0 && v < 1440 ? v : null }
+/** departMin: per waiting clean whose stay checks out today, the planned departure (ET minutes). The clock for that clean
+ *  starts at the later of 11 AM and that time (a late checkout); no time = 11 AM. */
+export function notStarted(p: HtaPerson, nowMs: number, o: { dayStartMs: number; vacancy: Record<string, Vacancy>; departMin?: Record<string, number>; limits?: Partial<HtaLimits> }): NotStarted {
   const L = { ...HTA_LIMITS, ...(o.limits || {}) }
   const inputs = { clockIn: p.clockIn, lastActivity: null as string | null, clockFrom: null as string | null, clean: null as string | null, minutes: 0 }
   const no = (reason: string): NotStarted => ({ fire: false, reason, inputs })
@@ -85,17 +89,18 @@ export function notStarted(p: HtaPerson, nowMs: number, o: { dayStartMs: number;
   // Activity = any Breezeway start or finish today, except a timer left running.
   const acts = live.flatMap(t => [ms(t.started_at), ms(t.finished_at)]).filter((x): x is number => x != null && x >= o.dayStartMs && x <= nowMs)
   const lastAct = acts.length ? Math.max(...acts) : null
-  const cleanStart = o.dayStartMs + L.cleanStartMin * 60000
+  const dep = o.departMin?.[next.id]
+  const cleanStart = o.dayStartMs + Math.max(L.cleanStartMin, dep != null ? dep : 0) * 60000
   const base = vacant ? cin : Math.max(cin, cleanStart)
   const from = Math.max(base, lastAct ?? 0)
   const minutes = Math.floor((nowMs - from) / 60000)
   Object.assign(inputs, { lastActivity: lastAct != null ? new Date(lastAct).toISOString() : null, clockFrom: new Date(from).toISOString(), clean: next.unit, minutes: Math.max(0, minutes) })
-  if (minutes < L.gapMin) return no(nowMs < from ? `clock starts ${vacant ? 'at clock-in' : 'at 11 AM'}` : `only ${Math.max(0, minutes)} min`)
+  if (minutes < L.gapMin) return no(nowMs < from ? `clock starts ${vacant ? 'at clock-in' : dep != null && dep > L.cleanStartMin ? 'at the late checkout' : 'at 11 AM'}` : `only ${Math.max(0, minutes)} min`)
   const fin = live.filter(t => t.kind === 'clean' && ms(t.finished_at) != null).sort((a, b) => (ms(b.finished_at) as number) - (ms(a.finished_at) as number))[0]
   return { fire: true, reason: 'not started', inputs, nextUnit: next.unit, ...(fin ? { lastUnit: fin.unit, lastFinish: ms(fin.finished_at) as number } : {}) }
 }
-export function notStartedText(manager: string, name: string, x: NotStarted, clockInIso: string | null): { en: string; es: string } {
-  const n = first(name), nu = x.nextUnit || 'the next unit'
+export function notStartedText(manager: string, name: string, x: NotStarted, clockInIso: string | null, display?: string): { en: string; es: string } {
+  const n = display || first(name), nu = x.nextUnit || 'the next unit'
   if (x.lastUnit && x.lastFinish != null) {
     const t = clockET(x.lastFinish)
     return {
@@ -116,7 +121,7 @@ export type HtaClean = { id: string; unit: string; min: number | null; share: nu
 /** THE BASIS, in one place (Dana's cleaning-time vs paid-time question is open with Jon: if it changes, change it here
  *  and retest the 2 h limit). Eric's budget minutes as they are, split evenly on shared cleans. */
 export const allottedOf = (c: HtaClean): number => (c.min == null ? 0 : c.min * c.share)
-export type HoursRow = { name: string; over: number; clockedMin: number; allottedMin: number; n: number; done: number; running: number; left: number; laundry: boolean }
+export type HoursRow = { name: string; display?: string; over: number; clockedMin: number; allottedMin: number; n: number; done: number; running: number; left: number; laundry: boolean }
 export type HoursCheck = { fire: boolean; reason: string; row?: HoursRow; inputs: { clockedMin: number; allottedMin: number; leftMin: number; projectedMin: number } }
 /** runningMin: minutes already on a clean that is running now (by clean id). */
 export function hoursCheck(p: { name: string; outside?: boolean; clockedMin: number | null; cleans: HtaClean[]; runningMin: Record<string, number>; laundry: boolean; dupIds?: string[] }, limits?: Partial<HtaLimits>): HoursCheck {
@@ -155,10 +160,10 @@ export function hoursText(manager: string, rows: HoursRow[]): { en: string; es: 
   }
   const all = (k: number, es: boolean) => (es ? `sus ${k} ${k === 1 ? 'limpieza' : 'limpiezas'}` : k === 1 ? 'the clean' : k === 2 ? 'both cleans' : `all ${k} cleans`)
   const en = [`Hi ${manager}, ${n === 1 ? 'one person' : NUM_EN[n] + ' people'} may need a hand this afternoon.`,
-    ...rows.map(r => `${first(r.name)}: ${hm(round5(r.clockedMin))} on the clock, and ${hm(round5(r.allottedMin))} is the time for ${all(r.n, false)}. ${parts(r, false)}.${r.laundry ? ' Laundry was part of the morning.' : ''}`),
+    ...rows.map(r => `${r.display || first(r.name)}: ${hm(round5(r.clockedMin))} on the clock, and ${hm(round5(r.allottedMin))} is the time for ${all(r.n, false)}. ${parts(r, false)}.${r.laundry ? ' Laundry was part of the morning.' : ''}`),
     'Timers can be off. Could you check in and see if they need anything?'].join('\n')
   const es = [`Hola ${manager}, ${NUM_ES[n]} ${n === 1 ? 'puede' : 'pueden'} necesitar apoyo esta tarde.`,
-    ...rows.map(r => `${first(r.name)}: ${hm(round5(r.clockedMin))} en el reloj, y ${hm(round5(r.allottedMin))} es el tiempo para ${all(r.n, true)}. ${parts(r, true)}.${r.laundry ? ' Parte de la mañana fue lavandería.' : ''}`),
+    ...rows.map(r => `${r.display || first(r.name)}: ${hm(round5(r.clockedMin))} en el reloj, y ${hm(round5(r.allottedMin))} es el tiempo para ${all(r.n, true)}. ${parts(r, true)}.${r.laundry ? ' Parte de la mañana fue lavandería.' : ''}`),
     n === 1 ? 'Los cronómetros pueden fallar. ¿Puedes preguntarle si necesita algo?' : 'Los cronómetros pueden fallar. ¿Puedes preguntarles si necesitan algo?'].join('\n')
   return { en, es }
 }
@@ -172,6 +177,25 @@ export const hoursSlot = (etMin: number, L: HtaLimits = HTA_LIMITS) => etMin >= 
 export const nameKey = (n: string) => String(n || '').toLowerCase().normalize('NFD').replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60)
 export const notStartedKey = (name: string) => 'ns:' + nameKey(name)
 export const hoursKey = (manager: 'miami' | 'broward') => 'hours:' + manager
+/** The kind of a held reason, numbers dropped ("only 5 min" → "only min"): the held log keeps one row per person, rule
+ *  and kind per day, so an early "only 5 min" doesn't hide a later "guest not out yet" (Nico 12-30). */
+export const reasonKind = (reason: string) => String(reason || '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60)
+export const heldKey = (rule: string, key: string, reason: string) => `held:${rule}:${reasonKind(reason)}:${key}`.slice(0, 200)
+/** First names, a last initial where two tracked people share one (same rule as the KPI lines). */
+export function displayNames(names: string[]): Record<string, string> {
+  const f = (n: string) => String(n).trim().split(/\s+/)[0] || String(n).trim()
+  const count: Record<string, number> = {}
+  for (const n of names) { const k = f(n).toLowerCase(); count[k] = (count[k] || 0) + 1 }
+  const out: Record<string, string> = {}
+  for (const n of names) { const parts = String(n).trim().split(/\s+/); out[n] = count[f(n).toLowerCase()] > 1 && parts.length > 1 ? `${f(n)} ${parts[parts.length - 1][0].toUpperCase()}.` : f(n) }
+  return out
+}
+/** LIVE ONLY (Vic 12-30): per-cleaner clocked time goes only to the market heads Jon named in desk_heads_kpi
+ *  ({on:true, heads:[emails]}). A manager's Slack id must belong to one of those emails, or the alert is held. */
+export function headAllowed(email: string | null | undefined, headsKpi: any): boolean {
+  const e = String(email || '').trim().toLowerCase()
+  return !!e && headsKpi?.on === true && Array.isArray(headsKpi?.heads) && headsKpi.heads.some((h: unknown) => String(h ?? '').trim().toLowerCase() === e)
+}
 /** May this manager get one more today? (counted in the log). */
 export const underCap = (sentToday: number, L: HtaLimits = HTA_LIMITS) => sentToday < L.maxPerManager
 /** The message body: test line (calibration), English, blank line, Spanish. The "Jon's AI assistant (Nico…)" label
