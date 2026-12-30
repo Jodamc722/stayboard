@@ -1497,7 +1497,7 @@ export function BillingBoard() {
                 <span className="text-[11.5px] text-emerald-700">{byOwner.filter(o => reviews[o.g.ownerId || 'unassigned']).length} owners · {money(byOwner.filter(o => reviews[o.g.ownerId || 'unassigned']).reduce((s, o) => s + o.billed, 0))}</span>
                 <span className="grow" />
                 <a href={exportUrl('zip') + '&reviewed=1'} className="rounded-lg bg-emerald-600 text-white px-2.5 py-1 text-[12px] font-semibold inline-flex items-center gap-1">
-                  <Download className="w-3 h-3" /> Download reviewed (ZIP)
+                  <Download className="w-3 h-3" /> Download statements (ZIP)
                 </a>
               </div>
               {byOwner.filter(o => reviews[o.g.ownerId || 'unassigned']).map(o => {
