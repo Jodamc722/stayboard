@@ -73,7 +73,7 @@ export function short(min: number): string {
 }
 
 export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[] }
-export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean }
+export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean }
 export type EhPerson = { name: string; cleans: EhClean[]; cleanMin: number; expectedMin: number }
 export type EhDay = {
   allow: number
@@ -103,11 +103,15 @@ export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null,
     const seen = new Set<string>()
     const field = c.assignees.map(a => String(a || '').trim()).filter(a => a && !notField(a) && !seen.has(a) && (seen.add(a), true))
     if (min != null) total += min
-    if (!field.length) { un.push({ id: c.id, unit: c.unit, min, share: 1, done: c.done }); continue }
+    // Hazel 12-30: a clean held only by a supervisor reads "on supervisor (name)", not open; one unit with two
+    // departure cleans on the day is flagged as a possible duplicate (both still count until someone removes one).
+    const held = c.assignees.map(a => String(a || '').trim()).filter(Boolean)[0]
+    const dup = !!c.listingId && cards.filter(x => x.kind === 'departures' && x.listingId === c.listingId).length > 1
+    if (!field.length) { un.push({ id: c.id, unit: c.unit, min, share: 1, done: c.done, ...(held ? { held } : {}), ...(dup ? { dup } : {}) }); continue }
     for (const p of field) {
       const r = by.get(p) || { name: p, cleans: [], cleanMin: 0, expectedMin: 0 }
       const share = 1 / field.length
-      r.cleans.push({ id: c.id, unit: c.unit, min, share, done: c.done })
+      r.cleans.push({ id: c.id, unit: c.unit, min, share, done: c.done, ...(dup ? { dup } : {}) })
       if (min != null) r.cleanMin += min * share
       by.set(p, r)
     }
