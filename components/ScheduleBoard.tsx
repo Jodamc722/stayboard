@@ -31,6 +31,7 @@ import { nextForUnassigned } from '@/lib/schedule-next'
 // The capacity plan opens only on a click of the crew pill: loaded then, not with the board.
 const CapacityPanel = dynamic(() => import('./OpsV2').then(m => m.CapacityPanel), { ssr: false })
 import { nameMatches } from '@/lib/person-name'
+import { withAllow, round15, hm } from '@/lib/expected-hours-rules'
 
 // Order cleans by LOCATION: group by city, then nearest-neighbour within each city (lat/lng).
 function schedDist2(a: Clean, b: Clean) { const dx = Number(a.lat) - Number(b.lat); const dy = Number(a.lng) - Number(b.lng); return dx * dx + dy * dy }
@@ -89,7 +90,9 @@ type CrewSkip = { name: string; market: string; why: string }
 type CrewPerson = { name: string; market: string; status: 'Working' | 'On Call'; shift: string | null }
 type MarketLine = { market: string; cleans: number; kpiH: number; cost: number; projCleans: number; projH: number; working: number; onCall: number; schedH: number }
 type Staffing = { lines: MarketLine[]; cleans: number; kpiH: number; cost: number; projCleans: number; projH: number; hours: number; bufferH: number; targetH: number; working: number; onCall: number; schedH: number; need: number }
-type CleanerLoad = { people: { name: string; hours: number; cleans: number }[]; unassigned: { hours: number; cleans: number } }
+type CleanerLoad = { people: { name: string; hours: number; cleans: number; expMin?: number | null }[]; unassigned: { hours: number; cleans: number; expMin?: number | null }; expDate?: string }
+// EXPECTED HOURS (Jon 12-30): Eric's DRR unit minutes per listing + the allowance, from /api/expected-hours.
+type ExpSrc = { date: string; allow: number; unitMin: Record<string, number>; skip: string[] }
 // Homebase departments that are not cleaning capacity. Somebody put on the rota by hand, or set
 // Working by hand for the day, is counted whatever their department says.
 const NOT_CLEANER_DEPT = /^(maintenance|ccs|inspection|supervision)$/
@@ -572,6 +575,13 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   const visibleKeys = useMemo(() => new Set(dayCleans.map(c => keyOf(c))), [dayCleans])
   const { shown: selectedKeys, hidden: hiddenSelected } = splitSelection(selected, k => !!cleanByKey[k], visibleKeys)
   const boardDate = (data && data.weekStart) || date
+  const [expSrc, setExpSrc] = useState<ExpSrc | null>(null)
+  useEffect(() => {
+    if (view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
+    let dead = false
+    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number(j.allow) || 0.2, unitMin: j.unitMin || {}, skip: Array.isArray(j.skip) ? j.skip : [] }) }).catch(() => { /* the label just stays off */ })
+    return () => { dead = true }
+  }, [view, boardDate])
   // Non-admins receive the rates already in hours (payPerHour = 1 there), so dollars only for admins.
   const PAY = (cleanRates && rateDollars && cleanRates.payPerHour) || 20
   const SHIFT_H = (fc && fc.shiftHours) || 8
@@ -740,20 +750,31 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   // hour), summed onto whoever is on it — staged or already in Breezeway. Two people on one clean
   // split it. Vendor cleans and moved-off cleans skip. Shown on each person's line in the rail.
   const cleanerLoad: CleanerLoad = useMemo(() => {
-    const by: Record<string, { name: string; hours: number; cleans: number }> = {}
-    let unH = 0, unN = 0
+    const by: Record<string, { name: string; hours: number; cleans: number; exp: number }> = {}
+    let unH = 0, unN = 0, unExp = 0
+    const ex = expSrc && expSrc.date === boardDate && view === 'day' ? expSrc : null
+    const skip = (n: string) => !!ex && ex.skip.some(x => nameMatches(n, x) || n.split(/\s+/)[0].toLowerCase() === x.toLowerCase())
     for (const c of activeCleans) {
-      if (c.vendor || !cleanRates) continue
+      if (c.vendor) continue
+      const k = keyOf(c)
+      const names = helpers[k] ? effective(c).label.split(', ').filter(Boolean) : overrides[k] ? [overrides[k].name] : cleared[k] ? [] : (c.assignedNames || []).filter(Boolean)
+      // Expected hours: Eric's DRR minutes only (no fallback), split over the field cleaners; supervisors never credited.
+      const dm = ex ? ex.unitMin[c.listingId] : undefined
+      if (ex && dm != null) {
+        const field = names.filter(n => !skip(n))
+        if (!field.length) unExp += dm
+        for (const n of field) { const r = (by[n] = by[n] || { name: n, hours: 0, cleans: 0, exp: 0 }); r.exp += dm / field.length }
+      }
+      if (!cleanRates) continue
       const pr = priceClean(cleanRates, { name: c.unit, bedrooms: c.bedrooms, market: c.market })
       if (!(pr.hours > 0)) continue
       const h = pr.hours
-      const k = keyOf(c)
-      const names = helpers[k] ? effective(c).label.split(', ').filter(Boolean) : overrides[k] ? [overrides[k].name] : cleared[k] ? [] : (c.assignedNames || []).filter(Boolean)
       if (!names.length) { unH += h; unN++; continue }
-      for (const n of names) { const r = (by[n] = by[n] || { name: n, hours: 0, cleans: 0 }); r.hours += h / names.length; r.cleans++ }
+      for (const n of names) { const r = (by[n] = by[n] || { name: n, hours: 0, cleans: 0, exp: 0 }); r.hours += h / names.length; r.cleans++ }
     }
-    return { people: Object.values(by).map(r => ({ ...r, hours: r60(r.hours) })).sort((a, b) => b.hours - a.hours), unassigned: { hours: r60(unH), cleans: unN } }
-  }, [activeCleans, cleanRates, overrides, cleared, helpers])
+    const xm = (m: number) => (ex ? round15(withAllow(m, ex.allow)) : null)
+    return { people: Object.values(by).map(({ exp, ...r }) => ({ ...r, hours: r60(r.hours), expMin: xm(exp) })).sort((a, b) => b.hours - a.hours), unassigned: { hours: r60(unH), cleans: unN, expMin: xm(unExp) }, expDate: ex ? ex.date : undefined }
+  }, [activeCleans, cleanRates, overrides, cleared, helpers, expSrc, boardDate, view])
 
   // UNASSIGNED CLEANS (Jon, 2026-11-16: "get rid of the new booking flag and just [an] indicator if unassigned").
   // A real clean on our side with nobody on it yet: not a vendor-covered building, not one that moved to another day,
@@ -1806,6 +1827,7 @@ function WorkingRail({ dragging = false, onDropClean, head, date, dayLabel, docs
                         return null
                       })()}
                       {lp ? <span className="text-[10.5px] tabular-nums shrink-0 order-2 text-ink font-semibold" title={lp.cleans + ' clean' + (lp.cleans === 1 ? '' : 's') + ': the hours they should take on the KPI'}>{fmtH(lp.hours)} <span className="text-muted font-normal">KPI · {lp.cleans}</span></span> : null}
+                      {lp && lp.expMin != null && lp.expMin > 0 ? <a href={'/schedule/expected-hours?date=' + date + '&market=' + mk} className="text-[10.5px] tabular-nums shrink-0 order-2 font-semibold" style={{ color: '#0A175F' }} title="Expected hours on the clock: Eric's unit times with the allowance for driving and breaks added back, rounded to 15 minutes">{hm(lp.expMin)} expected</a> : null}
                       {/* Blank means "whatever Homebase says" — the placeholder shows what that is, so
                           an untouched cell still reads as a real answer rather than a dash. */}
                       <select value={r.val} onChange={e => onSet(mk, r.mem, date, e.target.value)} style={{ order: 1, marginLeft: 'auto', maxWidth: 108 }}
