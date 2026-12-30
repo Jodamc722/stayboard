@@ -12,6 +12,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireUser, isSuperadmin } from '@/lib/access'
 import { GOOGLE_READ_SCOPES } from '@/lib/google-read'
+import { GMAIL_MODIFY } from '@/lib/mail-grant'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,19 +41,26 @@ export async function GET(req: NextRequest) {
   // ?scopes=inbox — onboarding emails also land in the sender's Inbox (Jon, 2026-12-14). Own account only: adds
   // the write-only gmail.insert, used only to file a copy of a message Lighthouse just sent in Inbox (lib/gmail-send putInInbox).
   const wantInbox = !wantRead && !wantMail && sp.get('scopes') === 'inbox'
+  // ?scopes=mailbox — the GM desk inbox's archive, star and snooze (Jon's yes 2026-12-30, his own mailbox only): adds
+  // gmail.modify (read, labels, archive; never permanent delete) plus the read scopes he already gave, so nothing he
+  // has today drops off. Owner only, own account only, for now.
+  const wantBox = !wantRead && !wantMail && !wantInbox && sp.get('scopes') === 'mailbox'
+  if (wantBox && !isSuperadmin(gate.access.email)) {
+    return NextResponse.json({ error: 'forbidden', message: 'The inbox permission is on for the owner\'s own mailbox only for now.' }, { status: 403 })
+  }
   const host = req.headers.get('host') || ''
   const redirect = 'https://' + host + '/api/google/callback'
   let url = 'https://accounts.google.com/o/oauth2/v2/auth'
     + '?client_id=' + encodeURIComponent(clientId)
     + '&redirect_uri=' + encodeURIComponent(redirect)
     + '&response_type=code'
-    + '&scope=' + encodeURIComponent('openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy' + (wantRead ? ' ' + GOOGLE_READ_SCOPES.join(' ') : '') + (wantMail ? ' https://www.googleapis.com/auth/gmail.readonly' : '') + (wantInbox ? ' https://www.googleapis.com/auth/gmail.insert' : ''))
+    + '&scope=' + encodeURIComponent('openid email https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy' + (wantRead ? ' ' + GOOGLE_READ_SCOPES.join(' ') : '') + (wantMail ? ' https://www.googleapis.com/auth/gmail.readonly' : '') + (wantInbox ? ' https://www.googleapis.com/auth/gmail.insert' : '') + (wantBox ? ' ' + GOOGLE_READ_SCOPES.join(' ') + ' ' + GMAIL_MODIFY : ''))
     + '&access_type=offline'
     + '&prompt=consent'
-  if (wantRead || wantMail || wantInbox) url += '&include_granted_scopes=true'
+  if (wantRead || wantMail || wantInbox || wantBox) url += '&include_granted_scopes=true'
   // state carries the intended mailbox and, for the read grant, a marker the callback reads.
-  const state = [wantMail || wantInbox ? own : mailbox && /@/.test(mailbox) ? mailbox : '', wantRead ? 'scopes=read' : '', wantMail ? 'scopes=mail' : ''].filter(Boolean).join(';')
-  const hint = wantMail || wantInbox ? own : mailbox
+  const state = [wantMail || wantInbox || wantBox ? own : mailbox && /@/.test(mailbox) ? mailbox : '', wantRead ? 'scopes=read' : '', wantMail ? 'scopes=mail' : '', wantBox ? 'scopes=mailbox' : ''].filter(Boolean).join(';')
+  const hint = wantMail || wantInbox || wantBox ? own : mailbox
   if (hint && /@/.test(hint)) url += '&login_hint=' + encodeURIComponent(hint)
   if (state) url += '&state=' + encodeURIComponent(state)
   return NextResponse.redirect(url)
