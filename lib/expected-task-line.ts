@@ -66,7 +66,9 @@ export async function stampDay(date: string, opts: { dry: boolean; max?: number 
       const t: any = cur && (cur as any).data
       if (!cur.ok || !t?.id) { out.push({ id, changed: false, error: 'could not read the task' }); continue }
       const before = str(t.description)
-      const next = withExpectedBlock(before, block).slice(0, 3500)
+      const next = withExpectedBlock(before, block)
+      // Vic 12-30: never cut the team's own text to fit; a description that would run long is left alone.
+      if (next.length > 3500) { out.push({ id, changed: false, error: 'description too long; skipped' }); continue }
       if (next === before.trim()) { out.push({ id, changed: false }); continue }
       if (opts.dry) { out.push({ id, changed: true, block }); continue }
       // Vic 12-30: re-read right before the write; if anyone changed the text outside our envelope since, skip it.
