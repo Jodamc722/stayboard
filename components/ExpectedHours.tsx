@@ -36,7 +36,7 @@ export function ExpectedHours() {
       <header className="mb-4">
         <p className="text-[11px] uppercase tracking-[0.18em] text-muted font-semibold">Scheduler</p>
         <h1 className="text-2xl font-bold text-ink mt-1 tracking-tight">Expected hours · {mkLabel(market)} · {dayLabel(date)}</h1>
-        <p className="text-[13px] text-muted mt-1">Each cleaner&apos;s day from the unit times in Eric&apos;s KPI scorecard, with {pct}% added back for driving and breaks, rounded to 15 minutes. Departure cleans only; a shared clean is split evenly.{d && d.rate ? ` Dollars are estimates at $${d.rate.toFixed(2)} an hour.` : d ? ' No pay rate is set for this market yet, so no dollars.' : ''}</p>
+        <p className="text-[13px] text-muted mt-1">Each cleaner&apos;s day from the unit times in Eric&apos;s KPI scorecard, divided by {(1 - pct / 100).toFixed(2)} to undo the {pct}% the scorecard takes off. Travel is already inside Eric&apos;s times, so nothing else is added. Rounded to 15 minutes. Departure cleans only; a shared clean is split evenly.{d && d.rate ? ` Dollars are estimates at $${d.rate.toFixed(2)} an hour.` : d ? ' No pay rate is set for this market yet, so no dollars.' : ''}</p>
       </header>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <button onClick={() => go(addDays(date, -1), market)} className="h-8 rounded-lg border border-line bg-white px-2.5 text-[12.5px]">Previous day</button>

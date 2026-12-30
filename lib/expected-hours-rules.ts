@@ -4,8 +4,9 @@
 //
 // Rules (Hazel, 12-30, /mnt/project-files/housekeeping/expected-hours/):
 //  1. Source: Eric's DRR kpi-scorecard units[].budgetMinutes only. A unit with no DRR number is MISSING; no fallback.
-//  2. Eric's budget is cleaning time with the allowance (meta.budgetAllow, 0.2) TAKEN OUT for driving and breaks.
-//     Expected = budget ÷ (1 − allowance), added back once. The allowance can be overridden in a setting.
+//  2. Eric's budget is the unit's labor dollars over the rate, LESS 20% (meta.budgetAllow, 0.2). Jon 12-30: the labor
+//     dollars already include travel. Expected = budget ÷ (1 − 0.2) = ÷ 0.8, which only undoes that cut; nothing is
+//     added on top. The allowance can be overridden in a setting (none is set).
 //  3. Departure and turnover cleans only. Inspections, maintenance and supervisor tasks don't count.
 //  4. A shared clean splits evenly over the field cleaners on it. Supervisors and people who work off Breezeway
 //     are shown on it but never credited.

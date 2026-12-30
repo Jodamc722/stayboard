@@ -61,7 +61,8 @@ type BriefCfg = {
 
 // One builder for every variant, so preview / test / cron can never drift apart. The briefs behind
 // the stored variant names: Miami/Broward → Field Run, full → Ops morning, GM → GM morning.
-const build = (v: BriefVariant, lang: BriefLang = 'en') => v === 'GM' ? buildGmMorning() : v === 'full' ? buildOpsDesk() : buildFieldRun(v as 'Miami' | 'Broward', lang)
+// `hours` (preview / test only, a signed-in person): the expected-hours block shown even while ops_brief.show_expected_hours is off.
+const build = (v: BriefVariant, lang: BriefLang = 'en', hours = false) => v === 'GM' ? buildGmMorning() : v === 'full' ? buildOpsDesk() : buildFieldRun(v as 'Miami' | 'Broward', lang, { hours })
 const langFor = (cfg: BriefCfg, v: BriefVariant): BriefLang =>
   v === 'Miami' ? asLang(cfg.lang?.miami) : v === 'Broward' ? asLang(cfg.lang?.broward) : 'en'
 const langGroups = (cfg: BriefCfg, v: BriefVariant, to: string[]) => splitByLang(to, v === 'Miami' || v === 'Broward' ? langFor(cfg, v) : 'en', v === 'Miami' || v === 'Broward' ? cfg.es : [])
@@ -151,7 +152,7 @@ async function send(req: NextRequest) {
     const v = pv === 'ops' || pv === 'desk' ? 'full' : pv === 'field-miami' ? 'Miami' : pv === 'field-broward' ? 'Broward' : ALL_VARIANTS.find(x => x.toLowerCase() === pv) || 'full'
     // ?preview=gm is the GM morning, ?preview=full the Ops morning.
     // ?lang=es previews the Spanish copy without saving the setting.
-    const b = await build(v, asLang(sp.get('lang') || langFor(cfg, v)))
+    const b = await build(v, asLang(sp.get('lang') || langFor(cfg, v)), sp.get('hours') === '1')
     return new NextResponse(b.html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })
   }
 
@@ -163,7 +164,7 @@ async function send(req: NextRequest) {
     const only = String(sp.get('only') || '').toLowerCase()
     const pick = only ? ALL_VARIANTS.filter(v => v.toLowerCase() === only) : ALL_VARIANTS
     for (const v of pick) {
-      const b = await build(v, langFor(cfg, v))
+      const b = await build(v, langFor(cfg, v), sp.get('hours') === '1')
       const r = await sendGmail({ fromEmail, to: [me], subject: '[TEST] ' + b.subject, html: b.html, source: 'ops-brief' })
       out.push({ variant: v, subject: b.subject, counts: b.counts, sent: r.ok, error: r.error })
     }
