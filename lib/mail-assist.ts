@@ -17,7 +17,6 @@ import { accessTokenFor } from './gmail-send'
 import { anthropicMessages, textOf } from './anthropic-call'
 import { modelPairFor } from './ai-models'
 import { budgetBlock } from './ai-budget'
-import { getSettingFresh } from './app-settings'
 import { getGoogleReadGrant } from './google-read'
 import { gmailGet, hdr, bodyOf } from './boards'
 import { cleanSubject } from './boards-rules'
@@ -27,7 +26,7 @@ import {
 } from './gm-desk-rules'
 import { gatherFacts } from './gm-desk-facts'
 import { PRIVATE_KEY } from './gm-desk'
-import { assistGate, gateLine, fresh, deskDraftFits, cleanDraft, reSubject, TONE_PROMPT, toneAsk, forceDraftNote, summaryLines, type Draft, type Tone } from './mail-assist-rules'
+import { assistGate, gateLine, readPrivateList, draftAllowed, fresh, deskDraftFits, cleanDraft, reSubject, TONE_PROMPT, toneAsk, forceDraftNote, summaryLines, type Draft, type Tone } from './mail-assist-rules'
 import { isGmailId } from './mail-inbox-rules'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -63,7 +62,8 @@ async function context(mailbox: string, id: string): Promise<{ ok: true; c: Ctx 
   if (!isGmailId(id)) return { ok: false, why: 'Not an email id.', status: 400 }
   const grant = await getGoogleReadGrant().catch(() => null)
   if (!grant?.email || low(grant.email) !== low(mailbox)) return { ok: true, c: null, blocked: notMine.blocked }
-  const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}).catch(() => null))
+  const priv = await readPrivateList(() => supabaseAdmin().from('app_settings').select('value').eq('key', PRIVATE_KEY).limit(1))
+  if (!priv) return { ok: true, c: null, blocked: 'The private list could not be read, so no assistant read this email.' }
   const legal = await readLegalIds(() => supabaseAdmin().from('app_settings').select('value').eq('key', LEGAL_IDS_KEY).limit(1))
   if (!legal) return { ok: true, c: null, blocked: 'The legal list could not be read, so no assistant read this email.' }
   const t = await accessTokenFor(mailbox)
@@ -112,7 +112,8 @@ async function modelInput(c: Ctx): Promise<{ content: string; extra: string; all
     const ex = el.ok ? ((el.data?.threads || []) as any[]).filter(t => str(t.id) !== c.id).slice(0, 3) : []
     const ml: string[] = []
     for (const t of ex) {
-      const { data: pv } = await supabaseAdmin().from('gm_desk_items').select('id,private').eq('source_key', 'gmail:' + str(t.id)).maybeSingle()
+      const { data: pv, error: pe } = await supabaseAdmin().from('gm_desk_items').select('id,private').eq('source_key', 'gmail:' + str(t.id)).maybeSingle()
+      if (pe) continue   // can't tell if it's private: leave it out
       if ((pv as any)?.private || c.legal.has(str((pv as any)?.id))) continue
       const m = await gmailGet(c.token, '/threads/' + encodeURIComponent(str(t.id)) + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
       if (!m.ok) continue
@@ -150,7 +151,9 @@ async function write(c: Ctx, force: boolean, ask: string): Promise<AssistOut> {
     const k = await checked(content, extra, s.draft)
     if (k.ok) {
       const to = s.to.length ? s.to : replyTarget(c.froms, c.mailbox)
-      draft = { to, cc: s.cc.filter(x => !to.includes(x)), subject: reSubject(c.subject), body: s.draft }
+      // The model's addresses are kept only if they are already on the thread (cleanDraft); if none are left, reply to the sender.
+      draft = cleanDraft({ to, cc: s.cc.filter(x => !to.includes(x)), subject: reSubject(c.subject), body: s.draft }, c.contacts, reSubject(c.subject))
+      if (draft && !draft.to.length) draft = { ...draft, to: replyTarget(c.froms, c.mailbox).filter(a => c.contacts.includes(a)) }
     } else held = k.held
   } else if (force) held = 'No draft yet. ' + (s.todo || 'The assistant found nothing to answer here.')
   await writeState(c.mailbox, c.id, { summary, summary_for_message_id: c.newestId, ...(draft || force ? { draft, draft_for_message_id: c.newestId, draft_source: draft ? 'model' : null } : { draft: null, draft_for_message_id: c.newestId, draft_source: null }) })
@@ -167,13 +170,13 @@ export async function assistOpen(mailbox: string, id: string): Promise<AssistOut
   if (!st.ok) return { ok: true, summary: '', draft: null, held: '', source: 'none', blocked: 'Agent help needs one setup step on the server (migration 262).', notReady: true }
   const row = st.row
   if (row && fresh(row.summary_for_message_id, c.newestId)) {
-    const draft = row.draft && fresh(row.draft_for_message_id, c.newestId) ? cleanDraft(row.draft, [...c.contacts, ...addressesIn(row.draft?.to), ...addressesIn(row.draft?.cc)], reSubject(c.subject)) : null
+    const draft = row.draft && fresh(row.draft_for_message_id, c.newestId) ? cleanDraft(row.draft, draftAllowed(c.contacts, row.draft, row.draft_source), reSubject(c.subject)) : null
     return { ok: true, summary: str(row.summary), draft, held: '', source: draft ? ((row.draft_source as any) || 'model') : 'none', blocked: '' }
   }
   // An edit Jon saved for an older message stays his, marked stale: the page offers a fresh draft beside it.
-  const jonStale = row?.draft_source === 'jon' && row.draft ? cleanDraft(row.draft, [...c.contacts, ...addressesIn(row.draft?.to), ...addressesIn(row.draft?.cc)], reSubject(c.subject)) : null
+  const jonStale = row?.draft_source === 'jon' && row.draft ? cleanDraft(row.draft, draftAllowed(c.contacts, row.draft, 'jon'), reSubject(c.subject)) : null
   if (c.desk && deskDraftFits(c.desk, c.newestAt)) {
-    const draft = cleanDraft(c.desk.draft, [...c.contacts, ...addressesIn(c.desk.draft?.to), ...addressesIn(c.desk.draft?.cc)], reSubject(c.subject))
+    const draft = cleanDraft(c.desk.draft, c.contacts, reSubject(c.subject))
     const summary = summaryLines(c.desk.what, c.desk.todo)
     if (draft && !BLANK_RE.test(draft.body)) {
       await writeState(mailbox, id, { summary, summary_for_message_id: c.newestId, draft, draft_for_message_id: c.newestId, draft_source: 'desk' })
@@ -195,7 +198,7 @@ export async function assistDo(mailbox: string, id: string, act: 'redraft' | 'dr
   if (!st.ok) return { ok: false, why: 'Agent help needs one setup step on the server (migration 262).', status: 503 }
   if (act === 'redraft' || act === 'draft') return write(c, act === 'draft', str(x0.ask))
   // Shorter, Warmer and Save start from the draft on the page (Jon may have edited it); addresses stay on the thread.
-  const base = cleanDraft(x0.body, [...c.contacts, ...addressesIn(st.row?.draft?.to), ...addressesIn(st.row?.draft?.cc)], reSubject(c.subject))
+  const base = cleanDraft(x0.body, draftAllowed(c.contacts, st.row?.draft, st.row?.draft_source), reSubject(c.subject))
   if (!base) return { ok: false, why: 'There is no draft to change yet. Tap "Draft it for me".', status: 400 }
   if (act === 'save') {
     await writeState(mailbox, id, { draft: base, draft_for_message_id: c.newestId, draft_source: 'jon' })

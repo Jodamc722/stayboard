@@ -6,7 +6,7 @@
 //   - whether an assistant may read it at all (private, legal, codes and machine mail stay out);
 //   - whether a stored summary or draft still fits the newest message;
 //   - the tone prompts for Shorter and Warmer.
-import { addressesIn, isCodeMail, isLegalMail, isMachineMail, isPrivateMail, maskSecrets, type PrivateList } from './gm-desk-rules'
+import { addressesIn, cleanPrivateList, isCodeMail, isLegalMail, isMachineMail, isPrivateMail, maskSecrets, type PrivateList } from './gm-desk-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const low = (v: unknown) => str(v).trim().toLowerCase()
@@ -141,4 +141,23 @@ export function forceDraftNote(ask: string): string {
 /** The panel's two summary lines from the sorter's answer. */
 export function summaryLines(what: string, todo: string): string {
   return [str(what).trim(), str(todo).trim()].filter(Boolean).join('\n').slice(0, 600)
+}
+
+/** The private list, read so that a failed read is a refusal (Vic, PR 672): an error, a non-array answer or a
+ *  value that won't parse returns null, and the caller blocks the assistant. No row = the built-in list only. */
+export async function readPrivateList(read: () => PromiseLike<{ data: any; error: any }>): Promise<PrivateList | null> {
+  try {
+    const { data, error } = await read()
+    if (error || !Array.isArray(data)) return null
+    if (!data[0]) return cleanPrivateList({})
+    const raw = data[0].value
+    const v = typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : {}) : raw
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    return cleanPrivateList(v)
+  } catch { return null }
+}
+
+/** Addresses a stored draft may keep: the thread's own people, plus Jon's own additions only on a draft he saved. */
+export function draftAllowed(contacts: string[], draft: any, source: string | null | undefined): string[] {
+  return source === 'jon' ? [...contacts, ...addressesIn(draft?.to), ...addressesIn(draft?.cc)] : [...contacts]
 }
