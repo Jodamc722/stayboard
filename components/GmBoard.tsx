@@ -329,6 +329,7 @@ function Row({ it, n, ...rp }: RowProps & { it: BoardItem; n?: number }) {
             <button type="button" className="gd-text" aria-expanded={changing} onClick={() => setChanging(x => !x)}>Details</button>
           </div>
         </div>
+        {it.rankReason ? <p className="gb-eve"><b>Why it is here:</b> {it.rankReason}</p> : null}
         {changing ? <div className="gb-meta">
           <div className="gb-chips" role="group" aria-label="Due date">
             <span>Due</span>
