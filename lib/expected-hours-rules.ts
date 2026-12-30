@@ -84,6 +84,29 @@ export type EhDay = {
   /** Every departure clean has a field cleaner. */
   complete: boolean
   total: { cleans: number; cleanMin: number; expectedMin: number }
+  /** Extra departure cleans on a unit that already has one that day (left out of every count; Bree 12-30). */
+  dups: { id: string; unit: string; listingId: string; keptId: string }[]
+}
+
+/** One departure clean per unit per day (Bree 12-30, Rustic 5: two live cleans for one booking after an extension).
+ *  Keeps the one with someone on it, then the finished one, then the older task id; the rest are returned as extras. */
+export function dedupeDepartures(cards: EhCard[]): { keep: EhCard[]; dups: { id: string; unit: string; listingId: string; keptId: string }[] } {
+  const rank = (c: EhCard) => [c.assignees.some(a => String(a || '').trim()) ? 0 : 1, c.done ? 0 : 1, Number(c.id) || Infinity]
+  const best = new Map<string, EhCard>()
+  for (const c of cards) {
+    if (c.kind !== 'departures' || !c.listingId) continue
+    const b = best.get(c.listingId)
+    if (!b) { best.set(c.listingId, c); continue }
+    const x = rank(c), y = rank(b), i = x.findIndex((v, k) => v !== y[k])
+    if (i >= 0 && x[i] < y[i]) best.set(c.listingId, c)
+  }
+  const keep: EhCard[] = [], dups: { id: string; unit: string; listingId: string; keptId: string }[] = []
+  for (const c of cards) {
+    const b = c.kind === 'departures' && c.listingId ? best.get(c.listingId) : undefined
+    if (b && b !== c) dups.push({ id: c.id, unit: c.unit, listingId: c.listingId as string, keptId: b.id })
+    else keep.push(c)
+  }
+  return { keep, dups }
 }
 
 /**
@@ -95,7 +118,9 @@ export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null,
   const un: EhClean[] = []
   const missing: { id: string; unit: string }[] = []
   let total = 0, n = 0
-  for (const c of cards) {
+  const { keep, dups } = dedupeDepartures(cards)
+  const dupOf = new Set(dups.map(d => d.keptId))
+  for (const c of keep) {
     if (c.kind !== 'departures') continue
     n++
     const min = unitMin(c.listingId, c.unit)
@@ -104,9 +129,9 @@ export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null,
     const field = c.assignees.map(a => String(a || '').trim()).filter(a => a && !notField(a) && !seen.has(a) && (seen.add(a), true))
     if (min != null) total += min
     // Hazel 12-30: a clean held only by a supervisor reads "on supervisor (name)", not open; one unit with two
-    // departure cleans on the day is flagged as a possible duplicate (both still count until someone removes one).
+    // departure cleans on the day is counted once and flagged as a possible duplicate (Bree 12-30), so someone deletes the extra.
     const held = c.assignees.map(a => String(a || '').trim()).filter(Boolean)[0]
-    const dup = !!c.listingId && cards.filter(x => x.kind === 'departures' && x.listingId === c.listingId).length > 1
+    const dup = dupOf.has(c.id)
     if (!field.length) { un.push({ id: c.id, unit: c.unit, min, share: 1, done: c.done, ...(held ? { held } : {}), ...(dup ? { dup } : {}) }); continue }
     for (const p of field) {
       const r = by.get(p) || { name: p, cleans: [], cleanMin: 0, expectedMin: 0 }
@@ -123,6 +148,7 @@ export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null,
     allow, people, missing, complete: un.length === 0,
     unassigned: { cleans: un, cleanMin: Math.round(unMin), expectedMin: round15(withAllow(unMin, allow)) },
     total: { cleans: n, cleanMin: Math.round(total), expectedMin: round15(withAllow(total, allow)) },
+    dups,
   }
 }
 
@@ -172,11 +198,11 @@ export function unassignedMinFor(listingIds: string[], unitMin: Record<string, n
   return round15(withAllow(t, allow))
 }
 /** The brief's total line across its market days (Broward = Broward + North): expected time and credited housekeepers. */
-export function briefTotals(days: EhDay[]): { expectedMin: number; people: number } {
+export function briefTotals(days: EhDay[]): { expectedMin: number; people: number; noTime: number } {
   const names = new Set<string>()
-  let t = 0
-  for (const d of days) { t += d.total.expectedMin; for (const p of d.people) names.add(p.name.toLowerCase()) }
-  return { expectedMin: t, people: names.size }
+  let t = 0, noTime = 0
+  for (const d of days) { t += d.total.expectedMin; noTime += d.missing.length; for (const p of d.people) names.add(p.name.toLowerCase()) }
+  return { expectedMin: t, people: names.size, noTime }
 }
 /** Which expected-hours markets a Field Run covers. */
 export const briefMarkets = (market: string): string[] => (market === 'Broward' ? ['Broward', 'North'] : [market])

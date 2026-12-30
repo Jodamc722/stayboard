@@ -299,7 +299,13 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   const ehOn = await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
   const eh = ehOn ? await briefHours(today, market).catch(() => null) : null
   const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
-  const ehRow = (c: Clean) => { if (!eh) return ''; const m = rowMinFor(str(c.lid), c.assignee.split(','), eh.all.unitMin, eh.all.allow, ehNot); return m == null ? '' : ` <span style="${T.muted};font-size:11.5px">· ${hm(m)}</span>` }
+  const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
+  const ehRow = (c: Clean) => {
+    if (!eh) return ''
+    const m = rowMinFor(str(c.lid), c.assignee.split(','), eh.all.unitMin, eh.all.allow, ehNot)
+    // Bree 12-30: a unit with no DRR time says so; a second live departure clean on the unit is counted once and named.
+    return ` <span style="${T.muted};font-size:11.5px">· ${m == null ? pick('no time set', 'sin tiempo asignado') : hm(m)}${ehDup.has(str(c.lid)) ? ' · ' + pick('duplicate task', 'tarea duplicada') : ''}</span>`
+  }
   const stateOf = (c: Clean) => c.state === 'done' ? pill(t('done'), 'green') : c.state === 'running' ? pill(t('in progress'), 'amber') : `<span style="${T.faint}">${pick('scheduled', 'programada')}</span>`
   const ownerOf = (c: Clean) => /UNASSIGNED/.test(c.assignee) ? '' : personName(first(c.lead || c.assignee.split(',')[0].trim()))
   const othersOn = (c: Clean, me: string) => c.assignee.split(',').map(x => x.trim()).filter(x => x && !/UNASSIGNED/.test(x) && !nameMatches(x, me)).map(personName)
@@ -339,7 +345,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     : ''
   const personRows = personOrder.map(n => personHead(n, cleansByPerson[n]) + cleansByPerson[n].slice().sort(runOrder).map((c, i) => cleanRow(c, i + 1, n)).join('')).join('')
   const th = (x: string, right = false) => `<th style="padding:4px 6px 4px 0;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6D7480;text-align:${right ? 'right' : 'left'}">${x}</th>`
-  const ehTotal = eh && eh.totals.expectedMin > 0 ? `<p style="margin:4px 0 6px;font-size:12.5px;color:#0A175F"><b>${pick('Total hours allocated', 'Horas asignadas')}: ${hm(eh.totals.expectedMin)}</b> · ${eh.totals.people} ${eh.totals.people === 1 ? pick('housekeeper', 'persona de limpieza') : pick('housekeepers', 'personas de limpieza')}</p>` : ''
+  const ehTotal = eh && (eh.totals.expectedMin > 0 || eh.totals.noTime > 0) ? `<p style="margin:4px 0 6px;font-size:12.5px;color:#0A175F"><b>${pick('Total hours allocated', 'Horas asignadas')}: ${hm(eh.totals.expectedMin)}</b>${eh.totals.noTime ? ` + ${eh.totals.noTime} ${eh.totals.noTime === 1 ? pick('clean with no time', 'limpieza sin tiempo') : pick('cleans with no time', 'limpiezas sin tiempo')}` : ''} · ${eh.totals.people === 0 ? pick('nobody assigned yet', 'nadie asignado aún') : `${eh.totals.people} ${eh.totals.people === 1 ? pick('housekeeper', 'persona de limpieza') : pick('housekeepers', 'personas de limpieza')}`}</p>` : ''
   const cleansTable = cleans.length
     ? ehTotal + `<table width="100%" cellspacing="0" cellpadding="0"><tr>${th('#')}${th(pick('Unit', 'Unidad'))}${th(pick('Guest lands', 'Llega'))}${th(pick('Status', 'Estado'), true)}</tr>${unassignedRows}${confirmRows}${personRows}</table>`
     : `<p style="margin:6px 0 0;font-size:13px;color:#6D7480">${t('Nothing on the board today.')}</p>`
