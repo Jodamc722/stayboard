@@ -1455,6 +1455,8 @@ async function pushBlocks() {
             {mks.map(m => <div key={m} className="tabular-nums" style={{ color: '#0A175F' }}><span className="font-semibold">{m}</span> · {staffLines.markets[m].en}</div>)}
           </div>
           <ExpectedTimeButton date={boardDate} />
+          {/* CLEAN ORDER (Jon 12-30): off by default; a supervisor can number one cleaner's cleans. */}
+          <a href={'/schedule/clean-order?date=' + boardDate + '&market=' + (mks.length === 1 ? mks[0] : 'Miami')} className="text-[12px] font-semibold underline" style={{ color: '#0A175F' }}>Clean order</a>
         </div> : null
       })()}
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-700 flex items-center gap-2"><AlertTriangle size={14} className="shrink-0" /> <span className="min-w-0">{error}</span></div>}
