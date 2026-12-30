@@ -192,6 +192,9 @@ export async function getAccess(): Promise<Access> {
   }
 }
 
+/** The owner's primary login, for server jobs that read his own board with no session (GM desk To-do, Eve's order). */
+export const ownerEmail = (): string => SUPERADMIN
+
 export function isSuperadmin(email: string | null | undefined): boolean {
   return SUPERADMINS.includes(String(email || '').toLowerCase().trim())
 }

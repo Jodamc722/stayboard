@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { GmDesk, Completed, Style, SimpleStyle } from '@/components/GmDesk'
 import { SECTIONS, AREAS, OWNER_NOTE, OLD_DAYS, dueChoices, filterBoard, etDay, plusDays, draftBlanks, fillBlanks, type Act } from '@/lib/gm-board-rules'
-import { TODO_SECTIONS, REPEATS, subtaskLine, type TodoItem, type TodoSection, type Subtask } from '@/lib/gm-todo-rules'
+import { TODO_SECTIONS, REPEATS, subtaskLine, eveTop, type TodoItem, type TodoSection, type Subtask } from '@/lib/gm-todo-rules'
 import { readLine } from '@/lib/gm-desk-rules'
 
 type Agent = { key: string; name: string; role: string }
@@ -49,6 +49,8 @@ export function GmBoard() {
   const [notReady, setNotReady] = useState(false)
   // Desktop: "+ Add" in a section header opens the add line in that section (Mia 12-30). Phone: one add line at the end.
   const [adding, setAdding] = useState<TodoSection | null>(null)
+  const [eve, setEve] = useState<{ at: string; picked: number } | null>(null)
+  const [eveBusy, setEveBusy] = useState(false)
   const [undo, setUndo] = useState<null | (() => Promise<void>)>(null)
   const say = (m: string, u: null | (() => Promise<void>) = null) => { setToast(m); setUndo(() => u); setTimeout(() => setToast(t => { if (t === m) { setUndo(null); return null } return t }), u ? 9000 : 6000) }
 
@@ -57,17 +59,27 @@ export function GmBoard() {
       const r = await fetch('/api/gm/todo', { cache: 'no-store' })
       const j = await r.json().catch(() => ({}))
       if (!r.ok || !j?.ok) { setErr(j?.error || j?.message || 'The board could not be read just now.'); return }
-      setErr(null); setNotReady(!!j.notReady); setItems(j.items || []); setStrip(j.strip || { forYou: 0, archived: 0, worth: 0 }); setAgents(j.agents || []); setLastRunAt(j.state?.lastRunAt || null)
+      setErr(null); setNotReady(!!j.notReady); setEve(j.eve || null); setItems(j.items || []); setStrip(j.strip || { forYou: 0, archived: 0, worth: 0 }); setAgents(j.agents || []); setLastRunAt(j.state?.lastRunAt || null)
     } catch { setErr('The board could not be read just now.') }
   }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible' && !openKey) load() }, 60_000); return () => clearInterval(t) }, [load, openKey])
 
   const today = etDay()
-  const shown = useMemo(() => filterBoard(items || [], { owner, area }) as BoardItem[], [items, owner, area])
+  const filtered = useMemo(() => filterBoard(items || [], { owner, area }) as BoardItem[], [items, owner, area])
+  // Eve's top 5 today sit above the sections; the rest stay in their sections, in Eve's order (spec, 12-30).
+  const top = useMemo(() => eveTop(filtered), [filtered])
+  const shown = useMemo(() => { const t = new Set(top.map(x => x.key)); return filtered.filter(x => !t.has(x.key)) }, [filtered, top])
+  const askEve = async () => {
+    setEveBusy(true)
+    try {
+      const j = await todo({ action: 'rank' })
+      if (j) { say(j.skipped ? 'Eve: ' + j.skipped + '.' : `Eve ordered the list. ${j.changed || 0} rows moved. Nothing was sent.`); await load() }
+    } finally { setEveBusy(false) }
+  }
   const owners = useMemo(() => Array.from(new Map((items || []).map(i => [i.owner, i.ownerName])).entries()).sort((a, b) => (a[0] === 'jon' ? -1 : b[0] === 'jon' ? 1 : a[1].localeCompare(b[1]))), [items])
   const areas = useMemo(() => AREAS.filter(a => (items || []).some(i => i.area === a)), [items])
-  const forJon = shown.filter(i => i.section !== 'waiting' && i.section !== 'old').length
+  const forJon = filtered.filter(i => i.section !== 'waiting' && i.section !== 'old').length
   const read = readLine(lastRunAt)
   const rp = { today, openKey, setOpenKey, agents, all: items || [], run: (it: BoardItem, a: Act) => run(it, a), post: (b: Record<string, unknown>) => post(b), todo: (b: Record<string, unknown>) => todo(b), reload: load, say, notReady }
 
@@ -127,8 +139,10 @@ export function GmBoard() {
     if (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done') {
       const j = await todo({ action: 'done', key: it.key, members: membersOf(it), title: it.title, due: it.due })
       if (j) {
-        // Undo opens every member again. A repeat already made its next copy, so it has no Undo here.
-        const back = j.next ? null : async () => { if (await post({ action: 'reopen', members: membersOf(it) })) { setToast('Brought back.'); setUndo(null); await load() } }
+        // Undo opens every member again. On a repeat, the next copy goes too (only if nobody touched it).
+        const back = j.next
+          ? async () => { if (await todo({ action: 'undo_repeat', nextKey: j.nextKey, members: membersOf(it) })) { setToast('Brought back, with its ticks. The next copy is gone.'); setUndo(null); await load() } }
+          : async () => { if (await post({ action: 'reopen', members: membersOf(it) })) { setToast('Brought back.'); setUndo(null); await load() } }
         afterClose(it, j.next ? `Done. Back ${new Date(j.next + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })}. Nothing was sent.` : 'Done. Nothing was sent.', back)
         if (j.next) load()
       }
@@ -176,7 +190,12 @@ export function GmBoard() {
           </div> : null}
           {!items ? <p className="gs-empty">Loading…</p> : null}
           {items && !shown.length ? <div className="gs-empty"><h2>Nothing here</h2><p>{owner || area ? 'Nothing matches these filters.' : 'New asks land here when they need you.'}</p></div> : null}
-          {items && shown.length ? <div className="gb-heads" aria-hidden="true"><span>Task</span><span>Owner</span><span>Due</span><span>Area</span></div> : null}
+          {items && !notReady ? <div className="gb-eveline">
+            <span>{eve ? `Eve ordered this list at ${new Date(eve.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}.` : 'Eve has not ordered this list yet.'} You can move anything; she won't move it back.</span>
+            <button type="button" className="gd-text" disabled={eveBusy} onClick={askEve}>{eveBusy ? 'Eve is ordering…' : 'Ask Eve to order it now'}</button>
+          </div> : null}
+          {items && filtered.length ? <div className="gb-heads" aria-hidden="true"><span>Task</span><span>{filtered.some(i => i.owner !== 'jon' || i.section === 'waiting') ? 'Owner' : ''}</span><span>Due</span><span>Area</span></div> : null}
+          {top.length ? <section><h3>Eve's top {top.length} today <span>{top.length}</span></h3><div className="gb-list">{top.map((it, i) => <Row key={it.key} it={it} {...rp} n={i + 1} />)}</div></section> : null}
           {items && !owner && !area && !shown.length ? null : SECTIONS.map(s => {
             const list = shown.filter(i => i.section === s.id)
             if (!list.length && (owner || area)) return null
@@ -204,9 +223,12 @@ export function GmBoard() {
                 {oldOpen ? rows(list, false) : null}
               </section>
             )
+            // An empty section is hidden (Mia 12-30): a bare red "Urgent 0" reads as an alarm with nothing behind it.
+            // Adding stays reachable from the add line at the end of the list.
+            if (!list.length && !add) return null
             return (
               <section key={s.id}>
-                <h3 className={s.id === 'urgent' ? 'gb-red' : ''}>{s.name} <span>{plus}{list.length}</span></h3>
+                <h3 className={s.id === 'urgent' && list.length ? 'gb-red' : ''}>{s.name} <span>{plus}{list.length}</span></h3>
                 {rows(list)}
               </section>
             )
@@ -224,7 +246,7 @@ type RowProps = {
   run: (it: BoardItem, a: Act) => Promise<void>; post: (b: Record<string, unknown>) => Promise<boolean>; todo: (b: Record<string, unknown>) => Promise<any>
   reload: () => Promise<void>; say: (m: string) => void; notReady: boolean
 }
-function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
+function Row({ it, n, ...rp }: RowProps & { it: BoardItem; n?: number }) {
   const { today, openKey, setOpenKey, agents, all, run, post, todo, reload, say, notReady } = rp
   const on = openKey === it.key
   const onOpen = () => setOpenKey(on ? null : it.key)
@@ -240,7 +262,9 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
   const left = blanks.filter(b => !(answers[b] || '').trim()).length
   const red = it.section === 'urgent' || it.overdue
   const subs = subtaskLine(it.subtasks || [])
-  const sub = (it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.area} · ${it.ownerName}`) + (subs ? ` · ${subs} done` : '') + (it.repeat ? ' · Repeats' : '')
+  // Phone meta line: the owner only when it is not Jon (Mia 12-30); in Eve's top list, no checklist or repeat words.
+  const own = it.owner === 'jon' ? '' : ` · ${it.ownerName}`
+  const sub = (it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.area}${own}`) + (!n && subs ? ` · ${subs} done` : '') + (!n && it.repeat ? ' · Repeats' : '')
   const members = [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
   const act = picked || it.main
   // The round check: the row's own Done, in one tap (desk, card or agent ask).
@@ -263,9 +287,9 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
       <div className="gb-line">
         {doneAct ? <button type="button" className="gb-check" disabled={busy} aria-label={'Mark done: ' + it.title} title="Mark done. Nothing is sent." onClick={() => go(doneAct)} /> : <span className="gb-check gb-nocheck" aria-hidden="true" />}
         <button type="button" className="gb-row" aria-expanded={on} onClick={onOpen}>
-          <span className="gb-t">{it.title}<small className="gb-sub-m">{sub}</small>{subs || it.repeat || it.rankReason ? <small className="gb-sub-d">{[it.rankReason, subs ? subs + ' done' : '', it.repeat ? 'Repeats' : ''].filter(Boolean).join(' · ')}</small> : null}</span>
-          <span className="gb-c gb-cown">{it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.ownerName}</span>
-          <em className={red && it.section === 'urgent' ? 'gb-red' : it.overdue ? 'gb-late' : ''}>{dueLabel(it, today)}</em>
+          <span className="gb-t">{n ? <b className="gb-n">{n}.</b> : null}{it.title}{it.rankReason ? <small className="gb-sub-m gb-why">{it.rankReason}</small> : null}<small className="gb-sub-m">{sub}</small>{subs || it.repeat || it.rankReason ? <small className="gb-sub-d">{[it.rankReason, !n && subs ? subs + ' done' : '', !n && it.repeat ? 'Repeats' : ''].filter(Boolean).join(' · ')}</small> : null}</span>
+          <span className="gb-c gb-cown">{it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.owner === 'jon' ? '' : it.ownerName}</span>
+          <em className={red && it.section === 'urgent' ? 'gb-red' : it.overdue ? 'gb-late' : ''}>{n && it.due ? dayWord(it.due, today) : dueLabel(it, today)}</em>
           <span className="gb-c gb-carea">{it.area}</span>
         </button>
       </div>
@@ -484,7 +508,10 @@ function BoardStyle() {
 .gb .gb-hadd{display:none;border:0;background:none;color:var(--soft);font:inherit;font-size:14px;font-weight:500;padding:0 10px;min-height:32px;cursor:pointer;margin-right:6px;border-radius:8px}
 .gb .gb-hadd:hover,.gb .gb-hadd:focus-visible{color:var(--navy);background:#fff}
 .gb-add-m{margin-top:24px}
-@media (min-width:900px){.gb .gb-hadd{display:inline-block}.gb-add-m{display:none}}
+@media (min-width:900px){.gb .gb-hadd{display:inline-block}}
+.gb-eveline{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 14px;margin:18px 2px 0;font-size:14px;color:var(--soft)}
+.gb-n{font-weight:600;color:var(--soft);margin-right:6px}
+.gb .gb-t .gb-why{color:var(--ink)}
 .gb .gb-late{color:var(--navy)!important;font-weight:700!important}
 .gb .gb-x{border:0;background:none;color:var(--soft);font-size:20px;line-height:1;width:44px;height:44px;padding:0;cursor:pointer;border-radius:8px}
 .gb .gb-x:hover,.gb .gb-x:focus-visible{color:var(--navy);background:var(--sand)}

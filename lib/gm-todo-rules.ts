@@ -266,3 +266,80 @@ export function nextRepeat(repeat: Repeat, due: string | null, today: string): s
 export function freshSubtasks(list: Subtask[]): Subtask[] {
   return list.map(s => ({ id: newId(), t: s.t, done: false, at: null }))
 }
+
+// ── Eve orders the list (piece B; Jon 12-30: "Eve should be in charge of organizing the to-do list and what's important") ──
+// Eve reads ONLY each row's title, section and due date (Vic 12-30), never a body, and never a legal or private row.
+// She writes ONLY rank, rank_reason and ranked_at, through one guarded server op (eveApply), and never a row whose
+// order Jon set himself ('order' in set_by_jon). Every change is a version with Undo. She never closes, sends or assigns.
+
+export const EVE_TOP = 5
+export const EVE_REASON_MAX = 140
+export const EVE_MAX_ROWS = 120
+
+export const EVE_PROMPT = `You are Eve, chief of staff to Jon, who runs Stay Hospitality (vacation rentals and a hotel in Florida).
+Order Jon's open to-do rows by importance. Each input line is: key | section | due date or - | title.
+Order of importance: 1 guest safety; 2 money (payments, refunds, bills, payouts); 3 guests in a stay today; 4 due today or overdue; 5 an owner or guest waiting more than a day; 6 the rest by due date.
+Return ONLY a JSON array, most important first, of up to 40 objects: {"key": the key exactly as given, "reason": why it is at this place, one short plain sentence under 100 characters, no names of guests, no codes, no dollar amounts}.
+Leave out rows that do not matter today. Never invent a key.`
+
+export type EveRow = { key: string; section: string; due: string | null; title: string }
+export type EvePick = { key: string; rank: number; reason: string }
+
+/** The lines Eve reads: title, section and due date only. Legal and private rows are left out by the caller. */
+export function eveInput(rows: EveRow[]): string {
+  return rows.slice(0, EVE_MAX_ROWS).map(r => [r.key, r.section, r.due || '-', str(r.title).replace(/[\n|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)].join(' | ')).join('\n')
+}
+
+/** A fingerprint of what Eve would read, so the run only calls her when the list changed. */
+export function eveHash(text: string): string {
+  let h = 5381
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) | 0
+  return (h >>> 0).toString(36) + ':' + text.length
+}
+
+/**
+ * Eve's answer, cleaned: only keys she was given, each once, rank 1..n in her order, a short reason. The caller masks
+ * the reason for codes and links (maskSecrets) before it is stored.
+ */
+export function readEve(raw: unknown, allowed: Set<string>): EvePick[] {
+  let arr: any = null
+  const t = str(raw).trim()
+  try { arr = JSON.parse(t) } catch { const m = t.match(/\[[\s\S]*\]/); if (m) { try { arr = JSON.parse(m[0]) } catch { arr = null } } }
+  if (!Array.isArray(arr)) return []
+  const out: EvePick[] = [], seen = new Set<string>()
+  for (const x of arr) {
+    const key = str(x?.key).trim()
+    if (!allowed.has(key) || seen.has(key)) continue
+    seen.add(key)
+    const reason = str(x?.reason).replace(/\$\s?\d[\d,]*(\.\d+)?/g, '').replace(/\s+/g, ' ').trim().slice(0, EVE_REASON_MAX)
+    out.push({ key, rank: out.length + 1, reason })
+    if (out.length >= 40) break
+  }
+  return out
+}
+
+/**
+ * The guarded write for one row: rank, rank_reason and ranked_at only. Refused when Jon set the order himself.
+ * A row Eve left out loses its rank (it no longer matters today), unless Jon's order holds it.
+ */
+export function applyEve(meta: Meta, pick: EvePick | null, now: string): { ok: true; next: Meta; changes: MetaChange[] } | { ok: false; why: string } {
+  if (meta.set_by_jon.includes('order')) return { ok: false, why: 'Jon set the order of this row.' }
+  const rank = pick ? pick.rank : null
+  const reason = pick ? pick.reason : ''
+  if (meta.rank === rank && meta.rank_reason === reason) return { ok: false, why: 'Nothing changed.' }
+  const changes: MetaChange[] = []
+  if (meta.rank !== rank) changes.push({ field: 'rank', before: meta.rank, after: rank })
+  if (meta.rank_reason !== reason) changes.push({ field: 'rank_reason', before: meta.rank_reason, after: reason })
+  return { ok: true, next: { ...meta, rank, rank_reason: reason, ranked_at: now }, changes }
+}
+
+/** Eve's top rows for the head of the To-do: ranked, not waiting on others, best first. */
+export function eveTop<T extends { rank: number | null; section: string; kids?: unknown[] }>(rows: T[], n = EVE_TOP): T[] {
+  return rows.filter(r => r.rank != null && r.section !== 'waiting' && r.section !== 'old' && !r.kids).sort((a, b) => (a.rank as number) - (b.rank as number)).slice(0, n)
+}
+
+/** Rows Eve may read: no desk row (or desk member joined to the row) that is private or on Jon's hand-marked legal list. */
+export function eveEligible<T extends { source: string; id: string; also: { source: string; id: string }[] }>(rows: T[], priv: Set<string>, legal: Set<string>): T[] {
+  const bad = (id: string) => priv.has(id) || legal.has(id.toLowerCase())
+  return rows.filter(r => !(r.source === 'desk' && bad(r.id)) && !r.also.some(m => m.source === 'desk' && bad(m.id)))
+}
