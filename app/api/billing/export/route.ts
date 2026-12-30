@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { RULE_RATE } from '@/lib/billing-rules'
 import { billingMonth, billingRange, type BillingTask } from '@/lib/billing'
-import { getSetting, setSetting } from '@/lib/app-settings'
+import { getSetting, getSettingFresh, setSetting } from '@/lib/app-settings'
 import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H, STAY_LOGO_PNG_BASE64 } from '@/lib/brand-logo'
 import { buildBillingPdf, type PdfOwner } from '@/lib/billing-pdf'
 import { noCodes } from '@/lib/briefs/field-recap'
@@ -440,7 +440,7 @@ function ownerLines(ts: BillingTask[], chargeRate: number, credits: BillingCredi
 
 /** Every credit, stored by the Reimburse action (app/api/billing/credit). Read failures mean no credits shown, never a block. */
 async function loadCredits(): Promise<BillingCredit[]> {
-  const v = await getSetting<BillingCredit[]>(BILLING_CREDITS_KEY, []).catch(() => [] as BillingCredit[])
+  const v = await getSettingFresh<BillingCredit[]>(BILLING_CREDITS_KEY, []).catch(() => [] as BillingCredit[])
   return Array.isArray(v) ? v : []
 }
 /** Credits on this month, grouped by owner name (the same key the files use). */

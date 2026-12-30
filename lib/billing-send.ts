@@ -9,6 +9,7 @@
 
 import { cleanText } from './api-v1-text'
 import { noCodes } from './briefs/field-recap'
+import { stripContacts } from './gm-safety-rules'
 
 export type SendTask = {
   excluded: boolean
@@ -100,3 +101,6 @@ export const creditsFor = (credits: BillingCredit[], month: string, ownerId?: st
   (credits || []).filter(c => c.toMonth === month && (!ownerId || String(c.ownerId || '') === ownerId))
 /** Breezeway text that leaves by email (the accounting CSV): door codes masked, stored-text scrub applied (Vic, PR 668). */
 export const maskOut = (v: unknown) => noCodes(cleanText(String(v == null ? '' : v)) || '')
+
+/** Text that goes on an owner's statement (a credit's reason and title): codes masked, phones and emails out (Vic, PR 669). */
+export const ownerText = (v: unknown, max = 200) => stripContacts(maskOut(v)).replace(/\s+/g, ' ').trim().slice(0, max)
