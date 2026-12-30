@@ -7,7 +7,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { readBoard, doneItem, reopenItem } from './gm-board'
 import { patchItem } from './gm-desk'
 import { etDay } from './gm-board-rules'
-import { maskSecrets, LEGAL_PREFIX } from './gm-desk-rules'
+import { maskSecrets, LEGAL_PREFIX, LEGAL_IDS_KEY, readLegalIds } from './gm-desk-rules'
 import { anthropicMessages, textOf } from './anthropic-call'
 import { modelPairFor } from './ai-models'
 import { budgetBlock } from './ai-budget'
@@ -16,7 +16,7 @@ import { ownerEmail } from './access'
 import {
   applyEve, eveHash, eveInput, readEve, EVE_PROMPT, EVE_MAX_ROWS, type EveRow,
   applyJonMeta, cleanTitle, dueForSection, emptyMeta, freshSubtasks, isKey, isTodoSection, lockFields, metaFromRow, metaRow, nextRepeat, placeTodo, undoMeta,
-  type Meta, type MetaChange, type TodoItem,
+  type Meta, type MetaChange, type TodoItem, eveEligible,
 } from './gm-todo-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -179,15 +179,20 @@ async function saveEve(before: Meta, next: Meta, changes: MetaChange[]): Promise
 export async function eveRun(opts: { by: string; force?: boolean }): Promise<Res<{ skipped?: string; picked?: number; changed?: number }>> {
   const b = await readBoard(ownerEmail())
   const rows0 = b.items.filter(i => !i.kids?.length && isKey(i.key) && i.section !== 'old' && !i.title.startsWith(LEGAL_PREFIX))
-  // Private and legal desk rows are never read, ranked or mentioned (checked on the row itself, not only its title).
-  const deskIds = rows0.filter(r => r.source === 'desk').map(r => r.id)
+  // Legal rows Jon marked by hand (gm_desk_legal_ids, PR 640) keep their own titles and private:false, so the checks
+  // below would miss them: read the list first, and fail closed (no model call) if it cannot be read.
+  const legal = await readLegalIds(() => supabaseAdmin().from('app_settings').select('value').eq('key', LEGAL_IDS_KEY).limit(1))
+  if (!legal) return { ok: false, error: 'Could not read the legal list. Eve did not run.' }
+  // Private and legal desk rows are never read, ranked or mentioned (checked on the row itself, not only its title),
+  // including desk rows joined to a card or agent ask.
+  const deskIds = Array.from(new Set(rows0.flatMap(r => [...(r.source === 'desk' ? [r.id] : []), ...r.also.filter(m => m.source === 'desk').map(m => m.id)])))
   const priv = new Set<string>()
   for (let i = 0; i < deskIds.length; i += 200) {
     const { data, error } = await supabaseAdmin().from('gm_desk_items').select('id').in('id', deskIds.slice(i, i + 200)).eq('private', true)
     if (error) return { ok: false, error: 'Could not check for private rows.' }
     for (const r of (data || []) as any[]) priv.add(str(r.id))
   }
-  const rows = rows0.filter(r => !(r.source === 'desk' && priv.has(r.id)) && !r.also.some(m => m.source === 'desk' && priv.has(m.id))).slice(0, EVE_MAX_ROWS)
+  const rows = eveEligible(rows0, priv, legal).slice(0, EVE_MAX_ROWS)
   const input: EveRow[] = rows.map(r => ({ key: r.key, section: r.section, due: r.due, title: maskSecrets(r.title) }))
   const text = eveInput(input)
   const hash = eveHash(text)

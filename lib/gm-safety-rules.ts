@@ -97,9 +97,15 @@ export function cleanName(name: unknown): string {
 
 export type BzTask = { id: string; name: string; said?: string; status: string; priority?: string | null; reported?: unknown; created?: string | null; synced_at?: string | null; listing_id?: string | null; home_id?: string | number | null; department?: string | null }
 export type Stay = { listing_id: string; check_in: string; check_out: string; status: string }
-/** A short extract: the first sentence, at most 120 characters, cut on a word. */
+/** Phone numbers (7+ digits with separators) and email addresses out of a guest's words (Vic: maskSecrets keeps them). */
+export function stripContacts(text: unknown): string {
+  return str(text)
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+    .replace(/\+?\(?\d[\d\s().-]{5,}\d/g, m => (m.replace(/\D/g, '').length >= 7 ? '[phone]' : m))
+}
+/** A short extract: the first sentence, at most 120 characters, cut on a word. Phones and emails are taken out first. */
 export function extract(text: unknown, max = 120): string {
-  const t = str(text).replace(/\s+/g, ' ').trim()
+  const t = stripContacts(text).replace(/\s+/g, ' ').trim()
   const first = (t.match(/^.+?[.!?](\s|$)/) || [t])[0].trim()
   if (first.length <= max) return first.replace(/[.!?]$/, '')
   const cut = first.slice(0, max)

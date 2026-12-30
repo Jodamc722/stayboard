@@ -8,7 +8,7 @@ import { supabaseAdmin } from './supabase-admin'
 import { isLiveStay } from './stay-status'
 import { maskSecrets } from './gm-desk-rules'
 import { etDay } from './gm-board-rules'
-import { OPEN_STATUSES, REPORT_DAYS, safetyRows, safetyFeed, mirrorStale, guestSaid, type BzTask, type SafetyFeed } from './gm-safety-rules'
+import { OPEN_STATUSES, REPORT_DAYS, safetyRows, safetyFeed, mirrorStale, guestSaid, stripContacts, type BzTask, type SafetyFeed } from './gm-safety-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const TASK_COLS = 'id,name,status,reference_property_id,home_id,type_department,synced_at,created:raw->>created_at,prio:raw->type_priority,reported:raw->reported_issue,desc:raw->>description'
@@ -56,7 +56,7 @@ export async function guestSafety(): Promise<SafetyFeed> {
       today, now: now.toISOString(), live: isLiveStay,
       unitOf: t => names[str(t.listing_id)] || '',
     })
-    return safetyFeed(rows.map(r => ({ ...r, title: maskSecrets(r.title).slice(0, 140), unit: maskSecrets(r.unit).slice(0, 60) })))
+    return safetyFeed(rows.map(r => ({ ...r, title: maskSecrets(stripContacts(r.title)).slice(0, 140), unit: maskSecrets(r.unit).slice(0, 60) })))
   } catch (e: any) {
     console.error('[gm-safety] ' + str(e?.message || e).slice(0, 160))
     return { rows: [], more: 0, problem: 'read' }
