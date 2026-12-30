@@ -6,8 +6,8 @@
 //
 // HTML MAIL (Vic): sanitized in the browser with DOMPurify, then shown in a sandboxed frame that runs no script and,
 // by its own Content-Security-Policy, loads nothing remote until the person taps "Show images".
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Paperclip, Search, X, ArrowLeft, ExternalLink, RefreshCw, ImageIcon } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Loader2, Paperclip, Search, X, ArrowLeft, ExternalLink, RefreshCw, ImageIcon, Copy, Check, Sparkles } from 'lucide-react'
 import { MAIL_FOLDERS, frameCsp, displayName, type MailListItem, type MailMessage } from '@/lib/mail-inbox-rules'
 
 const NAVY = '#0A175F'
@@ -31,7 +31,8 @@ const names = (list: string) => String(list || '').split(/,(?=(?:[^"]*"[^"]*")*[
   return n || x.replace(/[<>]/g, '').trim().split('@')[0]
 }).filter(Boolean).join(', ')
 
-export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mailbox: string; note?: string; needsYou?: boolean; onReading?: (open: boolean) => void }) {
+/** `assist`: agent help in the reading pane (summary, finished reply, Shorter / Warmer / Draft it for me). GM desk only. */
+export function MailInbox({ mailbox, note, needsYou = false, assist = false, onReading }: { mailbox: string; note?: string; needsYou?: boolean; assist?: boolean; onReading?: (open: boolean) => void }) {
   const folders = useMemo(() => MAIL_FOLDERS.filter(f => needsYou || f.key !== 'needs'), [needsYou])
   const [folder, setFolder] = useState<string>(needsYou ? 'needs' : 'inbox')
   const [q, setQ] = useState(''), [typed, setTyped] = useState('')
@@ -79,6 +80,7 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
   }, [open, mailbox])
 
   const pick = (f: string) => { setFolder(f); setQ(''); setTyped(''); setOpen(null) }
+  const listed = open ? items.find(x => x.id === open) || null : null
   const label = q ? `Search: ${q}` : folder === 'needs_older' ? 'Older, still open' : folders.find(f => f.key === folder)?.label || 'Inbox'
 
   return (
@@ -110,12 +112,16 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
               : !items.length ? <p className="px-4 py-6 text-[14px] text-slate-500">{q ? 'Nothing matches that search.' : folder === 'needs' ? 'Nothing is waiting on you.' : 'Nothing here.'}</p>
               : <ul>{items.map(m => (
                 <li key={m.id}>
-                  <button onClick={() => setOpen(m.id)} aria-current={open === m.id ? 'true' : undefined} className={'w-full text-left grid grid-cols-[34px_1fr_auto] gap-x-3 px-3.5 py-3 border-b border-[#E9E1D3] ' + (open === m.id ? 'bg-[#F6F2EA]' : 'hover:bg-[#FCFAF6]')}>
+                  <button onClick={() => setOpen(m.id)} aria-current={open === m.id ? 'true' : undefined} className={'w-full text-left grid grid-cols-[34px_1fr_auto] gap-x-3 px-3.5 py-3 border-b border-[#E9E1D3] ' + (open === m.id ? 'bg-[#F6F2EA]' : 'hover:bg-[#FCFAF6]')} style={m.owner ? { boxShadow: 'inset 5px 0 0 ' + NAVY } : undefined}>
                     <span className="h-[34px] w-[34px] rounded-full bg-[#E9E1D3] grid place-items-center text-[13px] font-bold text-ink">{initials(m.from)}</span>
                     <span className="min-w-0">
                       <span className={'block truncate text-[15px] text-ink ' + (m.unread ? 'font-bold' : 'font-medium')}>{m.from || '(unknown)'}{m.count > 1 ? <span className="ml-1 text-[12px] font-normal text-slate-500">{m.count}</span> : null}</span>
                       <span className={'block truncate text-[14px] text-ink ' + (m.unread ? 'font-bold' : '')}>{m.subject}</span>
                       <span className="block truncate text-[13px] text-slate-500">{m.snippet}</span>
+                      {m.owner || m.kind ? <span className="mt-1 flex flex-wrap gap-1">
+                        {m.owner ? <span className="inline-block max-w-full truncate rounded-md px-[7px] text-[12.5px] font-semibold text-white" style={{ background: NAVY }}>{m.owner}</span> : null}
+                        {m.kind ? <span className="inline-block rounded-md bg-[#E9E1D3] px-[7px] text-[12.5px] font-semibold" style={{ color: NAVY }}>{m.kind}</span> : null}
+                      </span> : null}
                     </span>
                     <span className="flex flex-col items-end gap-1">
                       <time className={'text-[12.5px] ' + (m.unread ? 'font-bold' : 'text-slate-500')} style={m.unread ? { color: NAVY } : undefined}>{when(m.date)}</time>
@@ -143,7 +149,12 @@ export function MailInbox({ mailbox, note, needsYou = false, onReading }: { mail
                 {tLoading ? <p className="flex items-center gap-2 text-[14px] text-slate-500"><Loader2 size={15} className="animate-spin" /> Opening…</p>
                   : tErr ? <p className="rounded-xl border border-line bg-[#F6F2EA] px-3 py-3 text-[14px]">{tErr}</p>
                   : thread ? <>
+                    {listed?.owner || listed?.kind ? <div className="mb-2 flex flex-wrap gap-1">
+                      {listed?.owner ? <span className="rounded-md px-[7px] text-[13px] font-semibold text-white" style={{ background: NAVY }}>{listed.owner}</span> : null}
+                      {listed?.kind ? <span className="rounded-md bg-[#E9E1D3] px-[7px] text-[13px] font-semibold" style={{ color: NAVY }}>{listed.kind}</span> : null}
+                    </div> : null}
                     <h2 className="text-[20px] leading-snug font-semibold text-ink mb-2 break-words">{thread.subject}</h2>
+                    {assist ? <AssistPanel key={thread.id + ':' + (thread.messages[thread.messages.length - 1]?.id || '')} mailbox={mailbox} id={thread.id} /> : null}
                     {thread.messages.map((m, i) => <Message key={m.id} m={m} mailbox={mailbox} startOpen={i === thread.messages.length - 1 || m.unread} />)}
                   </> : null}
               </div>
@@ -223,4 +234,79 @@ function HtmlBody({ html }: { html: string }) {
       <iframe ref={ref} title="Email" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" srcDoc={doc} scrolling="no" className="w-full bg-white" style={{ height: h, border: 0 }} />
     </div>
   )
+}
+
+type Assist = { summary: string; draft: { to: string[]; cc: string[]; subject: string; body: string } | null; held: string; source: string; blocked: string; stale?: boolean }
+
+/** AGENT HELP (GM desk spec step 1): the summary and a finished reply for the newest message, written when the email is
+ *  opened (or reused from the GM desk), with Shorter, Warmer and "Draft it for me". Nothing sends from here yet: Copy
+ *  puts the reply on the clipboard and Open in Gmail opens the thread. Private, legal and automated mail say so instead. */
+function AssistPanel({ mailbox, id }: { mailbox: string; id: string }) {
+  const [a, setA] = useState<Assist | null>(null)
+  const [busy, setBusy] = useState<string>('open')
+  const [err, setErr] = useState('')
+  const [body, setBody] = useState(''), [dirty, setDirty] = useState(false)
+  const [ask, setAsk] = useState(''), [copied, setCopied] = useState(false)
+  const take = (j: any) => { setA(j); setBody(j?.draft?.body || ''); setDirty(false) }
+  useEffect(() => {
+    let live = true
+    setBusy('open'); setErr('')
+    fetch('/api/mail/assist?' + new URLSearchParams({ mailbox, id }).toString(), { cache: 'no-store' })
+      .then(r => r.json().then(j => ({ r, j })).catch(() => ({ r, j: null })))
+      .then(({ r, j }) => { if (!live) return; if (!r.ok || !j?.ok) setErr(j?.error || 'Agent help could not run just now.'); else take(j) })
+      .catch(() => live && setErr('Could not reach Lighthouse.'))
+      .finally(() => live && setBusy(''))
+    return () => { live = false }
+  }, [mailbox, id])
+  const act = async (what: 'redraft' | 'draft' | 'shorter' | 'warmer' | 'save') => {
+    setBusy(what); setErr('')
+    try {
+      const r = await fetch('/api/mail/assist', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mailbox, id, do: what, ask, body: a?.draft ? { ...a.draft, body } : null }) })
+      const j = await r.json().catch(() => null)
+      if (!r.ok || !j?.ok) setErr(j?.error || 'That did not work. Try again.'); else { take(j); if (what === 'draft') setAsk('') }
+    } catch { setErr('Could not reach Lighthouse.') } finally { setBusy('') }
+  }
+  const copy = async () => { try { await navigator.clipboard.writeText(body); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { setErr('Copy did not work here. Select the text and copy it.') } }
+  if (busy === 'open') return <div className="my-3 flex items-center gap-2 rounded-xl bg-[#F6F2EA] px-4 py-3 text-[14px] text-slate-600"><Loader2 size={15} className="animate-spin" /> Reading the thread and looking things up…</div>
+  if (err && !a) return <p className="my-3 rounded-xl border border-line bg-[#F6F2EA] px-4 py-3 text-[14px] text-ink">{err}</p>
+  if (!a) return null
+  if (a.blocked) return <p className="my-3 rounded-xl bg-[#F6F2EA] px-4 py-3 text-[14px] text-slate-600">{a.blocked}</p>
+  const gmail = `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${encodeURIComponent(id)}`
+  return (
+    <div className="my-3 flex flex-col gap-2">
+      {a.summary ? <div className="flex gap-3 rounded-xl bg-[#F6F2EA] px-4 py-3">
+        <span className="mt-0.5 h-7 w-7 shrink-0 rounded-full grid place-items-center text-white" style={{ background: NAVY }}><Sparkles size={14} /></span>
+        <p className="whitespace-pre-line text-[14.5px] leading-snug text-ink">{a.summary}</p>
+      </div> : null}
+      {a.draft ? <div className="rounded-2xl border border-line overflow-hidden">
+        <div className="px-3 pt-2 text-[12.5px] text-slate-500 truncate" title={'to ' + a.draft.to.join(', ') + (a.draft.cc.length ? ' · cc ' + a.draft.cc.join(', ') : '')}>
+          To {a.draft.to.join(', ') || '(no one yet)'}{a.draft.cc.length ? ' · Cc ' + a.draft.cc.join(', ') : ''}{a.source === 'desk' ? ' · from your desk' : a.source === 'jon' ? ' · your edit' : ''}
+        </div>
+        {a.stale ? <p className="px-3 pt-1 text-[13px] font-semibold" style={{ color: '#A3271F' }}>Written before their last message. Tap New draft for one that answers it.</p> : null}
+        <textarea value={body} onChange={e => { setBody(e.target.value); setDirty(true) }} aria-label="Your reply" rows={Math.min(18, Math.max(8, body.split('\n').length + 2))} className="block w-full resize-y border-0 px-3 py-2 text-[15px] leading-relaxed text-ink outline-none min-h-[150px]" />
+        <div className="flex flex-wrap gap-1.5 px-3 pb-3">
+          <ToneBtn on={() => act('shorter')} busy={busy === 'shorter'} off={!!busy}>Shorter</ToneBtn>
+          <ToneBtn on={() => act('warmer')} busy={busy === 'warmer'} off={!!busy}>Warmer</ToneBtn>
+          <ToneBtn on={() => act('redraft')} busy={busy === 'redraft'} off={!!busy}>New draft</ToneBtn>
+          {dirty ? <ToneBtn on={() => act('save')} busy={busy === 'save'} off={!!busy}>Keep my edit</ToneBtn> : null}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#E9E1D3] bg-[#F6F2EA] px-3 py-2.5">
+          <button onClick={copy} className="inline-flex items-center gap-1.5 h-10 rounded-full px-4 text-[14px] font-semibold text-white" style={{ background: NAVY }}>{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copied' : 'Copy reply'}</button>
+          <a href={gmail} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 h-10 rounded-full border border-line bg-white px-4 text-[14px] font-semibold text-ink"><ExternalLink size={14} /> Open in Gmail</a>
+          <span className="text-[12.5px] text-slate-500">Sending from here comes next.</span>
+        </div>
+      </div> : <div className="rounded-2xl border border-line px-3 py-3 flex flex-col gap-2">
+        {a.held ? <p className="text-[14px] text-slate-600">{a.held}</p> : <p className="text-[14px] text-slate-600">No reply drafted. The assistant thinks none is needed.</p>}
+        <div className="flex flex-wrap gap-2">
+          <input value={ask} onChange={e => setAsk(e.target.value)} maxLength={400} placeholder="What should it say? (optional)" aria-label="What the reply should say" className="flex-1 min-w-[200px] h-10 rounded-full border border-line px-3 text-[14px] outline-none" />
+          <button onClick={() => act('draft')} disabled={!!busy} className="inline-flex items-center gap-1.5 h-10 rounded-full px-4 text-[14px] font-semibold text-white disabled:opacity-60" style={{ background: NAVY }}>{busy === 'draft' ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />} Draft it for me</button>
+        </div>
+      </div>}
+      {err ? <p className="rounded-lg bg-[#F6F2EA] px-3 py-2 text-[13.5px] text-ink">{err}</p> : null}
+    </div>
+  )
+}
+
+function ToneBtn({ on, busy, off, children }: { on: () => void; busy: boolean; off: boolean; children: ReactNode }) {
+  return <button onClick={on} disabled={off} className="inline-flex items-center gap-1 h-9 rounded-full border border-line bg-white px-3 text-[13.5px] font-semibold text-ink disabled:opacity-60">{busy ? <Loader2 size={13} className="animate-spin" /> : null}{children}</button>
 }
