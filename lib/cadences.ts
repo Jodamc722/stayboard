@@ -374,14 +374,28 @@ const num = (v: any, fb: number, lo: number, hi: number) => {
  * ("17WEST - 517 - 2BR" is 17WEST). Whole names only: "Eden" never matches "Edenroc".
  */
 export function skipsBuilding(skip: string[] | null | undefined, names: (string | null | undefined)[]): boolean {
-  if (!Array.isArray(skip) || !skip.length) return false
+  return inBuildingList(skip, names)
+}
+
+/**
+ * Is a unit in one of these buildings? By its building, its bucket or its name: the whole value or the part
+ * before its first dash ("17WEST - 517"), spacing and case ignored, and — for a named building of 3+ letters —
+ * that name as a whole word anywhere in the unit name (2026-12-30: Lucerne units read "101/1 Lucerne - STU"
+ * with building "101", and "Capri 109/110" has building "Capri 109", so a Capri/Lucerne program never saw them).
+ * Whole words only: "Eden" never matches "Edenroc".
+ */
+export function inBuildingList(list: string[] | null | undefined, names: (string | null | undefined)[]): boolean {
+  if (!Array.isArray(list) || !list.length) return false
   const norm = (x: any) => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-  const want = skip.map(norm).filter(Boolean)
+  const want = list.map(norm).filter(Boolean)
   if (!want.length) return false
+  const words = list.map(w => String(w || '').trim()).filter(w => (w.match(/[a-z]/gi) || []).length >= 3)
+    .map(w => new RegExp('(^|[^a-z0-9])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*') + '($|[^a-z0-9])', 'i'))
   for (const n of names) {
     if (!n) continue
     const whole = norm(n), head = norm(String(n).split(/\s+[-–—]\s+/)[0])
     if (want.some(w => w === whole || w === head)) return true
+    if (words.some(re => re.test(String(n)))) return true
   }
   return false
 }

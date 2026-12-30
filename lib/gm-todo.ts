@@ -14,7 +14,7 @@ import { budgetBlock } from './ai-budget'
 import { getSettingFresh, setSetting } from './app-settings'
 import { ownerEmail } from './access'
 import {
-  applyEve, eveHash, eveInput, readEve, EVE_PROMPT, EVE_MAX_ROWS, type EveRow,
+  applyEve, eveHash, eveInput, eveOrder, readEve, EVE_PROMPT, EVE_RULES, EVE_MAX_ROWS, type EveRow,
   applyJonMeta, cleanTitle, dueForSection, emptyMeta, freshSubtasks, isKey, isTodoSection, lockFields, metaFromRow, metaRow, nextRepeat, placeTodo, undoMeta,
   type Meta, type MetaChange, type TodoItem, eveEligible,
 } from './gm-todo-rules'
@@ -195,7 +195,7 @@ export async function eveRun(opts: { by: string; force?: boolean }): Promise<Res
   const rows = eveEligible(rows0, priv, legal).slice(0, EVE_MAX_ROWS)
   const input: EveRow[] = rows.map(r => ({ key: r.key, section: r.section, due: r.due, title: maskSecrets(r.title) }))
   const text = eveInput(input)
-  const hash = eveHash(text)
+  const hash = eveHash(EVE_RULES + '\n' + text)
   const last = await getSettingFresh<any>(EVE_KEY, {})
   const lastAt = Date.parse(str(last?.at))
   if (!opts.force) {
@@ -209,7 +209,7 @@ export async function eveRun(opts: { by: string; force?: boolean }): Promise<Res
   const { model, fallback } = await modelPairFor('gm-desk-sort')
   const r = await anthropicMessages(key, { model, max_tokens: 3000, system: EVE_PROMPT, messages: [{ role: 'user', content: 'Today: ' + etDay() + '\n' + text }] }, fallback, 'gm-desk-sort')
   if (!r.ok) return { ok: false, error: 'Eve could not be reached just now.' }
-  const picks = readEve(textOf(r.data), new Set(rows.map(x => x.key))).map(p => ({ ...p, reason: maskSecrets(p.reason) }))
+  const picks = eveOrder(readEve(textOf(r.data), new Set(rows.map(x => x.key))), input, etDay()).map(p => ({ ...p, reason: maskSecrets(p.reason) }))
   if (!picks.length) return { ok: false, error: 'Eve gave no usable order.' }
   const byKey = new Map(picks.map(p => [p.key, p]))
   const metas = await metasFor(rows.map(x => x.key))
