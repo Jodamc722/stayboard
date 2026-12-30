@@ -190,7 +190,7 @@ export function UpkeepProgramEdit({ cadenceKey, onClose, onSaved }: { cadenceKey
           {/* NOT OURS HERE (Jon, 2026-12-08: "17west ac filters are done by a vendor, not something we do").
               A building named here never has this job come due, suggested or booked for our team. */}
           <div className="pt-1 space-y-1.5">
-            <div className="text-[12px] text-ink font-semibold inline-flex items-center gap-1" title="For a building where a vendor or the building itself does this job"><Building2 size={13} /> Not ours at</div>
+            <div className="text-[12px] text-ink font-semibold inline-flex items-center gap-1" title="For a building where a vendor or the building itself does this job. A unit counts as in the building when its building or its name says so, so any unit with this building's name as a word in its name is left out too."><Building2 size={13} /> Not ours at</div>
             <PlaceSearch options={options ? { ...options, units: [] } : options} placeholder="A building where a vendor or the building does this: type 17WEST…"
               taken={new Set(skipB.map(b => 'building:' + b.toLowerCase()))}
               onPick={h => { if (h.kind === 'building') set({ skipBuildings: skipB.concat([h.ref]) }) }} />

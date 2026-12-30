@@ -24,7 +24,7 @@ import { pageRows } from './db-page'
 import { marketOf, buildingOf } from './segments'
 import { vendorRegex } from './ops-presets'
 import { getOpsPresets } from './app-settings'
-import { CADENCE_KEY, resolveCadences, cadenceRe, skipsBuilding, daysBetween, matchOrder as cadenceMatchOrder, type CadenceDef } from './cadences'
+import { CADENCE_KEY, resolveCadences, cadenceRe, skipsBuilding, inBuildingList, daysBetween, matchOrder as cadenceMatchOrder, type CadenceDef } from './cadences'
 import { getSetting, setSetting } from './app-settings'
 import { isTaskDone, isTaskGone } from './task-categories'
 import { linkedSets } from './linked-units'
@@ -389,7 +389,7 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
       const scopeB = c.scopeBuildings || [], scopeU = c.scopeUnits || []
       if (scopeB.length || scopeU.length) {
         const norm = (x: string) => String(x || '').trim().toLowerCase()
-        const inScope = scopeB.some(b => norm(b) === m.bucket || norm(b) === norm(m.building || ''))
+        const inScope = inBuildingList(scopeB, [m.bucket, m.building, m.name])
           || scopeU.some(u => u === lid || norm(u) === norm(m.name))
         if (!inScope) continue
       }

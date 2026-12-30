@@ -12,7 +12,6 @@
 // Server-only.
 import 'server-only'
 import crypto from 'crypto'
-import type { NextRequest } from 'next/server'
 import type { OORecord, OOAuth } from './owner-onboard'
 import { gmOf } from './owner-onboard'
 import type { RemindKind } from './owner-onboard-remind'
@@ -47,8 +46,10 @@ const same = (a: string, b: string) => a.length === b.length && crypto.timingSaf
 
 /** Does this link need a sign-in at all? Only once an owner on it has an email or a password. */
 export const isProtected = (r: OORecord) => accounts(r).some(a => !!(a.auth?.pass || a.email))
+/** A request, or a server page's cookies() (app/join/[code]/report). */
+type HasCookies = { cookies: { get(name: string): { value: string } | undefined } }
 /** Which owner is signed in on this browser ('p' = the first), or null. An unprotected link is the first owner's. */
-export function whoSignedIn(req: NextRequest, r: OORecord): string | null {
+export function whoSignedIn(req: HasCookies, r: OORecord): string | null {
   if (!isProtected(r)) return 'p'
   const c = req.cookies.get(cookieName(r.code))?.value || ''
   if (!c) return null
@@ -57,7 +58,7 @@ export function whoSignedIn(req: NextRequest, r: OORecord): string | null {
   const id = c.slice(0, dot)
   return account(r, id) && same(c.slice(dot + 1), sig(r, id)) ? id : null
 }
-export const signedIn = (req: NextRequest, r: OORecord): boolean => whoSignedIn(req, r) !== null
+export const signedIn = (req: HasCookies, r: OORecord): boolean => whoSignedIn(req, r) !== null
 export function sessionCookie(r: OORecord, id = 'p') {
   return { name: cookieName(r.code), value: id + '.' + sig(r, id), httpOnly: true, secure: true, sameSite: 'lax' as const, path: '/', maxAge: 60 * 60 * 24 * 60 }
 }

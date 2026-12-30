@@ -7,17 +7,19 @@
 //         SpreadsheetML output, which Excel opened reluctantly and rendered poorly.
 //   zip — one standalone .xlsx per owner, named "<Owner> - Billable Labor - <Month>.xlsx",
 //         for dropping straight into each owner's statement. $0 owners are skipped.
-// done=1 → completed work only (matches the board default). reviewed=1 → only lines that are
-// GM-approved (review_state = 'gm_approved'; the close-out set).
+// done=1 → completed work only (matches the board default). reviewed=1 → the statement set (lib/billing-send
+// onStatement): every finished, billable Ready line, audited by the GM or not (Jon, 2026-12-30). The CSV says
+// which lines the GM has audited.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { RULE_RATE } from '@/lib/billing-rules'
 import { billingMonth, billingRange, type BillingTask } from '@/lib/billing'
-import { getSetting, setSetting } from '@/lib/app-settings'
+import { getSetting, getSettingFresh, setSetting } from '@/lib/app-settings'
 import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H, STAY_LOGO_PNG_BASE64 } from '@/lib/brand-logo'
 import { buildBillingPdf, type PdfOwner } from '@/lib/billing-pdf'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
+import { onStatement, auditedLabel, statementCounts, maskOut, creditsFor, BILLING_CREDITS_KEY, type BillingCredit } from '@/lib/billing-send'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -92,12 +94,18 @@ function linesOf(t: BillingTask): Line[] {
   return out
 }
 
-function toCsv(tasks: BillingTask[]): string {
-  const head = ['Billing owner', 'Unit', 'Building', 'Date', 'Task', 'Department', 'Line type', 'Description', 'Hours', 'Rate', 'Amount', 'Assignee', 'Status', 'Excluded', 'Note']
+/** emailed = the copy attached to the accounting email: task text masked (codes can sit in Breezeway names),
+ *  notes left out (Vic, PR 668). The admin download keeps every column as it was. */
+function toCsv(tasks: BillingTask[], emailed = false): string {
+  const head = ['Billing owner', 'Unit', 'Building', 'Date', 'Task', 'Department', 'Line type', 'Description', 'Hours', 'Rate', 'Amount', 'Assignee', 'Status', 'Excluded', 'Audited by GM']
+  if (!emailed) head.push('Note')
   const rows: string[] = [head.join(',')]
+  const m = (v: string) => emailed ? maskOut(v) : v
   for (const t of tasks) {
     for (const l of linesOf(t)) {
-      rows.push([l.owner, l.unit, l.building, l.date, l.task, l.dept, l.kind, l.description, l.hours, l.rate, money(t.excluded ? 0 : l.amount), l.assignee, l.status, l.excluded ? 'yes' : '', l.note].map(esc).join(','))
+      const r = [l.owner, l.unit, l.building, l.date, m(l.task), l.dept, l.kind, m(l.description), l.hours, l.rate, money(t.excluded ? 0 : l.amount), l.assignee, l.status, l.excluded ? 'yes' : '', auditedLabel(t)]
+      if (!emailed) r.push(l.note)
+      rows.push(r.map(esc).join(','))
     }
   }
   return rows.join('\n')
@@ -387,7 +395,7 @@ function letterhead(rows: XCell[][], merges: string[], heights: Record<number, n
 
 /** One owner's billable lines, in statement order, and their total. Shared by the Excel sheet and the PDF. */
 type OwnerLine = { cells: (string | number)[]; url: string }
-function ownerLines(ts: BillingTask[], chargeRate: number): { out: OwnerLine[]; total: number } {
+function ownerLines(ts: BillingTask[], chargeRate: number, credits: BillingCredit[] = []): { out: OwnerLine[]; total: number } {
   const billable = ts.filter(t => t.billedAmount > 0)
     .sort((a, b) => (a.unit + (a.scheduledDate || '')).localeCompare(b.unit + (b.scheduledDate || '')))
   // Every billable line, worked out first — the total has to be in the letterhead, above them.
@@ -417,12 +425,34 @@ function ownerLines(ts: BillingTask[], chargeRate: number): { out: OwnerLine[]; 
       })
     }
   }
-
+  // Credits for charges billed in an earlier month (Reimburse). A minus line, never an edit of that month.
+  const safeC = (v: any) => noCodes(cleanText(v) || '')
+  for (const c of credits) {
+    total -= c.amount
+    out.push({
+      cells: [shortDay(String(c.at || '').slice(0, 10)), c.unit, 'Credit: ' + safeC(c.title) + ' (billed ' + monthLabel(c.fromMonth) + ') — ' + safeC(c.reason),
+        'Credit', '', '', '', '', -Math.round(c.amount * 100) / 100, ''],
+      url: '',
+    })
+  }
   return { out, total }
 }
 
-function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], chargeRate: number, used: Record<string, boolean>): XSheet {
-  const { out, total } = ownerLines(ts, chargeRate)
+/** Every credit, stored by the Reimburse action (app/api/billing/credit). Read failures mean no credits shown, never a block. */
+async function loadCredits(): Promise<BillingCredit[]> {
+  const v = await getSettingFresh<BillingCredit[]>(BILLING_CREDITS_KEY, []).catch(() => [] as BillingCredit[])
+  return Array.isArray(v) ? v : []
+}
+/** Credits on this month, grouped by owner name (the same key the files use). */
+function creditsByOwner(all: BillingCredit[], month: string, ownerId?: string): Record<string, BillingCredit[]> {
+  const out: Record<string, BillingCredit[]> = {}
+  if (!/^\d{4}-\d{2}$/.test(month)) return out
+  for (const c of creditsFor(all, month, ownerId)) (out[c.ownerName] = out[c.ownerName] || []).push(c)
+  return out
+}
+
+function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], chargeRate: number, used: Record<string, boolean>, credits: BillingCredit[] = []): XSheet {
+  const { out, total } = ownerLines(ts, chargeRate, credits)
   const rows: XCell[][] = []
   const links: { ref: string; url: string }[] = []
   const merges: string[] = []
@@ -447,7 +477,7 @@ function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], cha
       { v: o.cells[8], s: mon, num: true },
       { v: o.cells[9], s: link },
     ])
-    links.push({ ref: colRef(LINK_COL) + String(rows.length), url: o.url })
+    if (o.url) links.push({ ref: colRef(LINK_COL) + String(rows.length), url: o.url })
   })
   if (!out.length) rows.push([{ v: 'Nothing billable in this period.', s: 3 }])
 
@@ -461,13 +491,13 @@ function ownerSheetData(month: string, ownerName: string, ts: BillingTask[], cha
 }
 
 /** The Summary page: one row per owner, biggest bill first, and the grand totals. Shared by Excel and PDF. */
-function ownerSummary(byOwner: Record<string, BillingTask[]>) {
+function ownerSummary(byOwner: Record<string, BillingTask[]>, credits: Record<string, BillingCredit[]> = {}) {
   const body: { o: string; n: number; mins: number; billed: number; laborIn: number; laborVen: number }[] = []
   let grand = 0, grandIn = 0, grandVen = 0
   for (const o of Object.keys(byOwner)) {
     const ts = byOwner[o]
     const mins = ts.reduce((s, t) => s + (t.actualMinutes || 0), 0)
-    const billed = ts.reduce((s, t) => s + t.billedAmount, 0)
+    const billed = ts.reduce((s, t) => s + t.billedAmount, 0) - (credits[o] || []).reduce((s, c) => s + c.amount, 0)
     const laborIn = ts.reduce((s, t) => s + (!t.excluded && t.crew === 'inhouse' ? t.laborAmount : 0), 0)
     const laborVen = ts.reduce((s, t) => s + (!t.excluded && t.crew === 'vendor' ? t.laborAmount : 0), 0)
     grand += billed; grandIn += laborIn; grandVen += laborVen
@@ -478,7 +508,7 @@ function ownerSummary(byOwner: Record<string, BillingTask[]>) {
   return { body, grand, grandIn, grandVen, grandOther: grand - grandIn - grandVen }
 }
 
-function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number): XSheet[] {
+function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number, credits: Record<string, BillingCredit[]> = {}): XSheet[] {
   const live = tasks.filter(t => !t.excluded)
   const byOwner: Record<string, BillingTask[]> = {}
   for (const t of live) {
@@ -486,6 +516,7 @@ function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number)
     if (!byOwner[k]) byOwner[k] = []
     byOwner[k].push(t)
   }
+  for (const k of Object.keys(credits)) if (!byOwner[k]) byOwner[k] = []
   const ownerNames = Object.keys(byOwner).sort((a, b) => a.localeCompare(b))
   const used: Record<string, boolean> = {}
   const sheets: XSheet[] = []
@@ -494,7 +525,7 @@ function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number)
     const merges: string[] = []
     const heights: Record<number, number> = {}
     const head = ['Billing owner', 'Jobs', 'Hours', 'In-house labor', 'Vendor labor', 'Billed']
-    const { body, grand, grandIn, grandVen } = ownerSummary(byOwner)
+    const { body, grand, grandIn, grandVen } = ownerSummary(byOwner, credits)
     letterhead(rows, merges, heights, 'Billable services', monthLabel(month) + ' · ' + body.length + ' owner' + (body.length === 1 ? '' : 's'), Math.round(grand * 100) / 100, head.length)
     rows.push(head.map((h, i) => ({ v: h, s: i >= 1 ? 21 : 4 })))
     heights[rows.length] = 22
@@ -513,25 +544,26 @@ function workbookSheets(month: string, tasks: BillingTask[], chargeRate: number)
     used['Summary'] = true
     sheets.push({ name: 'Summary', widths: [36, 9, 10, 16, 16, 15], rows, merges, heights, freeze: headerRow, logo: true, printTitleRow: headerRow })
   }
-  for (const o of ownerNames) sheets.push(ownerSheetData(month, o, byOwner[o], chargeRate, used))
+  for (const o of ownerNames) sheets.push(ownerSheetData(month, o, byOwner[o], chargeRate, used, credits[o] || []))
   return sheets
 }
 
 /** PDF of the scoped lines: the owners in name order, $0 owners left out like the ZIP. */
-async function billingPdf(period: string, tasks: BillingTask[], chargeRate: number, withSummary: boolean): Promise<Buffer> {
+async function billingPdf(period: string, tasks: BillingTask[], chargeRate: number, withSummary: boolean, credits: Record<string, BillingCredit[]> = {}): Promise<Buffer> {
   const { jsPDF } = await import('jspdf')
   const byOwner: Record<string, BillingTask[]> = {}
   for (const t of tasks) { if (t.excluded) continue; (byOwner[t.ownerName] = byOwner[t.ownerName] || []).push(t) }
+  for (const k of Object.keys(credits)) if (!byOwner[k]) byOwner[k] = []
   const owners: PdfOwner[] = []
   for (const o of Object.keys(byOwner).sort((a, b) => a.localeCompare(b))) {
-    const { out, total } = ownerLines(byOwner[o], chargeRate)
-    if (total <= 0) continue
+    const { out, total } = ownerLines(byOwner[o], chargeRate, credits[o] || [])
+    if (!out.length) continue
     owners.push({ name: o, total: Math.round(total * 100) / 100, lines: out })
   }
   const kept: Record<string, BillingTask[]> = {}
   for (const o of owners) kept[o.name] = byOwner[o.name]
   const ab = buildBillingPdf(jsPDF, {
-    period, owners, summary: withSummary && owners.length > 1 ? ownerSummary(kept) : null,
+    period, owners, summary: withSummary && owners.length > 1 ? ownerSummary(kept, credits) : null,
     logoPngBase64: STAY_LOGO_PNG_BASE64, logoW: STAY_LOGO_W, logoH: STAY_LOGO_H,
   })
   return Buffer.from(ab)
@@ -557,9 +589,12 @@ export async function GET(req: NextRequest) {
     // Under the simple rules only Ready lines leave the building (Needs team and Not billed stay home).
     scoped = scoped.filter(t => !t.rule || t.rule.bucket === 'ready')
     if (doneOnly) scoped = scoped.filter(t => /complet|close|approv|finish/.test(t.status) || t.finishedAt || t.overrideAmount != null)
+    // Credits (Reimburse) land on a calendar month; a custom window shows none.
+    const credits = xCustom ? {} : creditsByOwner(await loadCredits(), month, ownerId || undefined)
     if (sp.get('reviewed') === '1') {
-      // The close-out set: only lines that passed ops review AND GM sign-off (billing_adjustments.review_state).
-      scoped = scoped.filter(t => t.reviewState === 'gm_approved')
+      // The statement set (Jon, 2026-12-30): every finished billable line, audited or not. The GM's sign-off
+      // only records the audit; a wrong charge is credited back later, never held.
+      scoped = scoped.filter(onStatement)
     }
 
     if (format === 'zip') {
@@ -574,6 +609,7 @@ export async function GET(req: NextRequest) {
         if (!byOwner[k]) byOwner[k] = []
         byOwner[k].push(t)
       }
+      for (const k of Object.keys(credits)) if (!byOwner[k]) byOwner[k] = []
       const label = xCustom ? shortRange(xFrom, xTo) : monthLabel(month)
       const asPdf = sp.get('pdf') === '1'
       const entries: { name: string; data: Buffer }[] = []
@@ -581,14 +617,15 @@ export async function GET(req: NextRequest) {
       for (const o of Object.keys(byOwner).sort((a, b) => a.localeCompare(b))) {
         const ts = byOwner[o]
         const billed = ts.reduce((s, t) => s + t.billedAmount, 0)
-        if (billed <= 0) continue
+        const cr = credits[o] || []
+        if (billed <= 0 && !cr.length) continue
         const base = cleanName(o) + ' - Billable Labor - ' + label
         const ext = asPdf ? '.pdf' : '.xlsx'
         let name = base + ext; let i = 2
         while (usedNames[name]) { name = base + ' (' + i + ')' + ext; i++ }
         usedNames[name] = true
         const used: Record<string, boolean> = {}
-        entries.push({ name, data: asPdf ? await billingPdf(label, ts, chargeRate, false) : makeXlsx([ownerSheetData(month, o, ts, chargeRate, used)]) })
+        entries.push({ name, data: asPdf ? await billingPdf(label, ts, chargeRate, false, cr.length ? { [o]: cr } : {}) : makeXlsx([ownerSheetData(month, o, ts, chargeRate, used, cr)]) })
       }
       if (!entries.length) return NextResponse.json({ ok: false, error: 'No owners with billable amounts in this month.' }, { status: 404 })
       const zip = buildZip(entries)
@@ -604,7 +641,7 @@ export async function GET(req: NextRequest) {
       const def = await getSetting<{ rate: number }>('billing_default_rate', { rate: 40 })
       const chargeRate = Number(def?.rate) > 0 ? Number(def.rate) : 40
       const period = xCustom ? shortRange(xFrom, xTo) : monthLabel(month)
-      const body = await billingPdf(period, scoped, chargeRate, !ownerId)
+      const body = await billingPdf(period, scoped, chargeRate, !ownerId, credits)
       const ownerName = ownerId && scoped[0] ? cleanName(String(scoped[0].ownerName || '')).replace(/\s+/g, '-').slice(0, 40) : ''
       const fname = ownerName ? `billable-${ownerName}-${month || 'month'}.pdf` : `billing-${month || 'month'}.pdf`
       return new NextResponse(body as any, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${fname}"` } })
@@ -613,7 +650,7 @@ export async function GET(req: NextRequest) {
     if (format === 'xls') {
       const def = await getSetting<{ rate: number }>('billing_default_rate', { rate: 40 })
       const chargeRate = Number(def?.rate) > 0 ? Number(def.rate) : 40
-      const body = makeXlsx(workbookSheets(month, scoped, chargeRate))
+      const body = makeXlsx(workbookSheets(month, scoped, chargeRate, credits))
       const ownerName = ownerId && scoped[0] ? cleanName(String(scoped[0].ownerName || '')).replace(/\s+/g, '-').slice(0, 40) : ''
       const fname = ownerName ? `billable-${ownerName}-${month || 'month'}.xlsx` : `billing-${month || 'month'}.xlsx`
       return new NextResponse(body as any, {
@@ -638,9 +675,11 @@ export async function GET(req: NextRequest) {
 
 
 // ── SEND TO ACCOUNTING (Jon, 2026-12-09: "There should be a send button for me on Lighthouse that when
-// ready it will send to Bethany"). POST { month, check?: true }: one Excel file per owner, final-approved
-// work only, $0 owners skipped, emailed to Bethany from Jon's mailbox (so it sits in his Sent). check:true only reports what would go.
-// GM only. Lines still waiting for approval are not sent and are counted in the email.
+// ready it will send to Bethany"). POST { month, check?: true }: one Excel file per owner, $0 owners skipped,
+// emailed to Bethany from Jon's mailbox (so it sits in his Sent). check:true only reports what would go.
+// GM only. Since 2026-12-30 (Jon: "even if I don't approve it, it shows up on the billable") every finished
+// billable line goes, audited or not; a CSV of every line rides along with an "Audited by GM" column, and the
+// email says how many are not audited yet. The owner files stay as owners see them (no audit column).
 const ACCOUNTING_TO = ['bethany@stay-hospitality.com']
 const BILLING_SENT_KEY = 'billing_sent'
 
@@ -653,42 +692,51 @@ export async function POST(req: NextRequest) {
   if (!/^\d{4}-\d{2}$/.test(month)) return NextResponse.json({ ok: false, error: 'Pick a month.' }, { status: 400 })
   try {
     const { tasks } = await billingMonth(month)
-    const approved = tasks.filter(t => t.reviewState === 'gm_approved' && !t.excluded)
-    const waiting = tasks.filter(t => t.reviewState !== 'gm_approved' && !t.excluded && t.billedAmount > 0)
+    const counts = statementCounts(tasks)
+    const approved = counts.lines
     const def = await getSetting<{ rate: number }>('billing_default_rate', { rate: 40 })
     const chargeRate = Number(def?.rate) > 0 ? Number(def.rate) : 40
     const byOwner: Record<string, BillingTask[]> = {}
     for (const t of approved) (byOwner[t.ownerName] = byOwner[t.ownerName] || []).push(t)
+    const credits = creditsByOwner(await loadCredits(), month)
+    for (const k of Object.keys(credits)) if (!byOwner[k]) byOwner[k] = []
+    const creditN = Object.values(credits).reduce((a, l) => a + l.length, 0)
+    const creditAmt = Math.round(Object.values(credits).reduce((a, l) => a + l.reduce((b, c) => b + c.amount, 0), 0) * 100) / 100
     const label = monthLabel(month)
     const files: { filename: string; content: Buffer; contentType: string }[] = []
     const rows: { owner: string; jobs: number; total: number }[] = []
     for (const o of Object.keys(byOwner).sort((a, b) => a.localeCompare(b))) {
       const ts = byOwner[o]
-      const billed = Math.round(ts.reduce((s2, t) => s2 + t.billedAmount, 0) * 100) / 100
-      if (billed <= 0) continue
+      const cr = credits[o] || []
+      const billed = Math.round((ts.reduce((s2, t) => s2 + t.billedAmount, 0) - cr.reduce((s2, c) => s2 + c.amount, 0)) * 100) / 100
+      if (billed <= 0 && !cr.length) continue
       const jobs = ts.filter(t => t.billedAmount > 0).length
       rows.push({ owner: o, jobs, total: billed })
-      files.push({ filename: cleanName(o) + ' - Billable Labor - ' + label + '.xlsx', content: makeXlsx([ownerSheetData(month, o, ts, chargeRate, {})]), contentType: XLSX_MIME })
+      files.push({ filename: cleanName(o) + ' - Billable Labor - ' + label + '.xlsx', content: makeXlsx([ownerSheetData(month, o, ts, chargeRate, {}, cr)]), contentType: XLSX_MIME })
     }
     const total = Math.round(rows.reduce((s2, r) => s2 + r.total, 0) * 100) / 100
-    const waitingAmt = Math.round(waiting.reduce((s2, t) => s2 + t.billedAmount, 0) * 100) / 100
     const sent = await getSetting<Record<string, any>>(BILLING_SENT_KEY, {}).catch(() => ({} as Record<string, any>))
     const already = sent?.[month] || null
-    if (body?.check) return NextResponse.json({ ok: true, month, owners: rows.length, total, waiting: waiting.length, waitingAmt, already })
-    if (!rows.length) return NextResponse.json({ ok: false, error: 'Nothing final-approved to bill in ' + label + '.' }, { status: 400 })
+    const lines = rows.reduce((s2, r) => s2 + r.jobs, 0)
+    const audit = { credits: creditN, creditAmt, lines, audited: counts.audited, auditedAmt: counts.auditedAmt, notAudited: counts.notAudited, notAuditedAmt: counts.notAuditedAmt }
+    if (body?.check) return NextResponse.json({ ok: true, month, owners: rows.length, total, ...audit, already })
+    if (!rows.length) return NextResponse.json({ ok: false, error: 'Nothing to bill in ' + label + '.' }, { status: 400 })
+    // Every line, with the audit column, for accounting's own check. Never attached to an owner's statement.
+    files.push({ filename: label + ' billables - all lines (audit).csv', content: Buffer.from(toCsv(approved, true), 'utf8'), contentType: 'text/csv' })
     const fmt = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const unassigned = rows.find(r => /unassigned/i.test(r.owner))
-    const html = '<p>Hi Bethany,</p><p>Attached are the ' + label + ' billables, one file per owner: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total) + ' in total. Only final-approved work is included.</p>'
+    const html = '<p>Hi Bethany,</p><p>Attached are the ' + label + ' billables, one file per owner: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total) + ' in total.</p>'
       + '<table style="border-collapse:collapse;font-size:13px">' + rows.map(r => '<tr><td style="padding:2px 12px 2px 0">' + xesc(r.owner) + '</td><td style="padding:2px 12px 2px 0;text-align:right">' + r.jobs + ' job' + (r.jobs === 1 ? '' : 's') + '</td><td style="text-align:right">' + fmt(r.total) + '</td></tr>').join('') + '</table>'
       + (unassigned ? '<p>"Unassigned owner" (' + fmt(unassigned.total) + ') is work on units with no owner attached in Guesty yet, so it cannot go on a statement until the owner is attached.</p>' : '')
-      + (waiting.length ? '<p>' + waiting.length + ' more job' + (waiting.length === 1 ? ' is' : 's are') + ' still waiting for approval (' + fmt(waitingAmt) + ') and ' + (waiting.length === 1 ? 'is' : 'are') + ' not included.</p>' : '')
+      + (counts.notAudited ? '<p>' + counts.notAudited + ' of the jobs (' + fmt(counts.notAuditedAmt) + ') are billed but not audited by me yet. They are marked "no" in the Audited by GM column of the attached all-lines file. If one turns out to be wrong, it comes back to the owner as a credit on a later month.</p>' : '<p>I have audited every job on these files.</p>')
+      + (creditN ? '<p>' + creditN + ' credit' + (creditN === 1 ? '' : 's') + ' (' + fmt(creditAmt) + ') for charges billed in an earlier month are on these files as minus lines, and the totals above are after them.</p>' : '')
       + (already ? '<p>This replaces the ' + label + ' files sent on ' + xesc(String(already.at || '').slice(0, 10)) + '.</p>' : '')
       + '<p>Thanks,<br>Jon</p>'
     // From Jon's own mailbox, like the other Lighthouse emails (Resend is not set up on this app).
     const { sendGmail } = await import('@/lib/gmail-send')
     const r = await sendGmail({ fromEmail: 'jon@stay-hospitality.com', to: ACCOUNTING_TO, cc: [], subject: label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total), html, attachments: files, source: 'billing-accounting', largeUpload: true })
     if (!r.ok) return NextResponse.json({ ok: false, error: 'Email not sent: ' + (r.error || 'unknown') }, { status: 502 })
-    const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, waiting: waiting.length }
+    const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, lines, notAudited: counts.notAudited }
     await setSetting(BILLING_SENT_KEY, { ...(sent || {}), [month]: stamp }, gate.access.email || null)
     return NextResponse.json({ ok: true, month, ...stamp })
   } catch (e: any) {

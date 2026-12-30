@@ -50,7 +50,7 @@ function PayoutPreview({ pay, rec }: { pay: Any; rec: Any }) {
   )
 }
 
-type Tab = 'overview' | 'welcome' | 'home' | 'supplies' | 'order' | 'payout' | 'timeline'
+type Tab = 'reports' | 'overview' | 'welcome' | 'home' | 'supplies' | 'order' | 'payout' | 'timeline'
 
 function Step({ label, value, set, min, max, step = 1, show }: { label: string; value: number; set: (v: number) => void; min: number; max: number; step?: number; show?: (v: number) => string }) {
   return (
@@ -72,6 +72,8 @@ export function OwnerJoin({ code }: { code: string }) {
   const [tab, setTab] = useState<Tab>('welcome')
   // THE OVERVIEW (Jon, 2026-12-20): once the home is live the portal opens on it; onboarding stays in the other tabs
   const [ov, setOv] = useState<Any>(null)
+  // THE OWNER'S REPORTS (Jon, 2026-12-29): only ones Jon approved come back from here (/api/join/<code>/reports)
+  const [reps, setReps] = useState<{ id: string; title: string; approvedAt: string; progress: { done: number; total: number } | null }[]>([])
   // SEVERAL UNITS (Jon, 2026-11-13): one form per unit; the first is the link's home, the rest are "more".
   const [homes, setHomes] = useState<OOHome[]>([DEFAULT_HOME])
   const [ui, setUi] = useState(0)          // the unit being edited
@@ -120,7 +122,7 @@ export function OwnerJoin({ code }: { code: string }) {
       const qs = new URLSearchParams(window.location.search)
       const k = qs.get('k')
       // "Finish your home details" in the welcome and the daily reminder opens straight on the home step (Jon, 2026-12-14)
-      const wantHome = qs.get('step') === 'home'
+      const wantHome = qs.get('step') === 'home', wantReports = qs.get('tab') === 'reports'
       if (k) { const a = await auth({ magic: k }); window.history.replaceState(null, '', window.location.pathname); if (a?.ok && !a.hasPassword) setNeedPw(true); else if (a?.resent) setSent(true); else if (!a?.ok) setMsg(a?.error || '') }
       const d = await fetch('/api/join/' + code, { cache: 'no-store' }).then(r => r.json()).catch(() => null)
       if (!d) { setErr('Could not open this link. Check your connection and try again.'); return }
@@ -138,7 +140,8 @@ export function OwnerJoin({ code }: { code: string }) {
       // pre-fills. Only two things skip the welcome: an order list waiting for review, and a finished form.
       setTab(r.order && r.order.status === 'sent' ? 'order' : wantHome && !r.paperworkOnly && !r.custom?.paperworkOnly ? 'home' : r.submittedAt ? 'timeline' : 'welcome')
       // a live home opens on its overview, unless the owner came for something else (an order to review, the home step)
-      fetchOverview(code).then(o => { if (!o?.live) return; setOv(o); if (!(r.order && r.order.status === 'sent') && !wantHome) setTab('overview') }).catch(() => null)
+      fetchOverview(code).then(o => { if (!o?.live) return; setOv(o); if (!(r.order && r.order.status === 'sent') && !wantHome && !wantReports) setTab('overview') }).catch(() => null)
+      fetch('/api/join/' + code + '/reports', { cache: 'no-store' }).then(x => x.json()).then(x => { if (!x?.ok || !x.reports?.length) return; setReps(x.reports); if (wantReports) setTab('reports') }).catch(() => null)
       if (r.entities?.length >= 2) { const first = r.entities.find((e: Any) => !e.payout) || r.entities[0]; setPe(first.id); fillPay(first.payout, first.name) }
       else if (r.payout) setPay((p: Any) => ({ ...p, w9: { ...p.w9, ...r.payout.w9, tin: '' }, ach: { ...p.ach, ...r.payout.ach, routing: '', account: '' }, sign: { name: r.payout.sign.name, agree: true } }))
     }
@@ -178,7 +181,7 @@ export function OwnerJoin({ code }: { code: string }) {
   const flags = rec?.custom || {}
   // PAPERWORK ONLY (Jon, 2026-12-09): an owner already with us is asked for the W-9 and ACH and nothing else
   const steps: Tab[] = flags.paperworkOnly ? ['welcome', 'payout', 'timeline'] : (['welcome', 'home', ...(flags.askSupplies || flags.askLinen ? ['supplies'] : []), ...(rec?.order ? ['order'] : []), ...(flags.askPayout !== false ? ['payout'] : []), 'timeline'] as Tab[])
-  const tabs: Tab[] = ov?.live ? ['overview', ...steps] : steps
+  const tabs: Tab[] = [...(ov?.live ? ['overview' as Tab] : []), ...steps, ...(reps.length ? ['reports' as Tab] : [])]
   const go = (t: Tab) => { setTab(t); setMsg(''); if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const next = () => go(tabs[Math.min(tabs.length - 1, tabs.indexOf(tab) + 1)])
   const back = () => go(tabs[Math.max(0, tabs.indexOf(tab) - 1)])
@@ -260,6 +263,13 @@ export function OwnerJoin({ code }: { code: string }) {
   if (err) return <main className="oj"><style>{CSS}</style><div className="oj-wrap"><img src="/stay-logo.png" alt="Stay Hospitality" className="oj-logo" /><h1>This link is not active</h1><p className="oj-p">{err}</p></div></main>
   if (!rec) return <main className="oj"><style>{CSS}</style><div className="oj-wrap"><p className="oj-p">Opening your onboarding…</p></div></main>
 
+  const reportNote = reps.length ? (
+    <a className="oj-card oj-rep" href={'/join/' + code + '/report/' + reps[0].id}>
+      <span><b>Your onboarding report is ready</b><small>{reps[0].title}</small></span>
+      <em>Open <ChevronRight size={16} /></em>
+    </a>
+  ) : null
+
   const timeline = (
     <ol className="oj-time">
       {OO_STEPS.filter(s => s.key !== 'paperwork' || flags.askPayout !== false).map(s => {
@@ -283,11 +293,25 @@ export function OwnerJoin({ code }: { code: string }) {
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&display=swap" />
       <style>{CSS}</style>
       <header className="oj-top"><div className="oj-wrap oj-top-in"><img src="/stay-logo.png" alt="Stay Hospitality" className="oj-logo" /><span>{viewer === 'team' ? 'Team preview · ' : ''}{[rec.attach.property, rec.attach.unitLabel ? (/\bunits\b/i.test(rec.attach.unitLabel) ? rec.attach.unitLabel : unitWord(rec.attach.unitLabel)) : ''].filter(Boolean).join(' · ') || 'Owner portal'}{viewer === 'owner' && rec.me?.name && rec.coOwners?.length ? ' · ' + rec.me.name : ''}{viewer === 'owner' && rec.hasPassword ? <button type="button" className="oj-out" onClick={async () => { await auth({ signOut: 1 }); window.location.href = '/portal' }}>Sign out</button> : null}</span></div>
-        <div className="oj-wrap"><nav className="oj-tabs">{tabs.map(t => { const i = steps.indexOf(t); return <button key={t} type="button" className={(t === tab ? 'on ' : '') + (i >= 0 && steps.indexOf(tab) > i ? 'past' : '')} onClick={() => go(t)}>{i >= 0 ? <em>{i + 1}</em> : null}{({ overview: 'Overview', welcome: 'Welcome', home: 'Your home', supplies: 'Supplies', order: 'Order list', payout: 'Payouts and tax', timeline: 'Timeline' } as Record<Tab, string>)[t]}</button> })}</nav></div>
+        <div className="oj-wrap"><nav className="oj-tabs">{tabs.map(t => { const i = steps.indexOf(t); return <button key={t} type="button" className={(t === tab ? 'on ' : '') + (i >= 0 && steps.indexOf(tab) > i ? 'past' : '')} onClick={() => go(t)}>{i >= 0 ? <em>{i + 1}</em> : null}{({ reports: reps.length > 1 ? 'Reports' : 'Report', overview: 'Overview', welcome: 'Welcome', home: 'Your home', supplies: 'Supplies', order: 'Order list', payout: 'Payouts and tax', timeline: 'Timeline' } as Record<Tab, string>)[t]}</button> })}</nav></div>
       </header>
 
       <div className="oj-wrap oj-body">
-        {tab === 'overview' && ov ? <OwnerOverview code={code} first={first} initial={ov} /> : null}
+        {tab === 'overview' && ov ? <>{reportNote}<OwnerOverview code={code} first={first} initial={ov} /></> : null}
+
+        {tab === 'reports' ? (
+          <section>
+            <p className="oj-kick">From Stay Hospitality</p>
+            <h1>Your onboarding <em>{reps.length > 1 ? 'reports.' : 'report.'}</em></h1>
+            <p className="oj-p">Your home, where the onboarding stands, and what comes next.</p>
+            {reps.map(r => (
+              <a key={r.id} className="oj-card oj-rep" href={'/join/' + code + '/report/' + r.id}>
+                <span><b>{r.title}</b><small>Shared {new Date(r.approvedAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}{r.progress?.total ? ' · ' + r.progress.done + ' of ' + r.progress.total + ' steps done at the time' : ''}</small></span>
+                <em>Open <ChevronRight size={16} /></em>
+              </a>
+            ))}
+          </section>
+        ) : null}
 
         {tab === 'welcome' ? (
           <section className="oj-grid">
@@ -296,6 +320,7 @@ export function OwnerJoin({ code }: { code: string }) {
               <h1>{first ? <>Hi {first}, <em>let’s get started.</em></> : <>Let’s get your home <em>started.</em></>}</h1>
               {flags.paperworkOnly ? <p className="oj-p">To set up your payouts we need two things from you: your W-9 details and the bank account you want your payouts sent to. It takes about three minutes, and your tax ID and bank details are encrypted the moment you send them.</p> : <p className="oj-p">{flags.greeting || 'This page walks you through everything we need before your home goes live. It takes about ten minutes, saves as you go, and you can come back to it any time from this link.'}</p>}
               {rec.home && !flags.paperworkOnly ? <p className="oj-p">We have already filled in what we know about your home. Please check each step and correct anything that is not right.</p> : null}
+              {reportNote}
               <button type="button" className="oj-cta" onClick={next}>{flags.paperworkOnly ? 'Send my W-9 and payout details' : rec.home ? 'Review and continue' : 'Start'} <ChevronRight size={16} /></button>
             </div>
             <aside>
@@ -551,6 +576,7 @@ export function OwnerJoin({ code }: { code: string }) {
               <p className="oj-kick">{rec.submittedAt ? 'Thank you' : 'Your onboarding'}</p>
               <h1>{rec.submittedAt ? <>You’re all set <em>for now.</em></> : <>Where things <em>stand.</em></>}</h1>
               <p className="oj-p">{rec.submittedAt ? 'We have what we need to start. Next come the photos and your listing. Once the photos are done, we will set up a call to walk you through the listing and the pricing strategy. This page shows each step as it happens.' : 'Each step, and where it stands.'}</p>
+              {reportNote}
               {flags.askPayout !== false ? (
                 <div className="oj-card oj-docs">
                   <p className="oj-lab">Your W-9 and payout account{rec.entities?.length >= 2 ? 's' : ''}</p>
@@ -621,6 +647,10 @@ const CSS = `
 .oj-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:36px;align-items:start}
 .oj-card{background:#fff;border:1px solid var(--rule);border-radius:18px;padding:20px 22px}
 .oj-home-sum{margin-bottom:16px}
+.oj-rep{display:flex;align-items:center;gap:16px;margin:0 0 12px;text-decoration:none;color:var(--ink)}
+.oj-rep span{flex:1;min-width:0}.oj-rep b{display:block;font-size:15.5px;font-weight:600}.oj-rep small{display:block;margin-top:3px;font-size:13px;color:var(--mut)}
+.oj-rep em{font-style:normal;display:inline-flex;align-items:center;gap:4px;font-size:14px;font-weight:600;white-space:nowrap}
+.oj-rep:hover{border-color:var(--ink)}
 .oj-home-sum dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:4px 0 12px}
 .oj-home-sum dt{font-size:12.5px;color:var(--mut)}
 .oj-home-sum dd{margin:0;color:var(--ink);font-weight:500}

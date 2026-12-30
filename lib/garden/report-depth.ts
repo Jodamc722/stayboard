@@ -65,7 +65,7 @@ export async function gardenDepth(from: string, to: string, scope: Scope = 'all'
     const inWin = (x.total / x.nights) * n, rn = roomNights(x, lo, hi)
     c.stays++; c.nights += rn; c.revenue += inWin; c.rent += (x.rent / x.nights) * n; c.fees += (x.fees / x.nights) * n; c.other += (x.other / x.nights) * n
     const L = los[bucket(x.nights, [1, 2, 3, 6, 13, 29])]; L.stays++; L.nights += rn; L.revenue += inWin
-    if (x.bookedAt) { const d = Math.round((ms(x.checkIn) - ms(String(x.bookedAt).slice(0, 10))) / DAY); if (d >= 0) { c.lead += d; c.leadN++; const B = lead[bucket(d, [0, 3, 7, 14, 30, 60])]; B.stays++; B.nights += rn; B.revenue += inWin } }
+    const d = leadDays(x); if (d != null) { c.lead += d; c.leadN++; const B = lead[bucket(d, [0, 3, 7, 14, 30, 60])]; B.stays++; B.nights += rn; B.revenue += inWin }
     for (const p of x.parts) {
       const own = Math.max(1, partNights(x, p, -Infinity, Infinity)), perNight = p.total / own, rm = roomBy[p.room]
       const pa = Math.max(a, ms(p.from || x.checkIn)), pb = Math.min(b, ms(p.to || x.checkOut))
@@ -112,7 +112,7 @@ export async function gardenDepth(from: string, to: string, scope: Scope = 'all'
       const a = Math.max(lo, ms(x.checkIn)), b = Math.min(hi, ms(x.checkOut)), n = Math.max(0, Math.round((b - a) / DAY))
       if (n <= 0) return []
       const dead = !isLive(x), d = leadDays(x)
-      return x.parts.map(p => { const rm = roomBy[p.room], own = Math.max(1, partNights(x, p, -Infinity, Infinity)), pn = partNights(x, p, lo, hi); return { c: channelName(x.source), l: x.nights, d, a: x.checkIn, b: x.bookedAt ? String(x.bookedAt).slice(0, 10) : null, s: p.segment, w: rm?.wing || 'No room yet', t: rm?.type || 'No room yet', n: pn, r: Math.round((p.total / own) * pn * 100) / 100, e: Math.round((p.rent / own) * pn * 100) / 100, f: Math.round((p.fees / own) * pn * 100) / 100, p: Math.round((p.other / own) * pn * 100) / 100, x: dead ? 1 : 0, k: Math.round((1 / x.parts.length) * 1000) / 1000 } })
+      return x.parts.map(p => { const rm = roomBy[p.room], own = Math.max(1, partNights(x, p, -Infinity, Infinity)), pn = partNights(x, p, lo, hi); return { c: channelName(x.source), l: x.nights, d, a: x.checkIn, b: x.booked.d, s: p.segment, w: rm?.wing || 'No room yet', t: rm?.type || 'No room yet', n: pn, r: Math.round((p.total / own) * pn * 100) / 100, e: Math.round((p.rent / own) * pn * 100) / 100, f: Math.round((p.fees / own) * pn * 100) / 100, p: Math.round((p.other / own) * pn * 100) / 100, x: dead ? 1 : 0, k: Math.round((1 / x.parts.length) * 1000) / 1000 } })
     }),
   }
 }

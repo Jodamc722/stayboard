@@ -5,15 +5,26 @@
 // Jon only: the page shows this tab for the owner's login and /api/gm/board checks it again.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { GmDesk, Completed, Style, SimpleStyle } from '@/components/GmDesk'
-import { SECTIONS, AREAS, OWNER_NOTE, OLD_DAYS, dueChoices, filterBoard, etDay, plusDays, draftBlanks, fillBlanks, type BoardItem, type Act } from '@/lib/gm-board-rules'
+import { SECTIONS, AREAS, OWNER_NOTE, OLD_DAYS, dueChoices, filterBoard, etDay, plusDays, draftBlanks, fillBlanks, type Act } from '@/lib/gm-board-rules'
+import { TODO_SECTIONS, REPEATS, subtaskLine, eveTop, type TodoItem, type TodoSection, type Subtask } from '@/lib/gm-todo-rules'
 import { readLine } from '@/lib/gm-desk-rules'
+import { safetyLine, type SafetyFeed } from '@/lib/gm-safety-rules'
 
 type Agent = { key: string; name: string; role: string }
 type Strip = { forYou: number; archived: number; worth: number }
 type View = 'board' | 'email' | 'done'
+// The To-do rows (piece A, 12-30): the board's rows plus section, area, repeat, subtasks and comments.
+type BoardItem = TodoItem
 const SRC_WORD: Record<string, string> = { desk: 'Email desk', card: 'My board card', task: 'Agent ask' }
 
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase() || '').join('') || '?'
+/** The due word on a row. Hidden when it only repeats the section ("Today" under Today); overdue says by how much. */
+function dueLabel(it: { due: string | null; section: string; overdue: boolean }, today: string): string {
+  if (!it.due) return it.section === 'waiting' || it.section === 'old' ? 'No date' : ''
+  if (it.due === today && it.section === 'today') return ''
+  if (it.overdue) { const n = Math.round((Date.parse(today + 'T12:00:00Z') - Date.parse(it.due + 'T12:00:00Z')) / 86400000); return `Overdue ${n} d` }
+  return dayWord(it.due, today)
+}
 function dayWord(d: string, today: string): string {
   if (d === today) return 'Today'
   const t = new Date(today + 'T12:00:00Z'), x = new Date(d + 'T12:00:00Z')
@@ -36,32 +47,63 @@ export function GmBoard() {
   const [waitOpen, setWaitOpen] = useState(false)
   const [filterOpen, setFilterOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
-  const say = (m: string) => { setToast(m); setTimeout(() => setToast(t => (t === m ? null : t)), 6000) }
+  const [notReady, setNotReady] = useState(false)
+  // Desktop: "+ Add" in a section header opens the add line in that section (Mia 12-30). Phone: one add line at the end.
+  const [adding, setAdding] = useState<TodoSection | null>(null)
+  const [eve, setEve] = useState<{ at: string; picked: number } | null>(null)
+  // Guest safety from Breezeway (GM desk 12-30): open reported hazards in occupied units. Read only; they close in Breezeway.
+  const [safe, setSafe] = useState<SafetyFeed | null>(null)
+  const safety = safe?.rows || []
+  const [eveBusy, setEveBusy] = useState(false)
+  const [undo, setUndo] = useState<null | (() => Promise<void>)>(null)
+  const say = (m: string, u: null | (() => Promise<void>) = null) => { setToast(m); setUndo(() => u); setTimeout(() => setToast(t => { if (t === m) { setUndo(null); return null } return t }), u ? 9000 : 6000) }
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch('/api/gm/board', { cache: 'no-store' })
+      const r = await fetch('/api/gm/todo', { cache: 'no-store' })
       const j = await r.json().catch(() => ({}))
       if (!r.ok || !j?.ok) { setErr(j?.error || j?.message || 'The board could not be read just now.'); return }
-      setErr(null); setItems(j.items || []); setStrip(j.strip || { forYou: 0, archived: 0, worth: 0 }); setAgents(j.agents || []); setLastRunAt(j.state?.lastRunAt || null)
+      setErr(null); setNotReady(!!j.notReady); setEve(j.eve || null); setSafe(j.safety && Array.isArray(j.safety.rows) ? j.safety : null); setItems(j.items || []); setStrip(j.strip || { forYou: 0, archived: 0, worth: 0 }); setAgents(j.agents || []); setLastRunAt(j.state?.lastRunAt || null)
     } catch { setErr('The board could not be read just now.') }
   }, [])
   useEffect(() => { load() }, [load])
   useEffect(() => { const t = setInterval(() => { if (document.visibilityState === 'visible' && !openKey) load() }, 60_000); return () => clearInterval(t) }, [load, openKey])
 
   const today = etDay()
-  const shown = useMemo(() => filterBoard(items || [], { owner, area }), [items, owner, area])
+  const filtered = useMemo(() => filterBoard(items || [], { owner, area }) as BoardItem[], [items, owner, area])
+  // Eve's top 5 today sit above the sections; the rest stay in their sections, in Eve's order (spec, 12-30).
+  const top = useMemo(() => eveTop(filtered), [filtered])
+  const shown = useMemo(() => { const t = new Set(top.map(x => x.key)); return filtered.filter(x => !t.has(x.key)) }, [filtered, top])
+  const askEve = async () => {
+    setEveBusy(true)
+    try {
+      const j = await todo({ action: 'rank' })
+      if (j) { say(j.skipped ? 'Eve: ' + j.skipped + '.' : `Eve ordered the list. ${j.changed || 0} rows moved. Nothing was sent.`); await load() }
+    } finally { setEveBusy(false) }
+  }
   const owners = useMemo(() => Array.from(new Map((items || []).map(i => [i.owner, i.ownerName])).entries()).sort((a, b) => (a[0] === 'jon' ? -1 : b[0] === 'jon' ? 1 : a[1].localeCompare(b[1]))), [items])
   const areas = useMemo(() => AREAS.filter(a => (items || []).some(i => i.area === a)), [items])
-  const forJon = shown.filter(i => i.section !== 'waiting' && i.section !== 'old').length
+  const forJon = filtered.filter(i => i.section !== 'waiting' && i.section !== 'old').length
   const read = readLine(lastRunAt)
-  const rp = { today, openKey, setOpenKey, agents, all: items || [], run: (it: BoardItem, a: Act) => run(it, a), post: (b: Record<string, unknown>) => post(b), reload: load, say }
+  const rp = { today, openKey, setOpenKey, agents, all: items || [], run: (it: BoardItem, a: Act) => run(it, a), post: (b: Record<string, unknown>) => post(b), todo: (b: Record<string, unknown>) => todo(b), reload: load, say, notReady }
 
   const post = async (body: Record<string, unknown>): Promise<boolean> => {
     const r = await fetch('/api/gm/board', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({}))
     if (!r.ok || !j?.ok) { say(j?.error || j?.message || 'That did not save.'); return false }
     return true
+  }
+  // The To-do's own route: section, area, repeat, subtasks, comments, new tasks, Done with repeats, Undo.
+  const todo = async (body: Record<string, unknown>): Promise<any> => {
+    const r = await fetch('/api/gm/todo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok || !j?.ok) { say(j?.error || 'That did not save.'); return null }
+    return j
+  }
+  const addTask = async (section: TodoSection, title: string): Promise<boolean> => {
+    const j = await todo({ action: 'add', section, title })
+    if (!j) return false
+    say('Added. Nothing was sent.'); await load(); setOpenKey(j.key); return true
   }
   const deskPatch = async (id: string, patch: Record<string, unknown>): Promise<boolean> => {
     const r = await fetch('/api/gm/desk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'patch', id, patch }) })
@@ -70,7 +112,7 @@ export function GmBoard() {
     return true
   }
   const membersOf = (it: BoardItem): { source: string; id: string }[] => it.kids?.length ? it.kids.flatMap(membersOf) : [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
-  const afterClose = (it: BoardItem, msg: string) => {
+  const afterClose = (it: BoardItem, msg: string, u: null | (() => Promise<void>) = null) => {
     const list = shown.filter(x => x.section === it.section)
     const i = list.findIndex(x => x.key === it.key)
     // A row inside a group closes alone; the group goes when its last row does.
@@ -81,7 +123,7 @@ export function GmBoard() {
       return kids.length > 1 ? [{ ...x, kids, main: x.main && { ...x.main, label: `Mark all ${kids.length} done` } }] : kids
     }))
     setOpenKey(list[i + 1]?.key || null)
-    say(msg)
+    say(msg, u)
   }
 
   const run = async (it: BoardItem, a: Act) => {
@@ -98,7 +140,18 @@ export function GmBoard() {
       for (const k of it.kids || []) { if (!(await post({ action: 'done', members: membersOf(k) }))) { load(); return } }
       afterClose(it, `Done, ${it.kids?.length || 0} closed. Nothing was sent.`); return
     }
-    if (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done') { if (await post({ action: 'done', members: membersOf(it) })) afterClose(it, 'Done. Nothing was sent.'); return }
+    if (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done') {
+      const j = await todo({ action: 'done', key: it.key, members: membersOf(it), title: it.title, due: it.due })
+      if (j) {
+        // Undo opens every member again. On a repeat, the next copy goes too (only if nobody touched it).
+        const back = j.next
+          ? async () => { if (await todo({ action: 'undo_repeat', nextKey: j.nextKey, members: membersOf(it) })) { setToast('Brought back, with its ticks. The next copy is gone.'); setUndo(null); await load() } }
+          : async () => { if (await post({ action: 'reopen', members: membersOf(it) })) { setToast('Brought back.'); setUndo(null); await load() } }
+        afterClose(it, j.next ? `Done. Back ${new Date(j.next + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })}. Nothing was sent.` : 'Done. Nothing was sent.', back)
+        if (j.next) load()
+      }
+      return
+    }
     if (a.id === 'desk_ready') { if (await deskPatch(it.id, { status: 'ready' })) afterClose(it, 'Approved on your desk. Nothing was paid.'); return }
     if (a.id === 'desk_later') { if (await deskPatch(it.id, { status: 'snoozed', due: dueChoices(today)[1].day })) afterClose(it, 'Moved to tomorrow.'); return }
   }
@@ -119,7 +172,7 @@ export function GmBoard() {
           <span className={read.stale ? 'gs-stale' : ''}>{read.text}. <button type="button" onClick={load}>Refresh</button></span>
         </div>
         <nav aria-label="Desk">
-          <button type="button" aria-current={view === 'board' ? 'page' : undefined} onClick={() => setView('board')}>Board {forJon || ''}</button>
+          <button type="button" aria-current={view === 'board' ? 'page' : undefined} onClick={() => setView('board')}>To-do {forJon || ''}</button>
           <a href="/boards?b=agents" className="gb-navlink">Agents</a>
           <button type="button" aria-current={view === 'done' ? 'page' : undefined} onClick={() => setView('done')}>Done</button>
         </nav>
@@ -141,50 +194,78 @@ export function GmBoard() {
           </div> : null}
           {!items ? <p className="gs-empty">Loading…</p> : null}
           {items && !shown.length ? <div className="gs-empty"><h2>Nothing here</h2><p>{owner || area ? 'Nothing matches these filters.' : 'New asks land here when they need you.'}</p></div> : null}
-          {SECTIONS.map(s => {
+          {safe?.problem ? <section className="gb-safe" aria-label="Guest safety now">
+            <h3 className="gb-red">Guest safety now</h3>
+            <p className="gb-safe-warn">{safe.problem === 'stale' ? 'Couldn\u2019t check Breezeway: its copy here has not updated for over a day and a half. Check Breezeway directly for open guest reports.' : 'Couldn\u2019t check Breezeway just now. This does not mean everything is safe. Check Breezeway directly for open guest reports.'}</p>
+          </section> : null}
+          {safety.length ? <section className="gb-safe" aria-label="Guest safety now">
+            <h3 className="gb-red">Guest safety now <span>{safety.length + (safe?.more || 0)}</span></h3>
+            <p className="gb-safe-note">Open Breezeway reports in units with a guest today. Each one leaves this list when its Breezeway task is finished or closed.</p>
+            <div className="gb-list">{safety.map(r => <a key={r.key} className="gb-item gb-srow" href={r.link} target="_blank" rel="noopener noreferrer">
+              <span className="gb-kind">{r.kind}</span>
+              <span className="gb-t">{r.unit}: {r.title}<small>{safetyLine(r, today)}{r.urgent ? ' · Marked urgent' : ''}</small></span>
+              <em>Open in Breezeway</em>
+            </a>)}</div>
+            {safe?.more ? <p className="gb-safe-note">{safe.more} more not shown here. They are in Breezeway.</p> : null}
+          </section> : null}
+          {items && !notReady ? <div className="gb-eveline">
+            <span>{eve ? `Eve ordered this list at ${new Date(eve.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}.` : 'Eve has not ordered this list yet.'} You can move anything; she won't move it back.</span>
+            <button type="button" className="gd-text" disabled={eveBusy} onClick={askEve}>{eveBusy ? 'Eve is ordering…' : 'Ask Eve to order it now'}</button>
+          </div> : null}
+          {items && filtered.length ? <div className="gb-heads" aria-hidden="true"><span>Task</span><span>{filtered.some(i => i.owner !== 'jon' || i.section === 'waiting') ? 'Owner' : ''}</span><span>Due</span><span>Area</span></div> : null}
+          {top.length ? <section><h3>Eve's top {top.length} today <span>{top.length}</span></h3><div className="gb-list">{top.map((it, i) => <Row key={it.key} it={it} {...rp} n={i + 1} />)}</div></section> : null}
+          {items && !owner && !area && !shown.length ? null : SECTIONS.map(s => {
             const list = shown.filter(i => i.section === s.id)
-            if (!list.length) return null
-            const rows = (l: BoardItem[]) => <div className="gb-list">{l.map(it => <Row key={it.key} it={it} {...rp} />)}</div>
+            if (!list.length && (owner || area)) return null
+            const add = s.id === 'old' || adding !== s.id ? null : <AddTask key={'add-' + s.id} section={s.id as TodoSection} name={s.name} onAdd={addTask} off={notReady} focus onClose={() => setAdding(null)} />
+            const plus = s.id === 'old' || notReady ? null : <button type="button" className="gb-hadd" aria-label={'Add a task to ' + s.name} onClick={() => setAdding(adding === s.id ? null : s.id as TodoSection)}>+ Add</button>
+            const rows = (l: BoardItem[], withAdd = true) => l.length || (withAdd && add) ? <div className="gb-list">{l.map(it => <Row key={it.key} it={it} {...rp} />)}{withAdd ? add : null}</div> : null
             if (s.id === 'waiting') {
               const hot = list.filter(i => i.hot), calm = list.filter(i => !i.hot)
               const ag = calm.filter(i => i.waitKind !== 'people'), pe = calm.filter(i => i.waitKind === 'people')
               return (
                 <section key={s.id}>
-                  {hot.length ? <><h3>Waiting, with news or past due <span>{hot.length}</span></h3>{rows(hot)}</> : null}
-                  {calm.length ? <button type="button" className="gs-fold gb-fold" aria-expanded={waitOpen} onClick={() => setWaitOpen(x => !x)}><span>{hot.length ? 'More waiting' : 'Waiting on others'}: {ag.length} with agents, {pe.length} with people</span><span>{waitOpen ? 'Hide' : 'Show'}</span></button> : null}
+                  {hot.length ? <><h3>Waiting, with news or past due <span>{hot.length}</span></h3>{rows(hot, false)}</> : <h3>Waiting on others <span>{plus}{list.length}</span></h3>}
+                  {calm.length ? <button type="button" className="gs-fold gb-fold" aria-expanded={waitOpen} onClick={() => setWaitOpen(x => !x)}><span>{hot.length ? 'More waiting: ' : ''}{ag.length} with agents, {pe.length} with people</span><span>{waitOpen ? 'Hide' : 'Show'}</span></button> : null}
                   {waitOpen ? <>
-                    {ag.length ? <><h4 className="gb-sub">With agents <span>{ag.length}</span></h4>{rows(ag)}</> : null}
-                    {pe.length ? <><h4 className="gb-sub">With people <span>{pe.length}</span></h4>{rows(pe)}</> : null}
+                    {ag.length ? <><h4 className="gb-sub">With agents <span>{ag.length}</span></h4>{rows(ag, false)}</> : null}
+                    {pe.length ? <><h4 className="gb-sub">With people <span>{pe.length}</span></h4>{rows(pe, false)}</> : null}
                   </> : null}
+                  {add ? <div className="gb-list gb-addonly">{add}</div> : null}
                 </section>
               )
             }
-            if (s.id === 'old') return (
+            if (s.id === 'old') return !list.length ? null : (
               <section key={s.id}>
                 <button type="button" className="gs-fold gb-fold" aria-expanded={oldOpen} onClick={() => setOldOpen(x => !x)}><span>{list.length} old item{list.length === 1 ? '' : 's'}</span><span>{oldOpen ? 'Hide' : 'Show'}</span></button>
-                {oldOpen ? rows(list) : null}
+                {oldOpen ? rows(list, false) : null}
               </section>
             )
+            // An empty section is hidden (Mia 12-30): a bare red "Urgent 0" reads as an alarm with nothing behind it.
+            // Adding stays reachable from the add line at the end of the list.
+            if (!list.length && !add) return null
             return (
               <section key={s.id}>
-                <h3 className={s.id === 'urgent' ? 'gb-red' : ''}>{s.name} <span>{list.length}</span></h3>
+                <h3 className={s.id === 'urgent' && list.length ? 'gb-red' : ''}>{s.name} <span>{plus}{list.length}</span></h3>
                 {rows(list)}
               </section>
             )
           })}
+          {items && !notReady ? <div className="gb-list gb-add-m"><AddTask section="today" name="Today" onAdd={addTask} off={false} /></div> : null}
         </>}
       </div></main>
-      {toast ? <div className="gd-toast" role="status"><span>{toast}</span><button type="button" onClick={() => setToast(null)}>OK</button></div> : null}
+      {toast ? <div className="gd-toast" role="status"><span>{toast}</span>{undo ? <button type="button" onClick={() => { const u = undo; setUndo(null); u() }}>Undo</button> : null}<button type="button" onClick={() => { setToast(null); setUndo(null) }}>OK</button></div> : null}
     </div>
   )
 }
 
 type RowProps = {
   today: string; openKey: string | null; setOpenKey: (k: string | null) => void; agents: Agent[]; all: BoardItem[]
-  run: (it: BoardItem, a: Act) => Promise<void>; post: (b: Record<string, unknown>) => Promise<boolean>; reload: () => Promise<void>; say: (m: string) => void
+  run: (it: BoardItem, a: Act) => Promise<void>; post: (b: Record<string, unknown>) => Promise<boolean>; todo: (b: Record<string, unknown>) => Promise<any>
+  reload: () => Promise<void>; say: (m: string) => void; notReady: boolean
 }
-function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
-  const { today, openKey, setOpenKey, agents, all, run, post, reload, say } = rp
+function Row({ it, n, ...rp }: RowProps & { it: BoardItem; n?: number }) {
+  const { today, openKey, setOpenKey, agents, all, run, post, todo, reload, say, notReady } = rp
   const on = openKey === it.key
   const onOpen = () => setOpenKey(on ? null : it.key)
   if (it.kids?.length) return <GroupRow it={it} {...rp} />
@@ -198,9 +279,14 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
   const filled = blanks.length ? fillBlanks(it.draft?.body || '', answers) : null
   const left = blanks.filter(b => !(answers[b] || '').trim()).length
   const red = it.section === 'urgent' || it.overdue
-  const sub = it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.area} · ${it.ownerName}`
+  const subs = subtaskLine(it.subtasks || [])
+  // Phone meta line: the owner only when it is not Jon (Mia 12-30); in Eve's top list, no checklist or repeat words.
+  const own = it.owner === 'jon' ? '' : ` · ${it.ownerName}`
+  const sub = (it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.area}${own}`) + (!n && subs ? ` · ${subs} done` : '') + (!n && it.repeat ? ' · Repeats' : '')
   const members = [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
   const act = picked || it.main
+  // The round check: the row's own Done, in one tap (desk, card or agent ask).
+  const doneAct = [it.main, ...it.more].find(a => !!a && (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done')) || null
   const go = async (a: Act) => {
     if (a.id === 'task_reply') { setReplying(true); setPicked(a); return }
     setBusy(true); try { await run(it, a) } finally { setBusy(false) }
@@ -209,17 +295,22 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
     setBusy(true)
     try { if (await post({ action: 'reply', members, text: reply })) { setReplying(false); setReply(''); say('Sent to the agent desk. Nothing else was sent.'); await reload() } } finally { setBusy(false) }
   }
-  const setDue = async (day: string) => { setBusy(true); try { if (await post({ action: 'due', members, day })) { say('Date saved.'); await reload() } } finally { setBusy(false) } }
-  const setOwner = async (o: string) => { setBusy(true); try { if (await post({ action: 'owner', members, owner: o })) { say('Owner saved. Nobody was messaged.'); await reload() } } finally { setBusy(false) } }
+  const setDue = async (day: string) => { setBusy(true); try { if (await post({ action: 'due', members, day, key: it.key })) { say('Date saved.'); await reload() } } finally { setBusy(false) } }
+  const setOwner = async (o: string) => { setBusy(true); try { if (await post({ action: 'owner', members, owner: o, key: it.key })) { say('Owner saved. Nobody was messaged.'); await reload() } } finally { setBusy(false) } }
+  const setField = async (patch: Record<string, unknown>, msg: string) => { setBusy(true); try { if (await todo({ action: 'set', key: it.key, patch })) { say(msg); await reload() } } finally { setBusy(false) } }
   const same = async (other: string) => { if (!other) return; setBusy(true); try { if (await post({ action: 'merge', a: it.key, b: other })) { say('Joined into one item.'); await reload() } } finally { setBusy(false) } }
   const others = all.filter(x => x.key !== it.key).slice(0, 200)
   return (
     <div className={'gb-item' + (on ? ' gb-on' : '')}>
-      <button type="button" className="gb-row" aria-expanded={on} onClick={onOpen}>
-        {it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}
-        <span className="gb-t">{it.title}<small>{sub}</small></span>
-        <em className={red ? 'gb-red' : ''}>{it.due ? dayWord(it.due, today) : 'No date'}</em>
-      </button>
+      <div className="gb-line">
+        {doneAct ? <button type="button" className="gb-check" disabled={busy} aria-label={'Mark done: ' + it.title} title="Mark done. Nothing is sent." onClick={() => go(doneAct)} /> : <span className="gb-check gb-nocheck" aria-hidden="true" />}
+        <button type="button" className="gb-row" aria-expanded={on} onClick={onOpen}>
+          <span className="gb-t">{n ? <b className="gb-n">{n}.</b> : null}{it.title}{it.rankReason ? <small className="gb-sub-m gb-why">{it.rankReason}</small> : null}<small className="gb-sub-m">{sub}</small>{subs || it.repeat || it.rankReason ? <small className="gb-sub-d">{[it.rankReason, !n && subs ? subs + ' done' : '', !n && it.repeat ? 'Repeats' : ''].filter(Boolean).join(' · ')}</small> : null}</span>
+          <span className="gb-c gb-cown">{it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.owner === 'jon' ? '' : it.ownerName}</span>
+          <em className={red && it.section === 'urgent' ? 'gb-red' : it.overdue ? 'gb-late' : ''}>{n && it.due ? dayWord(it.due, today) : dueLabel(it, today)}</em>
+          <span className="gb-c gb-carea">{it.area}</span>
+        </button>
+      </div>
       {on ? <div className="gb-open">
         {it.why ? <p>{it.why}</p> : null}
         {it.draft?.before ? <p className="gb-stale">Written before their last reply{it.draft.fresh ? '. A new draft for it is ready.' : '.'}</p> : null}
@@ -231,12 +322,14 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
             : blanks.length ? <button type="button" className="gd-main gs-big" disabled={busy || filled === null} onClick={() => go({ id: 'copy_open', label: 'Copy reply and open Gmail', will: '', text: filled || '' } as Act)}>{filled === null ? `Fill in ${left} blank${left === 1 ? '' : 's'}` : 'Copy reply and open Gmail'}</button>
             : it.main ? <button type="button" className="gd-main gs-big" disabled={busy} onClick={() => go(it.main!)}>{it.main.label}</button> : null}
           {act ? <p className="gb-will">{blanks.length && filled !== null && !picked ? 'Copies the reply and opens the thread in Gmail, where you paste and send it. Nothing is sent from here.' : act.will}</p> : null}
+          {!notReady ? <Checklist list={it.subtasks || []} busy={busy} onSave={l => setField({ subtasks: l }, 'Subtasks saved.')} /> : null}
           <div className="gs-pair">
             {it.more.map(a => <button key={a.id} type="button" className="gd-text" disabled={busy} onMouseEnter={() => !replying && setPicked(a)} onFocus={() => !replying && setPicked(a)} onMouseLeave={() => !replying && setPicked(null)} onBlur={() => !replying && setPicked(null)} onClick={() => go(a)}>{a.label}</button>)}
             {replying ? <button type="button" className="gd-text" onClick={() => { setReplying(false); setPicked(null) }}>Cancel</button> : null}
-            <button type="button" className="gd-text" aria-expanded={changing} onClick={() => setChanging(x => !x)}>Change due or owner</button>
+            <button type="button" className="gd-text" aria-expanded={changing} onClick={() => setChanging(x => !x)}>Details</button>
           </div>
         </div>
+        {it.rankReason ? <p className="gb-eve"><b>Why it is here:</b> {it.rankReason}</p> : null}
         {changing ? <div className="gb-meta">
           <div className="gb-chips" role="group" aria-label="Due date">
             <span>Due</span>
@@ -247,14 +340,92 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
             <select value={it.owner} disabled={busy} onChange={e => setOwner(e.target.value)}>
               <option value="jon">Jon</option>{agents.map(a => <option key={a.key} value={a.key}>{a.name} · {a.role}</option>)}
             </select><small>{OWNER_NOTE}</small></label> : <p className="gs-soft">To give this card to an agent, use Ask or delegate on My board.</p>}
+          {!notReady ? <div className="gb-fields">
+            <label><span>Section</span><select value={it.section === 'old' ? '' : it.section} disabled={busy} onChange={e => setField({ section: e.target.value || null }, 'Moved. It stays there until you move it.')}>
+              {it.section === 'old' ? <option value="">Old items to clear</option> : null}
+              {TODO_SECTIONS.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select></label>
+            <label><span>Area</span><select value={it.area} disabled={busy} onChange={e => setField({ area: e.target.value }, 'Area saved.')}>{AREAS.map(a => <option key={a} value={a}>{a}</option>)}</select></label>
+            <label><span>Repeats</span><select value={it.repeat || ''} disabled={busy} onChange={e => setField({ repeat: e.target.value || null }, e.target.value ? 'It will come back after Done.' : 'It no longer repeats.')}>
+              <option value="">Never</option>{REPEATS.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select></label>
+          </div> : <p className="gs-soft">Sections, subtasks and comments turn on once the To-do update is set up.</p>}
+          {!notReady ? <Comments list={it.comments || []} busy={busy} onAdd={t => setField({ comment: t }, 'Comment saved. Nobody was messaged.')} /> : null}
+          {!notReady ? <History k={it.key} todo={todo} reload={reload} say={say} /> : null}
           {it.also.length ? <p className="gs-soft">Also on: {it.also.map((m, i) => <span key={m.source + m.id}>{i ? ', ' : ''}{m.link ? <a className="gd-text" href={m.link} target="_blank" rel="noopener noreferrer">{SRC_WORD[m.source]}</a> : SRC_WORD[m.source]}</span>)}. One item; Done closes all of them.</p> : null}
           {it.link && !it.draft ? <a className="gd-text" href={it.link} target="_blank" rel="noopener noreferrer">Open the source</a> : null}
-          <details className="gd-details"><summary>Same as another item</summary>
+          <details className="gd-details"><summary>Merge with another item</summary>
             <select defaultValue="" disabled={busy} aria-label="Join with" onChange={e => same(e.target.value)}><option value="">Pick the item this duplicates…</option>{others.map(o => <option key={o.key} value={o.key}>{o.title.slice(0, 70)}</option>)}</select>
           </details>
         </div> : null}
       </div> : null}
     </div>
+  )
+}
+
+/** "Add a task" at the foot of a section: Enter saves it there. */
+function AddTask({ section, name, onAdd, off, focus, onClose }: { section: TodoSection; name: string; onAdd: (s: TodoSection, t: string) => Promise<boolean>; off: boolean; focus?: boolean; onClose?: () => void }) {
+  const [t, setT] = useState('')
+  const [busy, setBusy] = useState(false)
+  if (off) return null
+  return (
+    <form className="gb-add" onSubmit={async e => { e.preventDefault(); if (!t.trim() || busy) return; setBusy(true); try { if (await onAdd(section, t)) setT('') } finally { setBusy(false) } }}>
+      <span aria-hidden="true">+</span>
+      <input type="text" value={t} onChange={e => setT(e.target.value)} placeholder={focus ? 'Add a task' : 'Add a task for today'} aria-label={'Add a task to ' + name} autoComplete="off" maxLength={200} disabled={busy} autoFocus={focus} onKeyDown={e => { if (e.key === 'Escape') onClose?.() }} />
+      {t.trim() ? <button type="submit" className="gd-text" disabled={busy}>Add</button> : null}
+    </form>
+  )
+}
+
+/** Subtasks: tick, add, remove. A meeting is a repeating task whose subtasks are the questions. */
+function Checklist({ list, busy, onSave }: { list: Subtask[]; busy: boolean; onSave: (l: { id: string; t: string; done: boolean }[]) => void }) {
+  const [t, setT] = useState('')
+  const base = list.map(s => ({ id: s.id, t: s.t, done: s.done }))
+  return (
+    <div className="gb-subs">
+      <h4>Subtasks{list.length ? <span> {subtaskLine(list)}</span> : null}</h4>
+      {list.map(s => (
+        <div key={s.id} className="gb-subrow">
+          <label><input type="checkbox" checked={s.done} disabled={busy} onChange={() => onSave(base.map(x => (x.id === s.id ? { ...x, done: !x.done } : x)))} /><span className={s.done ? 'gb-did' : ''}>{s.t}</span></label>
+          <button type="button" className="gb-x" disabled={busy} aria-label={'Remove ' + s.t} title="Remove" onClick={() => onSave(base.filter(x => x.id !== s.id))}>×</button>
+        </div>
+      ))}
+      <form onSubmit={e => { e.preventDefault(); if (!t.trim()) return; onSave([...base, { id: '', t, done: false }]); setT('') }}>
+        <input type="text" value={t} onChange={e => setT(e.target.value)} placeholder="Add a subtask" aria-label="Add a subtask" autoComplete="off" maxLength={200} disabled={busy} />
+      </form>
+    </div>
+  )
+}
+
+/** Comments: Jon's notes on the row. Saved only; nobody is messaged. */
+function Comments({ list, busy, onAdd }: { list: { id: string; by: string; at: string; t: string }[]; busy: boolean; onAdd: (t: string) => void }) {
+  const [t, setT] = useState('')
+  return (
+    <div className="gb-subs">
+      <h4>Comments</h4>
+      {list.map(c => <p key={c.id} className="gb-cm"><b>{c.by}</b> <small>{new Date(c.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}</small><br />{c.t}</p>)}
+      <form className="gb-cmf" onSubmit={e => { e.preventDefault(); if (!t.trim()) return; onAdd(t); setT('') }}>
+        <input type="text" value={t} onChange={e => setT(e.target.value)} placeholder="Leave a note" aria-label="Comment" autoComplete="off" maxLength={2000} disabled={busy} />
+        <button type="submit" className={'gd-text' + (t.trim() ? ' gb-on-save' : '')} disabled={busy || !t.trim()}>Save</button>
+      </form>
+      <small className="gs-soft">Notes are saved here only. Nobody is messaged.</small>
+    </div>
+  )
+}
+
+/** Every change to the row's To-do fields, newest first, each with Undo. */
+function History({ k, todo, reload, say }: { k: string; todo: (b: Record<string, unknown>) => Promise<any>; reload: () => Promise<void>; say: (m: string) => void }) {
+  const [list, setList] = useState<{ id: number; at: string; by: string; changes: { field: string }[]; undone_at: string | null }[] | null>(null)
+  const open = async () => { const r = await fetch('/api/gm/todo?key=' + encodeURIComponent(k), { cache: 'no-store' }); const j = await r.json().catch(() => ({})); setList(j?.versions || []) }
+  const WORD: Record<string, string> = { section: 'section', area: 'area', repeat: 'repeat', subtasks: 'subtasks', comments: 'comments', rank: 'order', rank_reason: 'reason' }
+  return (
+    <details className="gd-details" onToggle={e => { if ((e.currentTarget as HTMLDetailsElement).open && !list) open() }}>
+      <summary>Changes</summary>
+      {!list ? <p className="gs-soft">Loading…</p> : !list.length ? <p className="gs-soft">No changes yet.</p> : list.map(v => (
+        <p key={v.id} className="gb-ver"><span>{v.by} changed the {v.changes.map(c => WORD[c.field] || c.field).join(', ')} · {new Date(v.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}</span>
+          {v.undone_at ? <small>Undone</small> : <button type="button" className="gd-text" onClick={async () => { if (await todo({ action: 'undo', version: v.id })) { say('Put back.'); setList(null); await reload() } }}>Undo</button>}</p>
+      ))}
+    </details>
   )
 }
 
@@ -270,11 +441,15 @@ function GroupRow({ it, ...rp }: RowProps & { it: BoardItem }) {
   const doAll = async () => { if (!closeAll) return; setBusy(true); try { await run(it, closeAll) } finally { setBusy(false) } }
   return (
     <div className={'gb-item' + (on ? ' gb-on' : '')}>
-      <button type="button" className="gb-row" aria-expanded={on} onClick={() => setOpenKey(on ? null : it.key)}>
-        <span className="gb-ava gb-grp" aria-hidden="true">{it.kids!.length}</span>
-        <span className="gb-t">{it.title}<small>{sub}</small></span>
-        <em className={red ? 'gb-red' : ''}>{it.due ? dayWord(it.due, today) : 'No date'}</em>
-      </button>
+      <div className="gb-line">
+        <span className="gb-ava gb-grp gb-gcount" aria-hidden="true">{it.kids!.length}</span>
+        <button type="button" className="gb-row" aria-expanded={on} onClick={() => setOpenKey(on ? null : it.key)}>
+          <span className="gb-t">{it.title}<small>{sub}</small></span>
+          <span className="gb-c gb-cown">{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.ownerName}</span>
+          <em className={red && it.section === 'urgent' ? 'gb-red' : it.overdue ? 'gb-late' : ''}>{dueLabel(it, today)}</em>
+          <span className="gb-c gb-carea">{it.area}</span>
+        </button>
+      </div>
       {on ? <div className="gb-open">
         {it.main ? <div className="gs-act"><button type="button" className="gd-main gs-big" disabled={busy} onClick={doAll}>{it.main.label}</button><p className="gb-will">{it.main.will}</p></div> : null}
         <div className="gb-list gb-kids">{it.kids!.map(k => <Row key={k.key} it={k} {...rp} />)}</div>
@@ -329,5 +504,60 @@ function BoardStyle() {
 .gb-chips button{min-height:40px;border:1px solid var(--edge);border-radius:20px;background:#fff;padding:0 14px;font-size:14px;color:var(--ink);cursor:pointer}
 .gb-chips [aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}
 .gb-own{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--soft)}.gb-own small{font-size:13px}
+.gb-line{display:flex;align-items:center}
+.gb-line .gb-row{flex:1}
+.gb .gb-check{flex:none;width:24px;height:24px;margin-left:16px;border-radius:50%;border:2px solid var(--edge);background:#fff;padding:0;min-height:0;cursor:pointer;position:relative}
+.gb .gb-check::after{content:"";position:absolute;inset:-10px}
+.gb .gb-check:hover,.gb .gb-check:focus-visible{border-color:var(--navy);background:var(--sand)}
+.gb .gb-nocheck{border-style:dashed;opacity:.35;cursor:default}
+.gb-line .gb-row{padding-left:12px}
+.gb .gb-gcount{margin-left:6px;width:34px;height:34px}
+.gb-c,.gb-heads,.gb .gb-t .gb-sub-d{display:none}
+@media (min-width:900px){
+  .gb .gs-page{max-width:1120px}
+  .gb-heads{display:grid;grid-template-columns:1fr 170px 100px 120px;gap:14px;padding:18px 16px 0 52px;font-size:13px;font-weight:600;color:var(--soft)}
+  .gb-line .gb-row{display:grid;grid-template-columns:1fr 170px 100px 120px;gap:14px;min-height:56px;padding-top:10px;padding-bottom:10px}
+  .gb .gb-t .gb-sub-m{display:none}.gb .gb-t .gb-sub-d{display:block}
+  .gb-c{display:flex;align-items:center;gap:8px;font-weight:400;font-size:14px;color:var(--ink)}
+  .gb-carea{color:var(--soft)}
+  .gb-c .gb-ava{width:26px;height:26px;font-size:11px}
+  .gb-line .gb-row em{text-align:left}
+}
+.gb .gb-hadd{display:none;border:0;background:none;color:var(--soft);font:inherit;font-size:14px;font-weight:500;padding:0 10px;min-height:32px;cursor:pointer;margin-right:6px;border-radius:8px}
+.gb .gb-hadd:hover,.gb .gb-hadd:focus-visible{color:var(--navy);background:#fff}
+.gb-add-m{margin-top:24px}
+@media (min-width:900px){.gb .gb-hadd{display:inline-block}}
+.gb-eveline{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 14px;margin:18px 2px 0;font-size:14px;color:var(--soft)}
+.gb-safe-note{margin:-2px 2px 8px;font-size:14px;color:var(--soft)}
+.gb-list+.gb-safe-note{margin:8px 2px 0}
+.gb-safe-warn{background:#fff;border-left:4px solid #A3271F;border-radius:14px;padding:14px 16px;margin:0;font-size:15px;color:var(--ink)}
+.gb .gb-srow{display:flex;gap:12px;align-items:center;padding:16px;min-height:68px;color:var(--ink);text-decoration:none;font-weight:600;font-size:16px;border-left:4px solid #A3271F}
+.gb .gb-srow:focus-visible{outline:3px solid #7C8BE0;outline-offset:-3px}
+.gb .gb-srow em{flex:none;font-style:normal;font-weight:600;font-size:14px;color:var(--navy);text-decoration:underline;text-underline-offset:3px}
+.gb-kind{flex:none;font-size:13px;font-weight:600;color:var(--navy);background:var(--sand2);border-radius:999px;padding:4px 10px;white-space:nowrap}
+@media (max-width:640px){.gb .gb-srow{flex-wrap:wrap;gap:6px 10px}.gb .gb-srow .gb-t{flex-basis:100%;order:2}.gb .gb-srow em{order:3}}
+.gb-n{font-weight:600;color:var(--soft);margin-right:6px}
+.gb .gb-t .gb-why{color:var(--ink)}
+.gb .gb-late{color:var(--navy)!important;font-weight:700!important}
+.gb .gb-x{border:0;background:none;color:var(--soft);font-size:20px;line-height:1;width:44px;height:44px;padding:0;cursor:pointer;border-radius:8px}
+.gb .gb-x:hover,.gb .gb-x:focus-visible{color:var(--navy);background:var(--sand)}
+@media (hover:hover){.gb .gb-subrow .gb-x{opacity:0}.gb .gb-subrow:hover .gb-x,.gb .gb-subrow .gb-x:focus-visible{opacity:1}}
+.gb .gb-on-save{color:var(--navy)!important;font-weight:600}
+.gb-add{display:flex;align-items:center;gap:10px;padding:0 16px;min-height:52px;border-top:1px solid var(--sand2)}
+.gb-addonly{margin-top:8px}.gb-addonly .gb-add{border-top:0}
+.gb-add>span{flex:none;width:34px;text-align:center;color:var(--soft);font-size:20px;font-weight:500}
+.gb-add input{flex:1;border:0;background:none;font:inherit;font-size:16px;color:var(--ink);min-height:44px;outline:none}
+.gb-add input::placeholder{color:var(--soft)}
+.gb-fields{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.gb-fields label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--soft)}
+@media (max-width:560px){.gb-fields{grid-template-columns:1fr}}
+.gb-subs{display:flex;flex-direction:column;gap:6px}.gb-subs h4{margin:0;font-size:14px;font-weight:700}.gb-subs h4 span{font-weight:500;color:var(--soft)}
+.gb-subrow{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px}
+.gb-subrow label{display:flex;align-items:center;gap:10px;flex:1;font-size:15px}.gb-subrow input{width:20px;height:20px;accent-color:#0A175F}
+.gb-did{text-decoration:line-through;color:var(--soft)}
+.gb-subs input[type=text]{min-height:44px;border:1px solid var(--edge);border-radius:12px;padding:0 12px;font:inherit;font-size:16px;color:var(--ink);background:#fff;width:100%}
+.gb-cmf{display:flex;gap:8px;align-items:center}
+.gb-cm{margin:0;font-size:15px;background:var(--sand);border-radius:10px;padding:8px 12px}.gb-cm small{color:var(--soft)}
+.gb-ver{display:flex;justify-content:space-between;gap:10px;font-size:14px;margin:6px 0}.gb-ver small{color:var(--soft)}
+.gb-eve{margin:0;font-size:14px;color:var(--soft)}.gb-eve b{color:var(--ink)}
 ` }} />
 }

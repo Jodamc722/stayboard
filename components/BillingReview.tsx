@@ -71,7 +71,7 @@ type Stage = 'ops' | 'gm' | 'done' | 'all'
 const FLAG_LABEL: Record<Flag, string> = {
   over_150: 'over $150', no_price: 'Maybe billable — finished at $0, needs a look', override_far: 'override far from computed',
   no_detail: 'detail not pulled', duplicate: 'possible duplicate', long_hours: 'long hours', no_owner: 'no owner',
-  not_done: 'not finished in Breezeway', changed_after_approval: 'The amount changed after it was final-approved', exterior_clean: 'Routine exterior clean — usually not billed, unless it was a deep clean or pressure washing',
+  not_done: 'not finished in Breezeway', changed_after_approval: 'The amount changed after it was audited', exterior_clean: 'Routine exterior clean — usually not billed, unless it was a deep clean or pressure washing',
   should_bill: 'The billable model says this should bill the owner — finished and still $0',
   billed_routine: 'Carries money, but the billable model says it is routine (departure clean, check, common area)',
   ai_bill: 'AI: real work — price it', ai_pending: 'AI check pending',
@@ -298,7 +298,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
               className="h-8 w-28 rounded-lg border border-brand-400 ring-2 ring-brand-100 bg-white px-2 text-right text-[15px] font-bold tabular-nums text-ink outline-none" />
           ) : (
             <button onClick={() => { if (!done || isGm) setEditing(true) }} disabled={done && !isGm}
-              title={(t.overrideAmount != null ? 'Set by hand' : breakdown(t).join(' · ') || 'No charge') + '\n' + (done ? (isGm ? 'Final-approved — click to change the amount; it stays approved' : 'Final-approved — only the final approver can change it') : 'Click to set the price (Enter saves, Esc cancels)')}
+              title={(t.overrideAmount != null ? 'Set by hand' : breakdown(t).join(' · ') || 'No charge') + '\n' + (done ? (isGm ? 'Audited — click to change the amount; it stays audited' : 'Audited — only the GM can change it') : 'Click to set the price (Enter saves, Esc cancels)')}
               className={'block ml-auto text-[15px] font-bold tabular-nums leading-tight rounded px-1 -mx-1 ' + (done && !isGm ? '' : 'hover:bg-brand-50 hover:ring-1 hover:ring-brand-200 ') + (t.excluded ? 'text-muted line-through' : over ? 'text-amber-800' : t.billedAmount === 0 ? 'text-muted' : 'text-ink')}>
               {money(t.billedAmount)}
             </button>
@@ -327,7 +327,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
           ) : inGmQueue ? (
             <>
               <span className="text-[11px] text-muted mr-1">ops {who(t.opsBy)}</span>
-              {isGm ? <button disabled={busy || !canApprove(t.rule)} title={canApprove(t.rule) ? undefined : notReadyWhy(t.rule)} onClick={() => onState(t.id, 'gm_approved')} className={btn + ' bg-ink text-white hover:bg-ink/90 disabled:opacity-40'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Final approve</button> : null}
+              {isGm ? <button disabled={busy || !canApprove(t.rule)} title={canApprove(t.rule) ? undefined : notReadyWhy(t.rule)} onClick={() => onState(t.id, 'gm_approved')} className={btn + ' bg-ink text-white hover:bg-ink/90 disabled:opacity-40'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Audited</button> : null}
               <Tip label="Send back to ops"><button disabled={busy} onClick={() => onState(t.id, 'open')} aria-label="Send back to ops" className={btn + ' text-muted hover:text-rose-700'}><Undo2 size={12} /></button></Tip>
             </>
           ) : (
@@ -452,12 +452,12 @@ function InlineAmount({ t, canEdit, onEdit, className = '' }: { t: Task; canEdit
       onBlur={() => { setEditing(false); const s = v.trim(); if (s === '') return; const n = Number(s.replace(/[$,]/g, '')); if (Number.isFinite(n) && n !== t.billedAmount) onEdit(t.id, { override_amount: n }) }}
       className="h-6 w-20 rounded border border-brand-400 ring-2 ring-brand-100 bg-white px-1.5 text-right text-[12.5px] font-semibold tabular-nums text-ink outline-none" />
   )
-  return <button onClick={() => { setV(String(t.billedAmount)); setEditing(true) }} title="Change the approved amount — it stays final-approved" className={className + ' rounded px-1 -mx-1 hover:bg-brand-50 hover:ring-1 hover:ring-brand-200'}>{money(t.billedAmount)}</button>
+  return <button onClick={() => { setV(String(t.billedAmount)); setEditing(true) }} title="Change the amount — it stays audited" className={className + ' rounded px-1 -mx-1 hover:bg-brand-50 hover:ring-1 hover:ring-brand-200'}>{money(t.billedAmount)}</button>
 }
 
-/** Send the month's final-approved billables to Bethany (Jon, 2026-12-09). GM only. */
+/** Send the month's billables to Bethany (Jon, 2026-12-09). GM only. Every finished billable line goes, audited or not (Jon, 2026-12-30). */
 function SendToAccounting({ month }: { month: string }) {
-  const [info, setInfo] = useState<{ owners: number; total: number; waiting: number; waitingAmt: number; already: { at: string } | null } | null>(null)
+  const [info, setInfo] = useState<{ owners: number; total: number; lines: number; notAudited: number; notAuditedAmt: number; already: { at: string } | null } | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const post = (b: any) => fetch('/api/billing/export', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json()).catch(() => ({ ok: false, error: 'Network error' }))
@@ -465,7 +465,7 @@ function SendToAccounting({ month }: { month: string }) {
   const send = async () => {
     if (!info) return
     const lines = [`Send ${info.owners} owner file${info.owners === 1 ? '' : 's'} (${money(info.total)}) to Bethany?`]
-    if (info.waiting) lines.push(`${info.waiting} job${info.waiting === 1 ? '' : 's'} (${money(info.waitingAmt)}) still waiting for approval will not be included.`)
+    if (info.notAudited) lines.push(`${info.notAudited} of the ${info.lines} jobs (${money(info.notAuditedAmt)}) are not audited yet. They are billed anyway and marked "Audited by GM: no" in the all-lines file.`)
     if (info.already) lines.push('This month was already sent on ' + new Date(info.already.at).toLocaleDateString() + '; this sends it again.')
     if (!window.confirm(lines.join('\n\n'))) return
     setBusy(true); setMsg('')
@@ -477,9 +477,58 @@ function SendToAccounting({ month }: { month: string }) {
   return (
     <span className="inline-flex items-center gap-2">
       {msg ? <span className="text-[12px] text-muted">{msg}</span> : info.already ? <span className="text-[12px] text-muted">Sent {new Date(info.already.at).toLocaleDateString()}</span> : null}
-      <button disabled={busy} onClick={send} title="Email one Excel file per owner (final-approved work only) to Bethany, from your mailbox"
+      <button disabled={busy} onClick={send} title="Email one Excel file per owner to Bethany, from your mailbox. Every finished billable job goes, audited or not."
         className="h-8 px-3 rounded-lg bg-ink text-white text-[12px] font-semibold disabled:opacity-40">{busy ? 'Sending…' : info.already ? 'Send again' : 'Send to Bethany'}</button>
     </span>
+  )
+}
+
+
+// REIMBURSE (Jon, 2026-12-30: "charge the owner for the work and reimburse it later"). A credit for an audited
+// charge lands on the owner's next month that has not gone to accounting, as a minus line. Never edits a sent month.
+type Credit = { id: string; taskId: string; ownerName: string; unit: string; title: string; fromMonth: string; toMonth: string; amount: number; reason: string; by: string; at: string }
+const CREDITS_EVENT = 'billing-credits'
+function ReimburseBtn({ t, month }: { t: Task; month: string }) {
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    const amt = window.prompt('Credit back how much of ' + money(t.billedAmount) + '? It goes on this owner\u2019s next month that has not been sent, as a minus line.', String(t.billedAmount))
+    if (amt == null) return
+    const reason = window.prompt('Why? (the owner sees this on the credit line)', '')
+    if (reason == null) return
+    setBusy(true)
+    const r = await fetch('/api/billing/credit', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ taskId: t.id, month, amount: amt.replace(/[$,]/g, ''), reason }) }).then(x => x.json()).catch(() => ({ ok: false, error: 'Network error' }))
+    setBusy(false)
+    if (!r?.ok) { window.alert(r?.error || 'Not saved'); return }
+    window.dispatchEvent(new Event(CREDITS_EVENT))
+  }
+  return <button disabled={busy} onClick={go} title="Credit this charge back on the owner's next unsent month" className="text-[11.5px] font-semibold text-muted hover:text-ink disabled:opacity-40">{busy ? 'Saving…' : 'Reimburse'}</button>
+}
+function CreditsStrip({ month, isGm }: { month: string; isGm: boolean }) {
+  const [d, setD] = useState<{ landing: Credit[]; against: Credit[] } | null>(null)
+  const load = useCallback(() => { fetch('/api/billing/credit?month=' + month).then(r => r.json()).then(r => setD(r?.ok ? r : null)).catch(() => setD(null)) }, [month])
+  useEffect(() => { load(); const f = () => load(); window.addEventListener(CREDITS_EVENT, f); return () => window.removeEventListener(CREDITS_EVENT, f) }, [load])
+  if (!d || (!d.landing.length && !d.against.length)) return null
+  const undo = async (id: string) => {
+    const r = await fetch('/api/billing/credit', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id }) }).then(x => x.json()).catch(() => ({ ok: false, error: 'Network error' }))
+    if (!r?.ok) window.alert(r?.error || 'Not removed'); else load()
+  }
+  const row = (c: Credit, where: string) => (
+    <li key={c.id + where} className="flex items-baseline gap-2 flex-wrap text-[12.5px]">
+      <span className="text-ink">{c.ownerName} · {c.unit}</span>
+      <span className="text-muted truncate grow basis-48">{c.title} — {c.reason}</span>
+      <span className="text-muted">{where}</span>
+      <span className="text-ink font-semibold tabular-nums">-{money(c.amount)}</span>
+      {isGm ? <button onClick={() => undo(c.id)} className="text-[11.5px] font-semibold text-muted hover:text-ink">Undo</button> : null}
+    </li>
+  )
+  return (
+    <div className="rounded-2xl bg-white ring-1 ring-line px-4 py-3">
+      <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted mb-1">Credits</div>
+      <ul className="space-y-0.5">
+        {d.landing.map(c => row(c, 'on this month (billed ' + c.fromMonth + ')'))}
+        {d.against.map(c => row(c, 'lands on ' + c.toMonth))}
+      </ul>
+    </div>
   )
 }
 
@@ -508,14 +557,14 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
   const quiet = owners.filter(o => !(o.total > 0 || o.pendingN > 0))
   const jobs = owners.reduce((a, o) => a + o.jobs, 0)
   const allOpen = billing.length > 0 && billing.every(o => open[o.owner.ownerId || '—'])
-  if (!owners.length) return <LeanEmpty>Nothing final-approved yet in this window.</LeanEmpty>
+  if (!owners.length) return <LeanEmpty>Nothing audited yet in this window. Finished work is still billed.</LeanEmpty>
   return (
     <div className="space-y-2">
       {filtered ? <div className="rounded-xl border border-brand-200 bg-brand-50 px-3 py-2 text-[12.5px] text-brand-800">Filtered — these totals cover only the jobs the filters let through, not whole statements.</div> : null}
       {/* what the statements add up to, and what is not in that number yet */}
       <div className="rounded-2xl bg-white ring-1 ring-line px-4 py-3 flex items-end gap-6 flex-wrap">
         <div>
-          <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted">Approved to bill</div>
+          <div className="text-[11.5px] font-semibold uppercase tracking-wide text-muted">Audited</div>
           <div className="text-[26px] font-bold text-ink tabular-nums leading-tight">{money(total)}</div>
           <div className="text-[12px] text-muted">{billing.length} owner{billing.length === 1 ? '' : 's'} · {jobs} job{jobs === 1 ? '' : 's'}</div>
         </div>
@@ -536,9 +585,9 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
         </div>
         {pend.n ? (
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2">
-            <div className="text-[11.5px] font-semibold uppercase tracking-wide text-amber-800">Still to approve</div>
+            <div className="text-[11.5px] font-semibold uppercase tracking-wide text-amber-800">Not audited yet</div>
             <div className="text-[18px] font-bold text-amber-900 tabular-nums leading-tight">{money(pend.$)}</div>
-            <div className="text-[12px] text-amber-800">{pend.n} job{pend.n === 1 ? '' : 's'} not in the number above</div>
+            <div className="text-[12px] text-amber-800">{pend.n} job{pend.n === 1 ? '' : 's'}, still billed</div>
           </div>
         ) : null}
         <div className="flex-1" />
@@ -546,10 +595,11 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
           className="h-8 px-2.5 rounded-lg border border-line bg-white text-[12px] font-semibold text-muted hover:text-ink">
           {allOpen ? 'Collapse all' : 'Open all'}
         </button>
-        <IconBtn title="Download every final-approved statement (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
-        <IconBtn title="Download every final-approved statement as PDFs (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
+        <IconBtn title="Download every owner statement (ZIP): every finished billable job, audited or not" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
+        <IconBtn title="Download every owner statement as PDFs (ZIP): every finished billable job, audited or not" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
         {isGm && month && !filtered ? <SendToAccounting month={month} /> : null}
       </div>
+      {month ? <CreditsStrip month={month} isGm={isGm} /> : null}
 
       {billing.map(o => {
         const k = o.owner.ownerId || '—'
@@ -596,9 +646,10 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
                               : [l ? 'labour ' + money(l) + (hh ? ' (' + hoursTxt(hh) + ')' : '') : '', pp ? 'parts ' + money(pp) : ''].filter(Boolean).join(' · ') || 'no labour'}
                           </span>
                           {t.doer ? <span className="text-muted hidden sm:inline">· {t.doer}</span> : null}
-                          {t.gmBy ? <span className="text-muted hidden md:inline" title={'Final-approved by ' + t.gmBy + (t.gmAt ? ' on ' + short(t.gmAt) : '')}>· {who(t.gmBy)}</span> : null}
+                          {t.gmBy ? <span className="text-muted hidden md:inline" title={'Audited by ' + t.gmBy + (t.gmAt ? ' on ' + short(t.gmAt) : '')}>· {who(t.gmBy)}</span> : null}
                           <span className="flex-1" />
                           <InlineAmount t={t} canEdit={isGm} onEdit={onEdit} className="text-ink font-semibold tabular-nums" />
+                          {isGm && month && t.billedAmount > 0 ? <ReimburseBtn t={t} month={month} /> : null}
                           {t.reportUrl ? <a href={t.reportUrl} target="_blank" rel="noreferrer" title="Open the job in Breezeway" className="text-muted hover:text-ink"><ExternalLink size={11} /></a> : null}
                         </li>
                       ))}
@@ -1102,7 +1153,7 @@ export function BillingReview() {
   if (!data) return <><LeanHead title="Billable hours" /><div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-[13px] text-rose-700">{err || 'Nothing loaded.'}</div></>
   const isGm = !!data.me?.isGm
   const st: Stage = stage || (isGm ? 'gm' : 'ops')
-  const approveAllLabel = st === 'gm' ? 'Final approve all shown' : 'Approve all shown'
+  const approveAllLabel = st === 'gm' ? 'Mark all shown audited' : 'Approve all shown'
   const approveAllTo: State = st === 'gm' ? 'gm_approved' : 'ops_approved'
   const canApproveAll = st === 'ops' || (st === 'gm' && isGm)
   const winQS = range ? 'from=' + range.from + '&to=' + range.to : 'month=' + month
@@ -1122,9 +1173,9 @@ export function BillingReview() {
       <LeanHead title="Billable hours">
         <Pill title={'Open — ops to review · ' + kpi.open.n + ' task' + (kpi.open.n === 1 ? '' : 's')}>{money(kpi.open.$)} open</Pill>
         <Pill tone="brand" title={'Ops approved — waiting on final (GM) review · ' + kpi.gm.n + ' task' + (kpi.gm.n === 1 ? '' : 's')}>{money(kpi.gm.$)} in final review</Pill>
-        <Pill tone="emerald" title={'Final approved — statement-ready · ' + kpi.done.n + ' task' + (kpi.done.n === 1 ? '' : 's')}>{money(kpi.done.$)} approved</Pill>
+        <Pill tone="emerald" title={'Audited by the GM · ' + kpi.done.n + ' task' + (kpi.done.n === 1 ? '' : 's') + '. Not-audited work is billed too.'}>{money(kpi.done.$)} audited</Pill>
         {kpi.should.n ? <Pill tone="brand" onClick={() => { setBFilter('should'); setStage('all'); resnapshot() }} title="The billable model says these should bill the owner and they are still $0 — click to see them">{kpi.should.n} should bill</Pill> : null}
-        {kpi.flagged.n ? <Pill tone="amber" title={'Flagged and not final-approved: ' + money(kpi.flagged.$) + '. Amber edge on a row = over $150. A flag never blocks approval.'}>{kpi.flagged.n} flagged</Pill> : null}
+        {kpi.flagged.n ? <Pill tone="amber" title={'Flagged and not audited: ' + money(kpi.flagged.$) + '. Amber edge on a row = over $150. A flag never blocks approval.'}>{kpi.flagged.n} flagged</Pill> : null}
         <OwnersNow onDone={reload} />
         {data.missingDetail ? <Pill tone="amber" title="Tasks in this month that never had billing detail pulled — their cost lines may be missing. The nightly pull catches up on its own.">{data.missingDetail} no detail</Pill> : null}
       </LeanHead>
@@ -1149,8 +1200,8 @@ export function BillingReview() {
         <button onClick={() => setAddOpen(true)} title="Add a task — date, assignee, photos and a value; it goes to Breezeway when Breezeway will take it" className="h-8 px-2.5 rounded-lg bg-ink text-white text-[12px] font-semibold inline-flex items-center gap-1">+ Add task</button>
         {addOpen ? <AddTaskDialog month={month} onClose={() => setAddOpen(false)} onCreated={() => load(month, range)} /> : null}
         <IconBtn title="Reload" onClick={() => load(month, range)} disabled={loading}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /></IconBtn>
-        <IconBtn title="Download final-approved statements (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
-        <IconBtn title="Download final-approved statements as PDFs (ZIP)" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
+        <IconBtn title="Download owner statements (ZIP): every finished billable job, audited or not" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
+        <IconBtn title="Download owner statements as PDFs (ZIP): every finished billable job, audited or not" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
         <button onClick={() => { setStudyOpen(v => !v); if (!study) fetch('/api/billing/pricebook', { cache: 'no-store' }).then(r => r.json()).then(setStudy).catch(() => setStudy({ ok: false })) }} title="What each type of job bills, per hour and per job, and the rate we recommend" className={'h-8 px-2.5 rounded-lg border text-[12px] font-semibold ' + (studyOpen ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink hover:bg-app')}>Rate study</button>
         <a href="/billing/engineer" title="Billing engineer: missing costs, capture score, upkeep, questions" className="text-[12px] font-semibold text-muted hover:text-ink px-1">Engineer</a>
         <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-white pl-2 pr-1 h-8 text-[12px]">
@@ -1174,8 +1225,8 @@ export function BillingReview() {
       <LeanTabs
         tabs={[
           { key: 'ops' as Stage, label: 'Ops review', n: kpi.open.n },
-          { key: 'gm' as Stage, label: 'Final review', n: kpi.gm.n },
-          { key: 'done' as Stage, label: 'Approved', n: kpi.done.n },
+          { key: 'gm' as Stage, label: 'To audit', n: kpi.gm.n },
+          { key: 'done' as Stage, label: 'Audited', n: kpi.done.n },
           { key: 'all' as Stage, label: 'All', n: tasks.length },
         ]}
         value={st} onChange={k => { setStage(k); resnapshot() }}
@@ -1323,7 +1374,7 @@ export function BillingReview() {
         <LeanEmpty>
           {scope === 'bill' && scoped.length
             ? 'Nothing to decide' + (st === 'ops' ? ' for ops' : st === 'gm' ? ' on final review' : '') + ' — the ' + scoped.length + ' job' + (scoped.length === 1 ? '' : 's') + ' here ' + (scoped.length === 1 ? 'is' : 'are') + ' routine at $0 or not finished yet (below).'
-            : st === 'ops' ? 'Nothing open for ops to review.' : st === 'gm' ? 'Nothing waiting on final review.' : st === 'done' ? 'Nothing final-approved yet in this window.' : 'No tasks in this window.'}
+            : st === 'ops' ? 'Nothing open for ops to review.' : st === 'gm' ? 'Nothing waiting on your audit.' : st === 'done' ? 'Nothing audited yet in this window.' : 'No tasks in this window.'}
           {filtersOn ? ' (with the current filters)' : ''}
         </LeanEmpty>
       ) : view === 'property' && walk ? (() => {
@@ -1395,14 +1446,14 @@ export function BillingReview() {
               </button>
               {/* The owner's month in one muted line: the money, and how far the review has got.
                   (Three pills per owner were most of what made the page long to read.) */}
-              <span className="text-[12px] text-muted tabular-nums truncate" title={o.tasks + ' task' + (o.tasks === 1 ? '' : 's') + ' · ' + o.units + ' unit' + (o.units === 1 ? '' : 's') + ' this month — ' + o.open + ' open, ' + o.opsApproved + ' ops-approved, ' + o.gmApproved + ' final-approved'}>
+              <span className="text-[12px] text-muted tabular-nums truncate" title={o.tasks + ' task' + (o.tasks === 1 ? '' : 's') + ' · ' + o.units + ' unit' + (o.units === 1 ? '' : 's') + ' this month — ' + o.open + ' open, ' + o.opsApproved + ' ops-approved, ' + o.gmApproved + ' audited'}>
                 {money(o.billed)} · {rows.length === o.tasks ? o.tasks + ' job' + (o.tasks === 1 ? '' : 's') : rows.length + ' of ' + o.tasks + ' job' + (o.tasks === 1 ? '' : 's')} · {o.open ? o.open + ' open' : ''}{o.open && o.opsApproved ? ', ' : ''}{o.opsApproved ? o.opsApproved + ' at final' : ''}{(o.open || o.opsApproved) && o.gmApproved ? ', ' : ''}{o.gmApproved ? o.gmApproved + ' done' : ''}
               </span>
               {filtersOn ? <Tag tone="brand" title="What the filters show for this owner">{money(rows.reduce((a, t) => a + t.billedAmount, 0))} shown</Tag> : null}
-              {o.flagged ? <Tag tone="amber" title="Flagged rows this month, not yet final-approved">{o.flagged} flagged</Tag> : null}
+              {o.flagged ? <Tag tone="amber" title="Flagged rows this month, not audited yet">{o.flagged} flagged</Tag> : null}
               <div className="flex-1" />
               {canApproveAll && actionable.length ? (
-                <button onClick={() => setState(actionable.map(t => t.id), approveAllTo)} className="h-8 px-2.5 rounded-lg border border-line bg-white text-[12px] font-semibold text-ink hover:bg-app inline-flex items-center gap-1"><Check size={12} /> {st === 'gm' ? 'Final approve' : 'Approve'} {actionable.length}</button>
+                <button onClick={() => setState(actionable.map(t => t.id), approveAllTo)} className="h-8 px-2.5 rounded-lg border border-line bg-white text-[12px] font-semibold text-ink hover:bg-app inline-flex items-center gap-1"><Check size={12} /> {st === 'gm' ? 'Mark audited' : 'Approve'} {actionable.length}</button>
               ) : null}
               {o.ownerId ? <IconBtn title={'Download ' + o.ownerName + '’s sheet (Excel)'} href={'/api/billing/export?' + winQS + '&format=xls&done=1&owner=' + encodeURIComponent(o.ownerId)}><Download size={13} /></IconBtn>  : null}
               {o.ownerId ? <IconBtn title={'Download ' + o.ownerName + '’s statement (PDF)'} href={'/api/billing/export?' + winQS + '&format=pdf&done=1&owner=' + encodeURIComponent(o.ownerId)}><FileText size={13} /></IconBtn> : null}
@@ -1448,12 +1499,12 @@ export function BillingReview() {
                 <button onClick={() => setScope('all')} className="h-7 px-2 rounded-md border border-line bg-white text-[12px] font-semibold text-muted hover:text-ink">Show them</button>
                 {canApproveAll && ids.length ? (sureQuiet ? (
                   <span className="h-7 inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 text-[12px]">
-                    <span className="font-semibold text-amber-900">{st === 'gm' ? 'Final approve' : 'Approve'} all {ids.length} at $0?</span>
+                    <span className="font-semibold text-amber-900">{st === 'gm' ? 'Mark audited' : 'Approve'} all {ids.length} at $0?</span>
                     <button onClick={() => { setSureQuiet(false); setState(ids, approveAllTo) }} className="h-5 px-2 rounded bg-ink text-white font-semibold">Yes</button>
                     <button onClick={() => setSureQuiet(false)} className="h-5 px-2 rounded border border-line bg-white">No</button>
                   </span>
                 ) : (
-                  <button onClick={() => setSureQuiet(true)} disabled={busy.size > 0} title="They bill nothing — sign them off together and move on" className="h-7 px-2.5 rounded-md bg-ink text-white text-[12px] font-semibold inline-flex items-center gap-1 disabled:opacity-40"><Check size={12} /> {st === 'gm' ? 'Final approve' : 'Approve'} all {ids.length}</button>
+                  <button onClick={() => setSureQuiet(true)} disabled={busy.size > 0} title="They bill nothing — sign them off together and move on" className="h-7 px-2.5 rounded-md bg-ink text-white text-[12px] font-semibold inline-flex items-center gap-1 disabled:opacity-40"><Check size={12} /> {st === 'gm' ? 'Mark audited' : 'Approve'} all {ids.length}</button>
                 )) : null}
               </div>
             )
@@ -1486,13 +1537,13 @@ export function BillingReview() {
             <span className="text-[13px] font-bold tabular-nums">{picks.size} selected · {money(total)}</span>
             <span className="w-px h-5 bg-white/20" />
             {toOps.length ? <button disabled={!!bulkBusy || busy.size > 0} onClick={() => setState(toOps, 'ops_approved')} className={b + ' bg-brand-500 hover:bg-brand-400'}><Check size={13} /> Approve {toOps.length}</button> : null}
-            {isGm && toGm.length ? <button disabled={!!bulkBusy || busy.size > 0} onClick={() => setState(toGm, 'gm_approved')} className={b + ' bg-emerald-500 hover:bg-emerald-400'}><Check size={13} /> Final approve {toGm.length}</button> : null}
+            {isGm && toGm.length ? <button disabled={!!bulkBusy || busy.size > 0} onClick={() => setState(toGm, 'gm_approved')} className={b + ' bg-emerald-500 hover:bg-emerald-400'}><Check size={13} /> Mark audited {toGm.length}</button> : null}
             {sendBack.length ? <button disabled={!!bulkBusy || busy.size > 0} onClick={() => setState(sendBack, 'open')} className={b + ' bg-white/10 hover:bg-white/20'}><Undo2 size={12} /> Send back {sendBack.length}</button> : null}
             <span className="w-px h-5 bg-white/20" />
             <label className="inline-flex items-center gap-1 text-[12px]">
               <span className="text-white/70">Price all</span>
               <input value={bulkPrice} onChange={e => setBulkPrice(e.target.value)} inputMode="decimal" placeholder="$" className="h-8 w-20 rounded-lg bg-white/10 border border-white/20 px-2 text-right tabular-nums text-white placeholder:text-white/40 outline-none focus:border-white/60" />
-              <button disabled={!!bulkBusy || price == null || !Number.isFinite(price) || !editable.length} onClick={() => bulkEdit({ override_amount: price }, 'price').then(() => setBulkPrice(''))} className={b + ' bg-white/10 hover:bg-white/20'} title={isGm ? 'Set this price on every selected row — final-approved ones stay approved' : 'Set this price on every selected row that is not final-approved'}>{bulkBusy === 'price' ? <Loader2 size={12} className="animate-spin" /> : null}Set</button>
+              <button disabled={!!bulkBusy || price == null || !Number.isFinite(price) || !editable.length} onClick={() => bulkEdit({ override_amount: price }, 'price').then(() => setBulkPrice(''))} className={b + ' bg-white/10 hover:bg-white/20'} title={isGm ? 'Set this price on every selected row — audited ones stay audited' : 'Set this price on every selected row that is not audited'}>{bulkBusy === 'price' ? <Loader2 size={12} className="animate-spin" /> : null}Set</button>
               <button disabled={!!bulkBusy || !picked.some(t => t.overrideAmount != null)} onClick={() => bulkEdit({ override_amount: null }, 'clear')} className={b + ' text-white/70 hover:text-white'} title="Back to Breezeway's price on every selected row">clear</button>
             </label>
             <label className="inline-flex items-center gap-1 text-[12px]">
