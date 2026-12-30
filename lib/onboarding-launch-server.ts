@@ -12,12 +12,14 @@ import { recordListings } from './onboarding-reports'
 import { readRow, isComplete, type NextRow } from './owner-onboard-next'
 import { LAUNCH_ITEMS, LAUNCH_AUTO_BY, detectLaunch, type LaunchListing } from './onboarding-launch'
 import { checkInNotes, CF } from './unit-facts-rules'
+import { readFaqSheet } from './faq-sheet'
+import type { FaqHome } from './faq-sheet-rules'
 
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 let _last = 0
 
-export async function ensureLaunch(opts: { force?: boolean } = {}): Promise<{ added: number; ticked: number; reopened: number }> {
-  const out = { added: 0, ticked: 0, reopened: 0 }
+export async function ensureLaunch(opts: { force?: boolean } = {}): Promise<{ added: number; ticked: number; reopened: number; faq?: string }> {
+  const out: { added: number; ticked: number; reopened: number; faq?: string } = { added: 0, ticked: 0, reopened: 0 }
   if (!opts.force && Date.now() - _last < 120_000) return out
   _last = Date.now()
   const db = supabaseAdmin()
@@ -54,6 +56,15 @@ export async function ensureLaunch(opts: { force?: boolean } = {}): Promise<{ ad
       })
     }
   }
+  // the team's FAQ sheet, read only: which lines each home's building tab has (yes or no, nothing kept)
+  if (byId.size) {
+    const { data: uf } = await db.from('unit_faq').select('listing_id,building,unit,nickname').in('listing_id', Array.from(byId.keys()))
+    const homes = new Map<string, FaqHome>()
+    for (const u of (uf || []) as any[]) homes.set(String(u.listing_id), { building: String(u.building || ''), nickname: String(u.nickname || ''), unit: u.unit ? String(u.unit) : null })
+    const faq = await readFaqSheet(homes, { fresh: opts.force }).catch(() => ({ read: false, byHome: new Map() } as any))
+    for (const [id, l] of Array.from(byId.entries())) { l.faqRead = !!faq.read; l.faq = faq.byHome.get(id) || null }
+    out.faq = faq.read ? 'read' : (faq.why || 'not read')
+  }
   const { data: have, error: e2 } = await db.from('owner_todos').select('id,oo_code,checklist_key,status,done_by,detail,deleted_at,status_by_hand').in('oo_code', rows.map(r => r.code)).not('checklist_key', 'is', null)
   if (e2) throw new Error(e2.message)
   const key = (c: string, k: string) => c + ':' + k
@@ -75,7 +86,7 @@ export async function ensureLaunch(opts: { force?: boolean } = {}): Promise<{ ad
       const p: Record<string, any> = {}
       if (row.status_by_hand) { /* a person's tick or untick stands */ }
       else if (seen.done && row.status === 'open') { p.status = 'done'; p.done_at = stamp; p.done_by = LAUNCH_AUTO_BY; out.ticked++ }
-      else if (!seen.done && row.status === 'done' && row.done_by === LAUNCH_AUTO_BY) { p.status = 'open'; p.done_at = null; p.done_by = null; out.reopened++ }
+      else if (!seen.done && seen.sure && row.status === 'done' && row.done_by === LAUNCH_AUTO_BY) { p.status = 'open'; p.done_at = null; p.done_by = null; out.reopened++ }
       if ((seen.detail || null) !== (row.detail || null)) p.detail = seen.detail || null
       if (Object.keys(p).length) { p.updated_at = stamp; const { error } = await db.from('owner_todos').update(p).eq('id', row.id); if (error) throw new Error(error.message) }
     }
