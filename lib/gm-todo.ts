@@ -2,6 +2,7 @@
 // from gm_todo_meta (migration 261) and Jon's edits to them, each with a version and Undo. Rules: lib/gm-todo-rules.ts.
 // JON ONLY: called from /api/gm/todo and /api/gm/board, which are requireAdmin('owner'). Nothing here sends anything.
 import 'server-only'
+import { guestSafety } from './gm-safety'
 import { supabaseAdmin } from './supabase-admin'
 import { readBoard, doneItem, reopenItem } from './gm-board'
 import { patchItem } from './gm-desk'
@@ -64,12 +65,12 @@ async function saveMeta(before: Meta, next: Meta, changes: MetaChange[], by: str
 
 /** The To-do rows: the board, with each row's stored fields on top. */
 export async function readTodo(email: string) {
-  const b = await readBoard(email)
+  const [b, safety] = await Promise.all([readBoard(email), guestSafety()])
   const keys = b.items.flatMap(i => [i.key, ...(i.kids || []).map(k => k.key)])
   let metas = new Map<string, Meta>(), notReady = false
   try { metas = await metasFor(keys) } catch (e) { if (e instanceof TodoNotReady) notReady = true; else throw e }
   const eve = notReady ? null : await getSettingFresh<any>(EVE_KEY, null).catch(() => null)
-  return { ...b, items: placeTodo(b.items, metas) as TodoItem[], notReady, eve: eve?.at ? { at: str(eve.at), picked: Number(eve.picked) || 0 } : null }
+  return { ...b, items: placeTodo(b.items, metas) as TodoItem[], notReady, safety, eve: eve?.at ? { at: str(eve.at), picked: Number(eve.picked) || 0 } : null }
 }
 
 /** Jon's change in the task panel: section, area, repeat, subtasks, or one new comment. */
