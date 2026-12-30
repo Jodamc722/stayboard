@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { listRecords, createRecord } from '@/lib/owner-onboard-server'
 import { listWithNext } from '@/lib/owner-onboard-list'
+import { ownerRef } from '@/lib/onboard-board'
 import { likelyDupes } from '@/lib/onboard-mail-rules'
 import { sendNewOwnerNote, noteOnce } from '@/lib/owner-onboard-mail'
 import { siteOrigin } from '@/lib/site-origin'
@@ -15,7 +16,8 @@ export const dynamic = 'force-dynamic'
 export async function GET() {
   const g = await requireLevel('owner-onboarding', 'view'); if (!g.ok) return g.res
   // Each active row also carries its next reminder and live-since (lib/owner-onboard-list), for the Next step column.
-  return NextResponse.json({ ok: true, links: await listWithNext() })
+  // `ref` is the owner's handle on the onboarding board, whose answers carry no code.
+  return NextResponse.json({ ok: true, links: (await listWithNext()).map(r => ({ ...r, ref: ownerRef(r.code) })) })
 }
 
 

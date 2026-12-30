@@ -228,6 +228,7 @@ export const DESKS: Desk[] = [
       // OWNER ONBOARDING (Jon, 2026-11-12: "the owner onboarding link should be under sales, post signature").
       { to: '/owner-onboarding', label: 'Owner onboarding', hint: 'After the agreement is signed: the owner’s link and intro email, then their home, supplies, W-9 and ACH, the timeline and the handoff to accounting' },
       // ONBOARDING TO-DOS (Jon, 2026-12-16): every owner in onboarding, what is next, when to follow up, notes organised by AI.
+      { to: '/owner-onboarding/board', label: 'Onboarding board', hint: 'Every home being set up and every step: paperwork, photos, fee, taxes, automations, PriceLabs, channels; add tasks and tick them off' },
       { to: '/owner-onboarding/todos', label: 'Onboarding to-dos', hint: 'Every owner in onboarding: what is next, when to follow up, open to-dos and notes; add rough notes and AI turns them into a clean note and to-dos' },
       // OWNER NOTES (Jon, 2026-12-16): what was said with each owner, and what we owe them.
       { to: '/owner-notes', label: 'Owner notes', hint: 'Internal notes on calls, mail and meetings with owners, and the to-dos that came out of them' },

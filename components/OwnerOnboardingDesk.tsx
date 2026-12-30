@@ -820,6 +820,7 @@ export function OwnerOnboardingDesk() {
           first, the booking links and email settings moved to the foot of the page. */}
       <header className="flex flex-wrap items-center gap-2 mb-4">
         <h1 className="font-serif text-[30px] leading-none text-ink mr-auto">Owner onboarding</h1>
+        <a href="/owner-onboarding/board" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-[13px] font-semibold text-ink">Onboarding board</a>
         <a href="/owner-onboarding/todos" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-[13px] font-semibold text-ink">Onboarding to-dos</a>
         <button type="button" onClick={() => { setCreating(c => !c); setMade(null) }} className="inline-flex items-center gap-1.5 rounded-xl bg-ink text-white px-3.5 py-2 text-[13px] font-semibold"><Plus size={15} /> New owner</button>
       </header>
