@@ -128,7 +128,6 @@ function DateGrid({ rows, size }: { rows: BwRow[]; size: 1 | 2 }) {
   const days = useMemo(() => byDate(rows, size), [rows, size])
   const [n, setN] = useState(14)
   const [open, setOpen] = useState<{ d: string; b: number | null } | null>(null)
-  useEffect(() => { setOpen(null) }, [size, rows])
   const max = Math.max(1, ...days.flatMap(d => d.blocks)), anyNoTime = days.slice(0, n).some(d => d.noTime)
   if (!days.length) return <p className="text-[12.5px] text-muted py-3">No bookings with a known date here.</p>
   const list = open ? rows.filter(r => r.d === open.d && (open.b == null || (open.b === -1 ? r.m == null : r.m != null && Math.floor(r.m / 60 / size) === open.b))).sort((a, b) => (a.m ?? -1) - (b.m ?? -1)) : []
@@ -149,7 +148,7 @@ function DateGrid({ rows, size }: { rows: BwRow[]; size: 1 | 2 }) {
                 <tr>
                   <td className="p-0"><button type="button" onClick={() => tog(d.date, null)} className="w-full text-left text-[11px] text-ink whitespace-nowrap py-1.5 hover:underline">{day(d.date)} <span className="text-muted">{new Date(d.date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'narrow', timeZone: 'UTC' })}</span></button></td>
                   {d.blocks.map((v, i) => { const t = v / max, on = open?.d === d.date && open.b === i; return (
-                    <td key={i} className="p-0"><button type="button" disabled={!v} onClick={() => tog(d.date, i)} title={`${day(d.date, true)}, ${blockLabel(i * size, size)}: ${v} booking${v === 1 ? '' : 's'}`} aria-label={`${day(d.date, true)}, ${blockLabel(i * size, size)}: ${v} bookings`} className={'w-full h-7 rounded text-[11px] ' + (on ? 'ring-2 ring-ink' : '')} style={{ background: v ? `rgb(var(--c-brand-${t > 0.75 ? 700 : t > 0.5 ? 600 : t > 0.25 ? 300 : 100}))` : 'rgb(var(--c-app))', color: t > 0.5 ? '#fff' : 'rgb(var(--c-ink))' }}>{v || ''}</button></td>
+                    <td key={i} className="p-0"><button type="button" disabled={!v} onClick={() => tog(d.date, i)} title={`${day(d.date, true)}, ${blockLabel(i * size, size)}: ${v} booking${v === 1 ? '' : 's'}`} aria-label={`${day(d.date, true)}, ${blockLabel(i * size, size)}: ${v} booking${v === 1 ? '' : 's'}`} className={'w-full h-7 rounded text-[11px] ' + (on ? 'ring-2 ring-ink' : '')} style={{ background: v ? `rgb(var(--c-brand-${t > 0.75 ? 700 : t > 0.5 ? 600 : t > 0.25 ? 300 : 100}))` : 'rgb(var(--c-app))', color: t > 0.5 ? '#fff' : 'rgb(var(--c-ink))' }}>{v || ''}</button></td>
                   ) })}
                   {anyNoTime ? <td className="p-0"><button type="button" disabled={!d.noTime} onClick={() => tog(d.date, -1)} className="w-full h-7 rounded border border-dashed border-line text-[11px] text-muted">{d.noTime || ''}</button></td> : null}
                   <td className="p-0 text-right text-[11.5px] font-semibold text-ink">{d.total}</td>
@@ -224,7 +223,7 @@ export function BookingWindowView({ api, from, to, fq = '', filterN = 0, period,
             <Card>
               <H note="Newest first. Tap a block, or a date, to see the bookings in it.">When the bookings were made</H>
               <div className="flex flex-wrap gap-2 mb-2"><Seg label="Side" value={side} onPick={setSide} opts={[['all', 'All'], ['botanica', 'Botanica'], ['garden', 'Garden']]} /><Seg label="Block size" value={size} onPick={setSize} opts={[[2, '2 hours'], [1, '1 hour']]} /></div>
-              <DateGrid rows={seen} size={size} />
+              <DateGrid key={by + side + size} rows={seen} size={size} />
             </Card>
             <Card>
               <H>By channel</H>
