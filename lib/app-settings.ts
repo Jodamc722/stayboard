@@ -8,7 +8,7 @@
 // bad row, or a transient DB blip can never take a page down. Service-role only.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
-import { mergePresets, type OpsPresets } from './ops-presets'
+import { mergePresets, registryVendorRows, type OpsPresets } from './ops-presets'
 
 export const OPS_PRESETS_KEY = 'ops_presets'
 
@@ -70,17 +70,10 @@ export async function getOpsPresets(): Promise<OpsPresets> {
   // vendors"). Vendors added on /users merge into vendorBuildings here, so every classifier that
   // already reads presets — the engine, the briefs, the boards — picks them up with no call-site
   // changes. Buildings become word-boundary terms; a key collision defers to the stored preset.
+  // Only cleaning companies, and never over a building a preset row decides (lib/ops-presets registryVendorRows).
   try {
     const { getVendors } = await import('./staffing')
-    const have = new Set(presets.vendorBuildings.map(v => v.id))
-    for (const v of await getVendors()) {
-      if (!v.buildings.length || have.has('vendor:' + v.key)) continue
-      presets.vendorBuildings.push({
-        id: 'vendor:' + v.key, label: v.label,
-        terms: [], wordTerms: v.buildings,
-        enabled: true, untracked: false, noBreezeway: false,
-      })
-    }
+    presets.vendorBuildings.push(...registryVendorRows(presets.vendorBuildings, await getVendors()))
   } catch { /* registry table absent — presets alone still stand */ }
   return presets
 }
