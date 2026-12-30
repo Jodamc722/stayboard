@@ -19,7 +19,7 @@ import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { isWorkListing, lockOffParents, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay } from './expected-hours-rules'
+import { isWorkListing, lockOffParents, withCombinedMinutes, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
@@ -97,12 +97,15 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
     if (picks && picks.length) names = picks
     cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names, linked: !!str(t.linked_reservation_id) })
   }
-  const unitMin = (lid: string | null) => { const u = lid ? byL[lid] : null; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
-  const day = expectedDay(cards, unitMin, notField, allow, lockOffParents(units))
+  const parentOf = lockOffParents(units)
+  const own = (lid: string) => { const u = byL[lid]; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
+  const withParts = withCombinedMinutes(parentOf, own)
+  const unitMin = (lid: string | null) => (lid ? withParts(lid) : null)
+  const day = expectedDay(cards, unitMin, notField, allow, parentOf)
   // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
   // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
   const um: Record<string, number> = {}
-  for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = drr.unitMin.get(unitKey(u.unit)); if (m != null) um[u.listingId] = m }
+  for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = withParts(u.listingId); if (m != null) um[u.listingId] = m }
   return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: Array.from(new Set(cards.flatMap(c => c.assignees).filter(n => notField(n)))), rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
 }
 
