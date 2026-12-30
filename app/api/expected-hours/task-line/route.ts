@@ -7,6 +7,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { stampDay } from '@/lib/expected-task-line'
+import { logAdmin } from '@/lib/activity'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -44,5 +45,15 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null)
   const date = dayOk(body?.date)
   if (!date) return NextResponse.json({ ok: false, error: 'pick today or a day in the next week' }, { status: 400 })
-  return NextResponse.json(summary(await stampDay(date, { dry: false })))
+  // Vic 12-30: one run per day at a time (two taps would double the Breezeway calls). Per instance; the envelope is
+  // replaced, so a run on another instance can never stack the block.
+  if (running.has(date)) return NextResponse.json({ ok: false, error: 'already adding for this day; give it a minute' }, { status: 409 })
+  running.add(date)
+  try {
+    const out = summary(await stampDay(date, { dry: false, max: 150 }))
+    // A receipt for every manual Breezeway write: who, the day and the counts. Never task text.
+    await logAdmin({ email: g.access.email, area: 'expected-time', action: 'add', target: date, detail: 'tasks' in out || 'planned' in out ? { planned: (out as any).planned, changed: (out as any).changed, failed: (out as any).failed } : { error: (out as any).error }, req }).catch(() => {})
+    return NextResponse.json(out)
+  } finally { running.delete(date) }
 }
+const running = new Set<string>()

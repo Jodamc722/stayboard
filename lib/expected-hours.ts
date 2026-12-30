@@ -19,7 +19,7 @@ import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { isWorkListing, lockOffParents, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay } from './expected-hours-rules'
+import { isWorkListing, lockOffParents, withCombinedMinutes, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay, type EhClean } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
@@ -37,7 +37,7 @@ async function workListings(): Promise<{ listingId: string; unit: string; buildi
   }))
 }
 
-export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean } = {}): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
+export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean } = {}): Promise<EhDay & { estimated: { listingId: string; unit: string }[]; date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     workListings(),
@@ -97,13 +97,21 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
     if (picks && picks.length) names = picks
     cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names, linked: !!str(t.linked_reservation_id) })
   }
-  const unitMin = (lid: string | null) => { const u = lid ? byL[lid] : null; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
-  const day = expectedDay(cards, unitMin, notField, allow, lockOffParents(units))
+  const parentOf = lockOffParents(units)
+  const own = (lid: string) => { const u = byL[lid]; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
+  const withParts = withCombinedMinutes(parentOf, own)
+  const unitMin = (lid: string | null) => (lid ? withParts(lid) : null)
+  const day0 = expectedDay(cards, unitMin, notField, allow, parentOf)
+  // Mark the cleans whose time is our sides-added estimate, and list the combined names Eric's app is missing (for Dana/Eric).
+  const estCard = new Set(cards.filter(c => c.listingId && withParts.estimated(c.listingId)).map(c => c.id))
+  const mark = (c: EhClean): EhClean => (estCard.has(c.id) ? { ...c, est: true } : c)
+  const day = { ...day0, people: day0.people.map(p => ({ ...p, cleans: p.cleans.map(mark) })), unassigned: { ...day0.unassigned, cleans: day0.unassigned.cleans.map(mark) } }
+  const estimated = units.filter(u => (market === 'All' || u.market === market) && withParts.estimated(u.listingId)).map(u => ({ listingId: u.listingId, unit: u.unit }))
   // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
   // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
   const um: Record<string, number> = {}
-  for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = drr.unitMin.get(unitKey(u.unit)); if (m != null) um[u.listingId] = m }
-  return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: Array.from(new Set(cards.flatMap(c => c.assignees).filter(n => notField(n)))), rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
+  for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = withParts(u.listingId); if (m != null) um[u.listingId] = m }
+  return { ...day, estimated, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: Array.from(new Set(cards.flatMap(c => c.assignees).filter(n => notField(n)))), rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
 }
 
 /** For the Field Run (ops_brief.show_expected_hours): the whole day (person chips, unit times, who isn't credited) and

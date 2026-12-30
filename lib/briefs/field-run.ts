@@ -301,11 +301,12 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
   const cleansFirst = await getSetting<any>('ops_brief', {}).then(v => v?.cleans_first === true).catch(() => false)
   const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
   const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
+  const ehEst = new Set(eh ? eh.all.estimated.map(x => x.listingId) : [])
   const ehRow = (c: Clean) => {
     if (!eh) return ''
     const m = rowMinFor(str(c.lid), c.assignee.split(','), eh.all.unitMin, eh.all.allow, ehNot)
     // Bree 12-30: a unit with no DRR time says so; a second live departure clean on the unit is counted once and named.
-    return ` <span style="${T.muted};font-size:11.5px">· ${m == null ? pick('no time set', 'sin tiempo asignado') : hm(m)}${ehDup.has(str(c.lid)) ? ' · ' + pick('duplicate task', 'tarea duplicada') : ''}</span>`
+    return ` <span style="${T.muted};font-size:11.5px">· ${m == null ? pick('no time set', 'sin tiempo asignado') : hm(m) + (ehEst.has(str(c.lid)) ? ' ' + pick('est. (sides added)', 'est. (suma de las partes)') : '')}${ehDup.has(str(c.lid)) ? ' · ' + pick('duplicate task', 'tarea duplicada') : ''}</span>`
   }
   const stateOf = (c: Clean) => c.state === 'done' ? pill(t('done'), 'green') : c.state === 'running' ? pill(t('in progress'), 'amber') : `<span style="${T.faint}">${pick('scheduled', 'programada')}</span>`
   const ownerOf = (c: Clean) => /UNASSIGNED/.test(c.assignee) ? '' : personName(first(c.lead || c.assignee.split(',')[0].trim()))

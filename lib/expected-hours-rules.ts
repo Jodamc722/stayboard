@@ -83,7 +83,7 @@ export function short(min: number): string {
 }
 
 export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[]; linked?: boolean }
-export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean }
+export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean; est?: boolean }
 export type EhPerson = { name: string; cleans: EhClean[]; cleanMin: number; expectedMin: number }
 export type EhDay = {
   allow: number
@@ -109,7 +109,34 @@ export function lockOffParents(units: { listingId: string; unit: string }[]): Re
   for (const u of units) { if (loPartOf(u.unit)) continue; const b = loBase(u.unit); byBase.set(b, [...(byBase.get(b) || []), u.listingId]) }
   const out: Record<string, string> = {}
   for (const u of units) { const p = loPartOf(u.unit); const c = p ? byBase.get(p) : undefined; if (c && c.length === 1 && c[0] !== u.listingId) out[u.listingId] = c[0] }
+  // SLASH PAIRS (Hazel 12-30: Capri 109/110, 115/116): "Capri 109/110" is the two rooms "Capri 109" and "Capri 110" booked
+  // as one. Each room listing is a part of the pair, when exactly one listing has that room's name.
+  for (const u of units) {
+    const m = loBase(u.unit).match(/^(.*?)(\d{2,})\/(\d{2,})$/)
+    if (!m) continue
+    for (const room of [m[1] + m[2], m[1] + m[3]]) {
+      const c = byBase.get(room.replace(/\s+/g, ' ').trim())
+      if (c && c.length === 1 && c[0] !== u.listingId && !out[c[0]]) out[c[0]] = u.listingId
+    }
+  }
   return out
+}
+/** Eric's minutes for a combined listing he has no time for (Nico/Hazel 12-30: "Arya 1418 Full" has none, its two sides do):
+ *  the sum of its parts' minutes, only when every part has one. A listing with its own time keeps it. */
+export function withCombinedMinutes(parentOf: Record<string, string>, direct: (lid: string) => number | null): ((lid: string) => number | null) & { estimated: (lid: string) => boolean } {
+  const parts = new Map<string, string[]>()
+  for (const [part, par] of Object.entries(parentOf)) parts.set(par, [...(parts.get(par) || []), part])
+  const sum = (lid: string): number | null => {
+    const ps = parts.get(lid)
+    if (!ps || ps.length < 2) return null
+    let t = 0
+    for (const p of ps) { const m = direct(p); if (m == null) return null; t += m }
+    return t
+  }
+  const f = ((lid: string) => { const own = direct(lid); return own != null ? own : sum(lid) }) as ((lid: string) => number | null) & { estimated: (lid: string) => boolean }
+  /** True when the time is our sides-added estimate (Hazel 12-30: label it, keep it out of Breezeway and over-hours alerts). */
+  f.estimated = (lid: string) => direct(lid) == null && sum(lid) != null
+  return f
 }
 /** When the combined listing departs that day, a departure clean on one of its parts with no booking of its own is the same
  *  turn: it leaves the counts (shown as a possible duplicate) and its people join the combined clean, so the hours split. */
@@ -275,8 +302,9 @@ export function withExpectedBlock(desc: unknown, block: string | null): string {
 /** Task id → { min, people } for every open departure clean on the day that has a DRR time (dedupe already applied). */
 export function taskPlan(d: EhDay): Record<string, { min: number; people: number }> {
   const out: Record<string, { min: number; people: number }> = {}
-  for (const p of d.people) for (const c of p.cleans) if (!c.done && c.min != null) out[c.id] = { min: c.min, people: Math.round(1 / (c.share || 1)) }
-  for (const c of d.unassigned.cleans) if (!c.done && c.min != null) out[c.id] = { min: c.min, people: 1 }
+  // Hazel 12-30: a sides-added estimate is ours, not Eric's, so it never goes into a Breezeway task.
+  for (const p of d.people) for (const c of p.cleans) if (!c.done && c.min != null && !c.est) out[c.id] = { min: c.min, people: Math.round(1 / (c.share || 1)) }
+  for (const c of d.unassigned.cleans) if (!c.done && c.min != null && !c.est) out[c.id] = { min: c.min, people: 1 }
   return out
 }
 
