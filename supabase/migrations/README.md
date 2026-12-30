@@ -8,6 +8,7 @@ to be safe to run twice.
 
 - **Fifteen numbers are used twice:** 032, 047, 048, 049, 050, 051, 059, 069, 073, 074, 075, 076,
   077, 084 and 093. Each pair is two different migrations that happen to share a number.
+- **Also 262 (2026-12-30):** `262_mail_state.sql` and `262_owner_todos_checklist.sql`. The next free number after them is 263.
 - **Never renumber an applied file.** Cite a migration by its full file name
   (`073_guest_calls.sql`, not "073").
 - **Never used:** 089 and 119–129.

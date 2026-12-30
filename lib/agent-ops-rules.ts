@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite', 'guesty_cleaning_fee'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -32,6 +32,7 @@ export type CleanArgs =
   | { op: 'training_sync' } & TsArgs
   | { op: 'guesty_block_nights'; listingId: string; from: string; to: string; note: string }
   | { op: 'training_seed' }
+  | { op: 'guesty_cleaning_fee'; listingId: string; cleaningFee: number; expectNow: number }
   | { op: 'guesty_price_adjust'; reservationId: string; adjustments: PaAdj[]; expectSubTotal: number; expectTaxes: number | null }
   | { op: 'guesty_reservation_create'; listingId: string; checkIn: string; checkOut: string; guestId: string | null; guestFromCode: string | null; fareAccommodation: number; fareCleaning: number; source: string }
   | { op: 'bz_task_close'; tasks: BzCloseItem[] }
@@ -112,6 +113,17 @@ export const GL_PROPERTY_TYPES = ['Apartment', 'House', 'Condominium', 'Townhous
 export const GL_MAX_BLOCK_DAYS = 400
 /** Optional starting nightly base rate in USD (Jon 2026-12-12: "set base rate at 1000 for now"). Whole dollars, 25-5000. */
 export const GL_MIN_BASE = 25, GL_MAX_BASE = 5000, GL_MAX_CLEANING = 1000
+/** guesty_cleaning_fee: the most one row may move a live fee, either way. */
+export const CF_MAX_STEP = 150
+/** guesty_cleaning_fee: why a live listing's fee is not changed, or null (already at the new fee is fine). */
+export function cfRefusal(l: any, a: { cleaningFee: number; expectNow: number }): string | null {
+  if (!l?._id) return 'no such Guesty listing'
+  if (l.active === false) return 'listing is archived'
+  const cur = Number(l?.prices?.cleaningFee)
+  if (cur === a.cleaningFee) return null
+  if (cur !== a.expectNow) return `the fee is $${Number.isFinite(cur) ? cur : '?'} now, not the $${a.expectNow} this row was approved against`
+  return null
+}
 /** A price row only runs on a listing whose calendar stays shut until the team opens it (Jon 12-17). */
 export function glPriceRefusal(p: { basePrice?: number; cleaningFee?: number; calendarBlocked?: true }, l: any): string | null {
   if (p.basePrice === undefined && p.cleaningFee === undefined) return null
@@ -767,6 +779,20 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
     case 'training_seed':
       // Load the role course (Jon 12-14, card "load the courses as drafts"): the idempotent seedStarter, nothing else.
       return { ok: true, args: { op } }
+    case 'guesty_cleaning_fee': {
+      // A LIVE LISTING'S CLEANING FEE (Jon 12-30: "increase it to 350" on Salato). guesty_listing_set only prices blocked,
+      // onboarding-tagged listings; this changes the one field on a live listing, pinned to the fee it has now. Guesty
+      // keeps each booking's own fee, so only new quotes change.
+      const listingId = s(o.listingId)
+      if (!/^[a-f0-9]{24}$/.test(listingId)) return { ok: false, error: 'listingId must be a Guesty listing id' }
+      const num = (x: any) => (typeof x === 'number' ? x : Number(s(x) || NaN))
+      const v = num(o.cleaningFee), now = num(o.expectNow)
+      if (!Number.isInteger(v) || v < 0 || v > GL_MAX_CLEANING) return { ok: false, error: `cleaningFee must be whole dollars 0-${GL_MAX_CLEANING}` }
+      if (!Number.isInteger(now) || now < 0 || now > GL_MAX_CLEANING) return { ok: false, error: 'expectNow (the fee the listing has now, whole dollars) is required' }
+      if (v === now) return { ok: false, error: 'cleaningFee is the same as expectNow' }
+      if (Math.abs(v - now) > CF_MAX_STEP) return { ok: false, error: `one row moves the fee at most $${CF_MAX_STEP}` }
+      return { ok: true, args: { op, listingId, cleaningFee: v, expectNow: now } }
+    }
     case 'guesty_price_adjust': {
       // FIX A BOOKING'S LINES (Jon 12-14, David's booking: Guesty added a Monthly Discount to the agreed rate). Moves
       // existing folio lines by set amounts; the runner refuses unless the resulting subtotal is exactly expectSubTotal.
@@ -1354,7 +1380,7 @@ export const APPROVAL_REF = /^cmsg_[A-Za-z0-9]{10,}$/
  *  second Salato 306 title, copy and photo set under its own approval, so a live listing write must cite a yes given in
  *  the Agents project, whose message ids all start with this prefix. A speed bump against a parallel chat, not a
  *  security control: the runner still needs an approver and a cmsg_ ref like any live row. */
-export const LISTING_OPS: readonly string[] = ['guesty_listing_create', 'guesty_listing_set', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'guesty_rooms_set', 'photo_import_push']
+export const LISTING_OPS: readonly string[] = ['guesty_cleaning_fee', 'guesty_listing_create', 'guesty_listing_set', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'guesty_rooms_set', 'photo_import_push']
 export const PROJECT_REF_PREFIX = 'cmsg_01TLkxVSaMyT8E9pjAAXLsWq'
 export const LISTING_REF_REASON = 'listing changes are handled in the Agents project only (Jon 12-23): this approval_ref is not a yes given there, so ask Jon in that project and cite his message'
 

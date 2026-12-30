@@ -298,7 +298,7 @@ export const chaseRefreshable = (status: string, versionsByJon: number) => (stat
 const OP_WORDS: Record<string, string> = {
   guesty_listing_update: 'Listing text or amenities updated', guesty_listing_set: 'Listing settings changed', guesty_listing_create: 'Listing created',
   guesty_listing_photos_reorder: 'Photos reordered', photo_import_push: 'Photos loaded', guesty_rooms_set: 'Beds and baths set', guesty_block_nights: 'Nights blocked',
-  guesty_price_adjust: 'Prices adjusted', guesty_reservation_create: 'Reservation added', bz_task: 'Breezeway task created', bz_task_close: 'Breezeway tasks closed',
+  guesty_price_adjust: 'Prices adjusted', guesty_cleaning_fee: 'Cleaning fee changed', guesty_reservation_create: 'Reservation added', bz_task: 'Breezeway task created', bz_task_close: 'Breezeway tasks closed',
   bz_task_delete: 'Breezeway tasks deleted', bz_task_comment: 'Breezeway task comment', slack_post: 'Slack post', slack_update: 'Slack post edited', slack_delete: 'Slack post deleted',
   slack_join: 'Joined a Slack channel', review_reply: 'Review answered', onboard_link_listing: 'Onboarding linked to a listing', onboard_record_create: 'Onboarding record created',
   agreement_import: 'Agreement imported', guidebook_retag: 'Guidebook retagged', training_sync: 'Training synced', training_seed: 'Training set up', garden_member: 'Garden team member added',
