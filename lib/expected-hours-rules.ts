@@ -18,12 +18,20 @@ export type ExpectedCfg = {
   allow: number | null
   /** The Slack send to supervisors. Off until Jon has seen the sample. */
   send: boolean
+  /** County pay per hour for the "est." dollars (Hazel 12-30, from the P&L table). null = not confirmed, no dollars shown. */
+  rates: Record<string, number | null>
 }
+export const DEFAULT_RATES: Record<string, number | null> = { Miami: 21.23, Broward: 20.76, North: null }
 export function readExpectedCfg(raw: any): ExpectedCfg {
   const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const a = Number(v.allow)
-  return { allow: v.allow != null && Number.isFinite(a) && a >= 0 && a <= 0.5 ? a : null, send: v.send === true }
+  const rates: Record<string, number | null> = { ...DEFAULT_RATES }
+  const vr = v.rates && typeof v.rates === 'object' ? v.rates : {}
+  for (const m of Object.keys(DEFAULT_RATES)) if (m in vr) { const n = Number(vr[m]); rates[m] = vr[m] != null && Number.isFinite(n) && n > 0 && n < 100 ? n : null }
+  return { allow: v.allow != null && Number.isFinite(a) && a >= 0 && a <= 0.5 ? a : null, send: v.send === true, rates }
 }
+/** Estimated labor dollars for expected minutes at a county rate; null when the rate isn't set. Whole dollars. */
+export const dollars = (expectedMin: number, rate: number | null | undefined) => (rate != null && rate > 0 ? Math.round((expectedMin / 60) * rate) : null)
 
 /** The allowance in use: the setting's, else Eric's meta.budgetAllow, else 0.2 (Eric's guide). Never outside 0..0.5. */
 export function allowOf(cfg: ExpectedCfg, drrMeta: any): number {

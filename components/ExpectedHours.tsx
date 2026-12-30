@@ -5,13 +5,13 @@
 // Read-only. ?date=YYYY-MM-DD&market=Miami|Broward|North (both kept in the URL so the Slack link opens the same view).
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { hm, short } from '@/lib/expected-hours-rules'
+import { hm, short, withAllow, dollars } from '@/lib/expected-hours-rules'
 
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480'
 const MARKETS = ['Miami', 'Broward', 'North']
 const mkLabel = (m: string) => (m === 'North' ? 'Palm Beach' : m)
 type Clean = { id: string; unit: string; min: number | null; share: number; done: boolean }
-type Day = { ok: boolean; error?: string; date: string; market: string; allow: number; people: { name: string; cleans: Clean[]; cleanMin: number; expectedMin: number }[]; unassigned: { cleans: Clean[]; cleanMin: number; expectedMin: number }; missing: { id: string; unit: string }[]; complete: boolean; total: { cleans: number; cleanMin: number; expectedMin: number }; drrSyncedAt: string | null; drrOk: boolean }
+type Day = { ok: boolean; error?: string; date: string; market: string; allow: number; people: { name: string; cleans: Clean[]; cleanMin: number; expectedMin: number }[]; unassigned: { cleans: Clean[]; cleanMin: number; expectedMin: number }; missing: { id: string; unit: string }[]; complete: boolean; total: { cleans: number; cleanMin: number; expectedMin: number }; drrSyncedAt: string | null; drrOk: boolean; rate: number | null }
 const tomorrowET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(Date.now() + 86400000))
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const dayLabel = (iso: string) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' })
@@ -36,7 +36,7 @@ export function ExpectedHours() {
       <header className="mb-4">
         <p className="text-[11px] uppercase tracking-[0.18em] text-muted font-semibold">Scheduler</p>
         <h1 className="text-2xl font-bold text-ink mt-1 tracking-tight">Expected hours · {mkLabel(market)} · {dayLabel(date)}</h1>
-        <p className="text-[13px] text-muted mt-1">Each cleaner&apos;s day from the unit times in Eric&apos;s KPI scorecard, with {pct}% added back for driving and breaks, rounded to 15 minutes. Departure cleans only; a shared clean is split evenly.</p>
+        <p className="text-[13px] text-muted mt-1">Each cleaner&apos;s day from the unit times in Eric&apos;s KPI scorecard, with {pct}% added back for driving and breaks, rounded to 15 minutes. Departure cleans only; a shared clean is split evenly.{d && d.rate ? ` Dollars are estimates at $${d.rate.toFixed(2)} an hour.` : d ? ' No pay rate is set for this market yet, so no dollars.' : ''}</p>
       </header>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <button onClick={() => go(addDays(date, -1), market)} className="h-8 rounded-lg border border-line bg-white px-2.5 text-[12.5px]">Previous day</button>
@@ -54,13 +54,13 @@ export function ExpectedHours() {
           {d.people.map(p => (
             <section key={p.name} className="rounded-2xl border border-line bg-white p-4">
               <div className="flex items-baseline justify-between"><h3 className="text-[14px] font-semibold text-ink">{p.name}</h3><span className="text-[15px] font-bold tabular-nums" style={{ color: NAVY }}>{hm(p.expectedMin)}</span></div>
-              <p className="text-[12px] text-muted">{p.cleans.length} clean{p.cleans.length === 1 ? '' : 's'} · {short(p.cleanMin)} cleaning time</p>
-              <ul className="mt-2 divide-y divide-[#EEF0F4]">{p.cleans.map(c => <Row key={c.id} c={c} />)}</ul>
+              <p className="text-[12px] text-muted">{p.cleans.length} clean{p.cleans.length === 1 ? '' : 's'} · {short(p.cleanMin)} cleaning time{d.rate ? ` · $${dollars(p.expectedMin, d.rate)} labor est.` : ''}</p>
+              <ul className="mt-2 divide-y divide-[#EEF0F4]">{p.cleans.map(c => <Row key={c.id} c={c} allow={d.allow} rate={d.rate} />)}</ul>
             </section>))}
           {d.unassigned.cleans.length > 0 && (
             <section className="rounded-2xl border bg-white p-4" style={{ borderColor: NAVY }}>
               <div className="flex items-baseline justify-between"><h3 className="text-[14px] font-semibold text-ink">Nobody on it yet</h3><span className="text-[15px] font-bold tabular-nums" style={{ color: NAVY }}>{hm(d.unassigned.expectedMin)}</span></div>
-              <ul className="mt-2 divide-y divide-[#EEF0F4]">{d.unassigned.cleans.map(c => <Row key={c.id} c={c} />)}</ul>
+              <ul className="mt-2 divide-y divide-[#EEF0F4]">{d.unassigned.cleans.map(c => <Row key={c.id} c={c} allow={d.allow} rate={d.rate} />)}</ul>
             </section>)}
           {d.missing.length > 0 && (
             <section className="rounded-2xl p-4" style={{ background: SAND }}>
@@ -73,11 +73,14 @@ export function ExpectedHours() {
   )
 }
 
-function Row({ c }: { c: Clean }) {
+function Row({ c, allow, rate }: { c: Clean; allow: number; rate: number | null }) {
+  // Each unit: Eric's cleaning time, then the time on the clock with the allowance, then the labor dollars (est.).
+  const exp = c.min == null ? null : withAllow(c.min * c.share, allow)
+  const usd = exp == null ? null : dollars(exp, rate)
   return (
     <li className="flex items-center justify-between py-1.5 text-[13px]">
       <span className="text-ink">{c.unit}{c.share < 1 ? <span className="text-muted"> · shared, 1/{Math.round(1 / c.share)}</span> : null}{c.done ? <span className="text-muted"> · done</span> : null}</span>
-      <span className="tabular-nums text-muted">{c.min == null ? 'no time' : short(c.min * c.share)}</span>
+      <span className="tabular-nums text-muted">{c.min == null || exp == null ? 'no time' : `${short(c.min * c.share)} cleaning · ${short(exp)} on the clock${usd != null ? ` · $${usd} est.` : ''}`}</span>
     </li>
   )
 }

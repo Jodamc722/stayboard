@@ -20,7 +20,7 @@ import { EXPECTED_HOURS_KEY, readExpectedCfg, allowOf, expectedDay, type EhCard,
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 
-export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[] }> {
+export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     liveListings(),
@@ -82,5 +82,5 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
   // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and who is never credited.
   const um: Record<string, number> = {}
   for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = drr.unitMin.get(unitKey(u.unit)); if (m != null) um[u.listingId] = m }
-  return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: not }
+  return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: not, rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
 }
