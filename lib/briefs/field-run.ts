@@ -26,6 +26,7 @@ import { briefHours } from '@/lib/expected-hours'
 import { personMinFor, rowMinFor, unassignedMinFor, hm } from '@/lib/expected-hours-rules'
 import { nameMatches as samePerson } from '@/lib/person-name'
 import { marketOf } from '@/lib/segments'
+import { CLEAN_ORDER_KEY, readStore } from '@/lib/clean-order-rules'
 import { guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
 
@@ -345,7 +346,27 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
   const confirmRows = toConfirm.length
     ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.amber}">${pick('TO CONFIRM, GUEST IN HOUSE', 'POR CONFIRMAR, HUÉSPED DENTRO')}</b> <span style="${T.muted};font-size:12px">· ${toConfirm.length} — ${pick('confirm with the guest before assigning', 'confirmar con el huésped antes de asignar')}</span></td></tr>` + toConfirm.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
     : ''
-  const personRows = personOrder.map(n => personHead(n, cleansByPerson[n]) + cleansByPerson[n].slice().sort(runOrder).map((c, i) => cleanRow(c, i + 1, n)).join('')).join('')
+  // A SET ORDER (Jon 12-30, /schedule/clean-order; Hazel: brief first): when a supervisor set this cleaner's order for
+  // today, her run is numbered in that order, with a small "order set" chip. No order set = the run as before.
+  const setOrders = await getSetting<any>(CLEAN_ORDER_KEY, null).then(v => readStore(v)[today] || {}).catch(() => ({} as Record<string, { ids: string[] }>))
+  const orderMarkets = market === 'Broward' ? ['Broward', 'North'] : [market]
+  const orderFor = (list: Clean[]): string[] | null => {
+    for (const [k, e] of Object.entries(setOrders)) {
+      const [mk, who] = [k.split('|')[0], k.split('|').slice(1).join('|')]
+      if (!orderMarkets.includes(mk)) continue
+      if (list.some(c => samePerson(str(c.lead || c.assignee.split(',')[0]).trim(), who))) return e.ids
+    }
+    return null
+  }
+  const runFor = (list: Clean[]): { rows: Clean[]; set: boolean } => {
+    const ids = orderFor(list)
+    if (!ids) return { rows: list.slice().sort(runOrder), set: false }
+    const pos = new Map(ids.map((id, i) => [id, i]))
+    const known = list.filter(c => pos.has(str(c.lid))).sort((a, b) => (pos.get(str(a.lid)) as number) - (pos.get(str(b.lid)) as number))
+    return { rows: [...known, ...list.filter(c => !pos.has(str(c.lid))).sort(runOrder)], set: true }
+  }
+  const setChip = `<span style="display:inline-block;margin-left:4px;padding:1px 7px;border-radius:9px;background:#F3EADB;color:#142143;font-size:11px;font-weight:700">${pick('order set', 'orden fijado')}</span>`
+  const personRows = personOrder.map(n => { const r = runFor(cleansByPerson[n]); return personHead(n, cleansByPerson[n]).replace('</b> ', r.set ? '</b>' + setChip + ' ' : '</b> ') + r.rows.map((c, i) => cleanRow(c, i + 1, n)).join('') }).join('')
   const th = (x: string, right = false) => `<th style="padding:4px 6px 4px 0;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6D7480;text-align:${right ? 'right' : 'left'}">${x}</th>`
   const ehTotal = eh && (eh.totals.expectedMin > 0 || eh.totals.noTime > 0) ? `<p style="margin:4px 0 6px;font-size:12.5px;color:#0A175F"><b>${pick('Total hours allocated', 'Horas asignadas')}: ${hm(eh.totals.expectedMin)}</b>${eh.totals.noTime ? ` + ${eh.totals.noTime} ${eh.totals.noTime === 1 ? pick('clean with no time', 'limpieza sin tiempo') : pick('cleans with no time', 'limpiezas sin tiempo')}` : ''} · ${eh.totals.people === 0 ? pick('nobody assigned yet', 'nadie asignado aún') : `${eh.totals.people} ${eh.totals.people === 1 ? pick('housekeeper', 'persona de limpieza') : pick('housekeepers', 'personas de limpieza')}`}</p>` : ''
   // Staffing line (Hazel 12-30): the day's turns against field cleaners on shift, time only, same switch.
