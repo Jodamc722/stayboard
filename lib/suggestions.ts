@@ -47,7 +47,7 @@ import { pendingForUnits, stampDescription, type PendingTask } from './pending-w
 import { isLiveStay } from './stay-status'
 import {
   CADENCE_KEY, resolveCadences, cadenceRe, daysBetween, matchOrder,
-  type CadenceCfg, type CadenceDef, skipsBuilding,
+  type CadenceCfg, type CadenceDef, skipsBuilding, inBuildingList,
 } from './cadences'
 import { acTypeMap, equipmentMatches } from './unit-equipment'
 
@@ -662,7 +662,7 @@ export async function buildSuggestions(date: string): Promise<SuggestionRun> {
       const scopeB = c.scopeBuildings || [], scopeU = c.scopeUnits || []
       if (scopeB.length || scopeU.length) {
         const norm = (x: string) => String(x || '').trim().toLowerCase()
-        const inScope = scopeB.some(b => norm(b) === meta.bucket || norm(b) === norm(meta.building || ''))
+        const inScope = inBuildingList(scopeB, [meta.bucket, meta.building, meta.name])
           || scopeU.some(u => u === lid || norm(u) === norm(meta.name))
         if (!inScope) { drop(`outside the ${c.label.toLowerCase()} list`); continue }
       }
