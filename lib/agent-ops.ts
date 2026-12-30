@@ -1002,14 +1002,25 @@ function trim(v: any): any {
   try { const t = JSON.stringify(v ?? null); return t.length <= 8000 ? JSON.parse(t) : { cut: true, head: t.slice(0, 8000) } } catch { return { error: 'unserialisable result' } }
 }
 
+/** Ops that take a second and that someone is usually waiting on: run before big batches. */
+export const QUICK_OPS = ['slack_post', 'slack_update', 'slack_delete']
+
 export async function runAgentOps(): Promise<{ ok: boolean; taken: number; ran: number; refused: number; errors: string[] }> {
   const db = supabaseAdmin()
   const errors: string[] = []
   // Rows cut off mid-run (the function timed out) are marked unknown, never re-run.
   const { data: stuck } = await db.from('agent_ops').select('id,ran_at').eq('status', 'running').limit(50)
   for (const r of (stuck || []) as any[]) if (isStuck(r.ran_at, Date.now())) await db.from('agent_ops').update({ status: 'unknown', result: { error: 'still running after 15 minutes; not retried, check before queuing again' } }).eq('id', r.id).eq('status', 'running')
-  const { data, error } = await db.from('agent_ops').select('id,op,args,dry,approved_by,approval_ref,status').eq('status', 'queued').order('id', { ascending: true }).limit(MAX_PER_RUN)
+  // Quick Slack rows go first (GM thread 12-27: two posts Jon asked for waited 30 minutes behind a photo batch). Each
+  // group keeps its own id order, and the run size stays MAX_PER_RUN.
+  const cols = 'id,op,args,dry,approved_by,approval_ref,status'
+  const q1 = await db.from('agent_ops').select(cols).eq('status', 'queued').in('op', QUICK_OPS).order('id', { ascending: true }).limit(MAX_PER_RUN)
+  if (q1.error) return { ok: false, taken: 0, ran: 0, refused: 0, errors: [q1.error.message] }
+  const quick = (q1.data || []) as any[]
+  const q2 = quick.length >= MAX_PER_RUN ? { data: [], error: null } : await db.from('agent_ops').select(cols).eq('status', 'queued').not('op', 'in', '(' + QUICK_OPS.join(',') + ')').order('id', { ascending: true }).limit(MAX_PER_RUN - quick.length)
+  const error = q2.error
   if (error) return { ok: false, taken: 0, ran: 0, refused: 0, errors: [error.message] }
+  const data = [...quick, ...((q2.data || []) as any[])]
   let live = 0, ran = 0, refused = 0
   // Standing yeses (Jon, once, on a card): only STANDING_OPS can use them (lib/agent-ops-rules).
   const standing = await getSetting<Standing>('agent_ops_standing', {}).catch(() => ({} as Standing))
