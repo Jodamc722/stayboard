@@ -15,12 +15,12 @@ import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { EXPECTED_HOURS_KEY, readExpectedCfg, allowOf, expectedDay, type EhCard, type EhDay } from './expected-hours-rules'
+import { EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, type EhCard, type EhDay } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 
-export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
+export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: { sup: string[]; list: string[] }; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     liveListings(),
@@ -56,8 +56,8 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
 
   // Not credited: each market's supervisor, people who work mostly off Breezeway, and accounts that are not staff.
   const list = (x: any): string[] => (Array.isArray(x) ? x.map(str).filter(Boolean).slice(0, 50) : [])
-  const not = [...Object.values(auto?.supervisors || {}).map(str), ...list(kpiCfg?.outsideBreezeway), ...list(kpiCfg?.excludeStaff)].filter(Boolean)
-  const notField = (n: string) => not.some(x => nameMatches(n, x) || n.split(/\s+/)[0].toLowerCase() === x.toLowerCase())
+  const not = { sup: Object.values(auto?.supervisors || {}).map(str).filter(Boolean), list: [...list(kpiCfg?.outsideBreezeway), ...list(kpiCfg?.excludeStaff)] }
+  const notField = notFieldOf(not, nameMatches)
 
   const cards: EhCard[] = []
   for (const t of rows) {

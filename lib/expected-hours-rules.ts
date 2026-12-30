@@ -40,6 +40,22 @@ export function allowOf(cfg: ExpectedCfg, drrMeta: any): number {
   return Number.isFinite(m) && m >= 0 && m <= 0.5 ? m : 0.2
 }
 
+/**
+ * Who is never credited. Supervisors are stored by first name, so a first-name match counts for them. The
+ * outsideBreezeway / excludeStaff lists match on the full name only (Hazel 12-30: a list entry "George" must not drop
+ * every other George who cleans). `full(a, b)` is the full-name matcher (lib/person-name nameMatches).
+ */
+export function notFieldOf(skip: { sup: string[]; list: string[] }, full: (a: string, b: string) => boolean): (name: string) => boolean {
+  const low = (x: string) => x.trim().toLowerCase().replace(/\s+/g, ' ')
+  const first = (x: string) => low(x).split(' ')[0]
+  return (name: string) => {
+    const n = low(name)
+    if (!n) return false
+    if (skip.sup.some(x => x.trim() && first(name) === first(x))) return true
+    return skip.list.some(x => { const e = low(x); if (!e) return false; return e.includes(' ') ? full(name, x) : n === e })
+  }
+}
+
 /** Cleaning minutes → expected minutes on the clock: ÷ (1 − allowance). */
 export const withAllow = (min: number, allow: number) => min / (1 - allow)
 /** Nearest 15 minutes. */
