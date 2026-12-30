@@ -40,7 +40,8 @@ export function GmBoard() {
   const [filterOpen, setFilterOpen] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [notReady, setNotReady] = useState(false)
-  const say = (m: string) => { setToast(m); setTimeout(() => setToast(t => (t === m ? null : t)), 6000) }
+  const [undo, setUndo] = useState<null | (() => Promise<void>)>(null)
+  const say = (m: string, u: null | (() => Promise<void>) = null) => { setToast(m); setUndo(() => u); setTimeout(() => setToast(t => { if (t === m) { setUndo(null); return null } return t }), u ? 9000 : 6000) }
 
   const load = useCallback(async () => {
     try {
@@ -86,7 +87,7 @@ export function GmBoard() {
     return true
   }
   const membersOf = (it: BoardItem): { source: string; id: string }[] => it.kids?.length ? it.kids.flatMap(membersOf) : [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
-  const afterClose = (it: BoardItem, msg: string) => {
+  const afterClose = (it: BoardItem, msg: string, u: null | (() => Promise<void>) = null) => {
     const list = shown.filter(x => x.section === it.section)
     const i = list.findIndex(x => x.key === it.key)
     // A row inside a group closes alone; the group goes when its last row does.
@@ -97,7 +98,7 @@ export function GmBoard() {
       return kids.length > 1 ? [{ ...x, kids, main: x.main && { ...x.main, label: `Mark all ${kids.length} done` } }] : kids
     }))
     setOpenKey(list[i + 1]?.key || null)
-    say(msg)
+    say(msg, u)
   }
 
   const run = async (it: BoardItem, a: Act) => {
@@ -116,7 +117,12 @@ export function GmBoard() {
     }
     if (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done') {
       const j = await todo({ action: 'done', key: it.key, members: membersOf(it), title: it.title, due: it.due })
-      if (j) { afterClose(it, j.next ? `Done. It repeats: the next one is due ${dayWord(j.next, today)}. Nothing was sent.` : 'Done. Nothing was sent.'); if (j.next) load() }
+      if (j) {
+        // Undo opens every member again. A repeat already made its next copy, so it has no Undo here.
+        const back = j.next ? null : async () => { if (await post({ action: 'reopen', members: membersOf(it) })) { setToast('Brought back.'); setUndo(null); await load() } }
+        afterClose(it, j.next ? `Done. It repeats: the next one is due ${dayWord(j.next, today)}. Nothing was sent.` : 'Done. Nothing was sent.', back)
+        if (j.next) load()
+      }
       return
     }
     if (a.id === 'desk_ready') { if (await deskPatch(it.id, { status: 'ready' })) afterClose(it, 'Approved on your desk. Nothing was paid.'); return }
@@ -161,6 +167,7 @@ export function GmBoard() {
           </div> : null}
           {!items ? <p className="gs-empty">Loading…</p> : null}
           {items && !shown.length ? <div className="gs-empty"><h2>Nothing here</h2><p>{owner || area ? 'Nothing matches these filters.' : 'New asks land here when they need you.'}</p></div> : null}
+          {items && shown.length ? <div className="gb-heads" aria-hidden="true"><span>Task</span><span>Owner</span><span>Due</span><span>Area</span></div> : null}
           {items && !owner && !area && !shown.length ? null : SECTIONS.map(s => {
             const list = shown.filter(i => i.section === s.id)
             if (!list.length && (owner || area)) return null
@@ -196,7 +203,7 @@ export function GmBoard() {
           })}
         </>}
       </div></main>
-      {toast ? <div className="gd-toast" role="status"><span>{toast}</span><button type="button" onClick={() => setToast(null)}>OK</button></div> : null}
+      {toast ? <div className="gd-toast" role="status"><span>{toast}</span>{undo ? <button type="button" onClick={() => { const u = undo; setUndo(null); u() }}>Undo</button> : null}<button type="button" onClick={() => { setToast(null); setUndo(null) }}>OK</button></div> : null}
     </div>
   )
 }
@@ -225,6 +232,8 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
   const sub = (it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.area} · ${it.ownerName}`) + (subs ? ` · ${subs} done` : '') + (it.repeat ? ' · Repeats' : '')
   const members = [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
   const act = picked || it.main
+  // The round check: the row's own Done, in one tap (desk, card or agent ask).
+  const doneAct = [it.main, ...it.more].find(a => !!a && (a.id === 'desk_done' || a.id === 'card_done' || a.id === 'task_done')) || null
   const go = async (a: Act) => {
     if (a.id === 'task_reply') { setReplying(true); setPicked(a); return }
     setBusy(true); try { await run(it, a) } finally { setBusy(false) }
@@ -240,11 +249,15 @@ function Row({ it, ...rp }: RowProps & { it: BoardItem }) {
   const others = all.filter(x => x.key !== it.key).slice(0, 200)
   return (
     <div className={'gb-item' + (on ? ' gb-on' : '')}>
-      <button type="button" className="gb-row" aria-expanded={on} onClick={onOpen}>
-        {it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}
-        <span className="gb-t">{it.title}<small>{sub}</small></span>
-        <em className={red ? 'gb-red' : ''}>{it.due ? dayWord(it.due, today) : 'No date'}</em>
-      </button>
+      <div className="gb-line">
+        {doneAct ? <button type="button" className="gb-check" disabled={busy} aria-label={'Mark done: ' + it.title} title="Mark done. Nothing is sent." onClick={() => go(doneAct)} /> : <span className="gb-check gb-nocheck" aria-hidden="true" />}
+        <button type="button" className="gb-row" aria-expanded={on} onClick={onOpen}>
+          <span className="gb-t">{it.title}<small className="gb-sub-m">{sub}</small>{subs || it.repeat || it.rankReason ? <small className="gb-sub-d">{[it.rankReason, subs ? subs + ' done' : '', it.repeat ? 'Repeats' : ''].filter(Boolean).join(' · ')}</small> : null}</span>
+          <span className="gb-c gb-cown">{it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.ownerName}</span>
+          <em className={red ? 'gb-red' : ''}>{it.due ? dayWord(it.due, today) : 'No date'}</em>
+          <span className="gb-c gb-carea">{it.area}</span>
+        </button>
+      </div>
       {on ? <div className="gb-open">
         {it.why ? <p>{it.why}</p> : null}
         {it.draft?.before ? <p className="gb-stale">Written before their last reply{it.draft.fresh ? '. A new draft for it is ready.' : '.'}</p> : null}
@@ -375,11 +388,15 @@ function GroupRow({ it, ...rp }: RowProps & { it: BoardItem }) {
   const doAll = async () => { if (!closeAll) return; setBusy(true); try { await run(it, closeAll) } finally { setBusy(false) } }
   return (
     <div className={'gb-item' + (on ? ' gb-on' : '')}>
-      <button type="button" className="gb-row" aria-expanded={on} onClick={() => setOpenKey(on ? null : it.key)}>
-        <span className="gb-ava gb-grp" aria-hidden="true">{it.kids!.length}</span>
-        <span className="gb-t">{it.title}<small>{sub}</small></span>
-        <em className={red ? 'gb-red' : ''}>{it.due ? dayWord(it.due, today) : 'No date'}</em>
-      </button>
+      <div className="gb-line">
+        <span className="gb-ava gb-grp gb-gcount" aria-hidden="true">{it.kids!.length}</span>
+        <button type="button" className="gb-row" aria-expanded={on} onClick={() => setOpenKey(on ? null : it.key)}>
+          <span className="gb-t">{it.title}<small>{sub}</small></span>
+          <span className="gb-c gb-cown">{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.ownerName}</span>
+          <em className={red ? 'gb-red' : ''}>{it.due ? dayWord(it.due, today) : 'No date'}</em>
+          <span className="gb-c gb-carea">{it.area}</span>
+        </button>
+      </div>
       {on ? <div className="gb-open">
         {it.main ? <div className="gs-act"><button type="button" className="gd-main gs-big" disabled={busy} onClick={doAll}>{it.main.label}</button><p className="gb-will">{it.main.will}</p></div> : null}
         <div className="gb-list gb-kids">{it.kids!.map(k => <Row key={k.key} it={k} {...rp} />)}</div>
@@ -434,6 +451,25 @@ function BoardStyle() {
 .gb-chips button{min-height:40px;border:1px solid var(--edge);border-radius:20px;background:#fff;padding:0 14px;font-size:14px;color:var(--ink);cursor:pointer}
 .gb-chips [aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}
 .gb-own{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--soft)}.gb-own small{font-size:13px}
+.gb-line{display:flex;align-items:center}
+.gb-line .gb-row{flex:1}
+.gb .gb-check{flex:none;width:24px;height:24px;margin-left:16px;border-radius:50%;border:2px solid var(--edge);background:#fff;padding:0;min-height:0;cursor:pointer;position:relative}
+.gb .gb-check::after{content:"";position:absolute;inset:-10px}
+.gb .gb-check:hover,.gb .gb-check:focus-visible{border-color:var(--navy);background:var(--sand)}
+.gb .gb-nocheck{border-style:dashed;opacity:.35;cursor:default}
+.gb-line .gb-row{padding-left:12px}
+.gb .gb-gcount{margin-left:6px;width:34px;height:34px}
+.gb-c,.gb-heads,.gb .gb-t .gb-sub-d{display:none}
+@media (min-width:900px){
+  .gb .gs-page{max-width:1120px}
+  .gb-heads{display:grid;grid-template-columns:1fr 170px 100px 120px;gap:14px;padding:18px 16px 0 52px;font-size:13px;font-weight:600;color:var(--soft)}
+  .gb-line .gb-row{display:grid;grid-template-columns:1fr 170px 100px 120px;gap:14px;min-height:56px;padding-top:10px;padding-bottom:10px}
+  .gb .gb-t .gb-sub-m{display:none}.gb .gb-t .gb-sub-d{display:block}
+  .gb-c{display:flex;align-items:center;gap:8px;font-weight:400;font-size:14px;color:var(--ink)}
+  .gb-carea{color:var(--soft)}
+  .gb-c .gb-ava{width:26px;height:26px;font-size:11px}
+  .gb-line .gb-row em{text-align:left}
+}
 .gb-add{display:flex;align-items:center;gap:10px;padding:0 16px;min-height:52px;border-top:1px solid var(--sand2)}
 .gb-addonly{margin-top:8px}.gb-addonly .gb-add{border-top:0}
 .gb-add>span{flex:none;width:34px;text-align:center;color:var(--soft);font-size:20px;font-weight:500}

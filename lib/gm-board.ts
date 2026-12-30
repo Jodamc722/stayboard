@@ -63,6 +63,22 @@ export async function doneItem(email: string, members: { source: string; id: str
   return { ok: true }
 }
 
+/** Undo of Done (the round check's Undo): every member opens again. An agent ask goes back to waiting on Jon. */
+export async function reopenItem(email: string, members: { source: string; id: string }[]): Promise<Res> {
+  if (!members.length || members.length > 6 || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
+  const b = await personal(email)
+  const db = supabaseAdmin()
+  for (const m of members) {
+    if (m.source === 'desk') { const r = await patchItem(m.id, { status: 'open' }, 'jon', email); if (!r.ok && r.why !== 'Nothing changed.') return { ok: false, error: r.why } }
+    else if (m.source === 'card') { if (!b) return { ok: false, error: 'Your board is not set up.' }; const r = await setCard(email, b, m.id, { done: false }); if ('error' in r) return { ok: false, error: r.error } }
+    else if (m.source === 'task') {
+      const r = await db.from('agent_desk_tasks').update({ state: 'needs', done_at: null, updated_at: nowIso() }).eq('id', m.id).eq('state', 'done')
+      if (r.error) return { ok: false, error: 'The agent ask did not open again. Try again.' }
+    } else return { ok: false, error: 'Bad item.', status: 400 }
+  }
+  return { ok: true }
+}
+
 /** "Use the new draft" on one desk item. Nothing is sent. */
 export async function freshItem(email: string, members: { source: string; id: string }[]): Promise<Res> {
   const m = members[0]

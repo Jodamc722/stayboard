@@ -2,6 +2,7 @@
 // JON ONLY: requireAdmin('owner'), the owner's own login. Nothing here sends mail, Slack or texts.
 //   GET                                         the merged items, the email strip counts, the desk state, the agent list
 //   POST {action:'done',  members}              closes every member (desk on the desk only, card, agent ask)
+//   POST {action:'reopen', members}             Undo of Done: every member opens again
 //   POST {action:'due',   members, day}         a new due date on every member ('' clears it)
 //   POST {action:'owner', members, owner}       Jon or an agent (agent asks and desk items)
 //   POST {action:'reply', members, text}        Jon's reply to the agent (through the card when there is one)
@@ -10,7 +11,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { logAdmin } from '@/lib/activity'
-import { readBoard, doneItem, dueItem, ownerItem, replyItem, mergeItems, freshItem } from '@/lib/gm-board'
+import { readBoard, reopenItem, doneItem, dueItem, ownerItem, replyItem, mergeItems, freshItem } from '@/lib/gm-board'
 import { lockTodo } from '@/lib/gm-todo'
 
 export const dynamic = 'force-dynamic'
@@ -35,6 +36,7 @@ export async function POST(req: NextRequest) {
   let r: { ok: true } | { ok: false; error: string; status?: number }
   switch (body?.action) {
     case 'done': r = await doneItem(email, members); break
+    case 'reopen': r = await reopenItem(email, members); break
     case 'due': r = await dueItem(email, members, body.day); break
     case 'owner': r = await ownerItem(email, members, body.owner); break
     case 'reply': r = await replyItem(email, members, body.text); break
