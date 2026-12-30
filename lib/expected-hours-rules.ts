@@ -269,9 +269,11 @@ export function shiftMarket(cleansIn: Record<string, number>, area: string | nul
 }
 
 export type StaffingLine = { expectedH: number; shiftH: number; gapH: number; short: boolean; heads: number; noTime: number; en: string; es: string }
-const half = (min: number) => Math.round(min / 30) / 2
-const hh = (h: number) => (Number.isInteger(h) ? String(h) : h.toFixed(1)) + ' h'
-/** Hazel's line. Round each side to 0.5 h; short when the gap is 1 h or more, counting 8 h per cleaner. */
+// 15-minute steps, the same as "Total hours allocated" (Bree 12-30: 0.5 h steps made Broward 38.5 + North 4 = 42.5 h read
+// against a 42 h total). Whole hours print as "34 h", others as "38 h 15 m" (hm).
+const half = (min: number) => round15(min) / 60
+const hh = (h: number) => (h > 0 ? hm(h * 60) : '0 h')
+/** Hazel's line. Each side in 15-minute steps; short when the gap is 1 h or more, counting 8 h per cleaner. */
 export function staffingLine(x: { expectedMin: number; shiftMin: number; noTime: number }, label: { en: string; es: string } = { en: 'Turns today', es: 'Limpiezas hoy' }, perHeadH = 8): StaffingLine {
   const expectedH = half(x.expectedMin), shiftH = half(x.shiftMin)
   const gapH = Math.max(0, expectedH - shiftH)
