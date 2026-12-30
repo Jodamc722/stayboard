@@ -298,6 +298,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
   // spec). Behind ops_brief.show_expected_hours (default off). Time only, from Eric's DRR minutes + the allowance.
   const ehOn = opts.hours === true || await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
   const eh = ehOn ? await briefHours(today, market).catch(() => null) : null
+  const cleansFirst = await getSetting<any>('ops_brief', {}).then(v => v?.cleans_first === true).catch(() => false)
   const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
   const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
   const ehRow = (c: Clean) => {
@@ -434,9 +435,9 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
     { html: masthead(A, pick('Field Run', 'Ruta del día') + ' — ' + market, pick('Field coordinator', 'Coordinador de campo'), day(today)) },
     { html: headline(A, head, links) },
     { html: recapHtml, optional: true },
-    // CLEANS FIRST (Jon 12-30, card "Yes, cleans first"): with expected hours on, the cleans and the total hours line open
-    // the body, above Top priorities. Switch off = today's order, unchanged.
-    ...(ehOn ? [cleansPart, prioPart] : [prioPart, cleansPart]),
+    // SECTION ORDER (Jon 12-30 21:14Z: "I think the current order is fine. We can always revamp that later."): Top priorities
+    // stay first, also with expected hours on. Cleans-first is its own switch, ops_brief.cleans_first, default off.
+    ...(cleansFirst ? [cleansPart, prioPart] : [prioPart, cleansPart]),
     { html: inspLines.length ? section(pick('Check or inspect — today', 'Revisar o inspeccionar — hoy'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: inspAhead.length ? section(pick('Upcoming inspections — not today', 'Próximas inspecciones — no son hoy'), inspAhead, { cap: 6, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: otherBlocks.length ? block(pick('Supervisor tasks', 'Tareas de supervisión'), otherBlocks.join(''), A) : '', optional: true },
