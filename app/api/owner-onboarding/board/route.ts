@@ -21,6 +21,7 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   const b: any = await req.json().catch(() => ({}))
   const g = await requireLevel(b?.task ? 'owner-notes' : 'owner-onboarding', 'edit'); if (!g.ok) return g.res
+  if (b?.task) { const v = await requireLevel('owner-onboarding', 'view'); if (!v.ok) return v.res }   // only on homes they can see
   const row = String(b?.row || ''), by = g.access.email || null
   try {
     if (b?.task) {
