@@ -19,7 +19,7 @@ import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { isWorkListing, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay } from './expected-hours-rules'
+import { isWorkListing, lockOffParents, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
@@ -41,7 +41,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     workListings(),
-    pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at')
+    pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,linked_reservation_id')
       .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
     db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
     getDrrKpi(),
@@ -57,7 +57,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
   const have = new Set(rows.map(t => str(t.id)))
   const pull = Object.values(staged).filter(e => e.op !== 'cancel' && !have.has(e.taskId) && e.after.date === date).map(e => e.taskId).slice(0, 200)
   if (pull.length) {
-    const { data } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at').in('id', pull).neq('status', 'deleted')
+    const { data } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,linked_reservation_id').in('id', pull).neq('status', 'deleted')
     for (const t of (data || []) as any[]) rows.push(t)
   }
   const roster: Record<number, string> = {}
@@ -95,10 +95,10 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
     if (e && e.op !== 'cancel') names = e.after.ids.map(id => roster[id] || 'Someone')
     const picks = !done ? schedBy.get(lid) : undefined
     if (picks && picks.length) names = picks
-    cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names })
+    cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names, linked: !!str(t.linked_reservation_id) })
   }
   const unitMin = (lid: string | null) => { const u = lid ? byL[lid] : null; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
-  const day = expectedDay(cards, unitMin, notField, allow)
+  const day = expectedDay(cards, unitMin, notField, allow, lockOffParents(units))
   // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
   // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
   const um: Record<string, number> = {}
