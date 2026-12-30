@@ -45,7 +45,7 @@ export function recipientsFor(s: Settings, market: string | null): string[] {
 export const inHours = (etMin: number, t: Thresholds) => etMin >= t.startH * 60 && etMin < t.endH * 60
 
 export type PTask = { id: string; kind: string; size: string; unit: string; name: string; started_at: string | null; finished_at: string | null; status?: string | null }
-export type PIn = { name: string; market: string | null; clockIn: string | null; open: boolean; shiftStart: string | null; tasks: PTask[]; outside?: boolean }
+export type PIn = { name: string; market: string | null; clockIn: string | null; open: boolean; shiftStart: string | null; tasks: PTask[]; outside?: boolean; fuzzy?: boolean }
 export type Flag = { key: string; person: string; kind: 'idle' | 'long' | 'noclock'; who: string; market: string | null; minutes: number; send: boolean; line: string; usual?: number }
 
 const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || 'Someone'
