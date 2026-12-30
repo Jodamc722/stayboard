@@ -2,6 +2,7 @@
 // upserts the refresh token into google_tokens keyed by the logged-in user's email.
 // Run supabase/migrations/012_google_tokens.sql once before first use.
 import { NextRequest, NextResponse } from 'next/server'
+import { setModifyGrant } from '@/lib/mail-grant'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireUser, isSuperadmin } from '@/lib/access'
 import { setGoogleReadGrant } from '@/lib/google-read'
@@ -67,6 +68,7 @@ export async function GET(req: NextRequest) {
   const wanted = stateParts.find(p => /@/.test(p)) || ''
   const wantedRead = stateParts.indexOf('scopes=read') >= 0
   const wantedMail = stateParts.indexOf('scopes=mail') >= 0
+  const wantedBox = stateParts.indexOf('scopes=mailbox') >= 0
   const { error } = await supabaseAdmin().from('google_tokens').upsert({
     user_email: storeAs,
     refresh_token: d.refresh_token,
@@ -86,6 +88,17 @@ export async function GET(req: NextRequest) {
     const grantedScopes = String(d.scope || '').split(/\s+/).filter(Boolean)
     if (!grantedScopes.some(s => /gmail\.readonly$/.test(s))) return page('Connected ' + storeAs + ', but Gmail read was not granted. Connect again from My board and leave the Gmail box ticked.')
     return page('Gmail connected for My board ✓ Starred email will show up as cards within the hour.')
+  }
+  // The GM desk inbox permission (gmail.modify): record what Google granted, and keep the read grant in step, since the
+  // new token replaces the old one. Only for the account that asked for it (state carries it).
+  if (wantedBox) {
+    const grantedScopes = String(d.scope || '').split(/\s+/).filter(Boolean)
+    if (wanted && wanted !== storeAs) return page('That was ' + storeAs + '. Connect ' + wanted + ' and try again.')
+    let ok = false
+    try { ok = await setModifyGrant(storeAs, grantedScopes, String(user.email).toLowerCase()) } catch { /* the token is saved; the flag is what the page reads */ }
+    if (grantedScopes.some(s => /\.readonly$/.test(s))) { try { await setGoogleReadGrant(storeAs, grantedScopes, String(user.email).toLowerCase()) } catch { /* keep going */ } }
+    if (!ok) return page('Connected ' + storeAs + ', but the inbox permission was not granted. Connect again and leave the Gmail box ticked.')
+    return page('Inbox permission granted for ' + storeAs + '. Nothing changes in Gmail until you tap Done, Snooze or Star on an email.')
   }
   // If they meant to connect support@ but authorized a personal account, say so — the drafts
   // button would keep failing and nothing on screen would explain why.

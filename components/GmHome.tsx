@@ -419,7 +419,7 @@ export function GmHome({ dateLabel, desk = false, mailbox = '' }: { dateLabel: s
       </div>
 
       {view === 'desk' ? <GmBoard /> : null}
-      {view === 'inbox' && mailbox ? <MailInbox mailbox={mailbox} needsYou /> : null}
+      {view === 'inbox' && mailbox ? <MailInbox mailbox={mailbox} needsYou assist /> : null}
 
       {/* ============================== DASHBOARD ============================== */}
       {view === 'dashboard' ? (

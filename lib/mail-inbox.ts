@@ -7,6 +7,8 @@ import { listDesk } from './gm-desk'
 import { deskView, isArchivedRow, isOlderOpen } from './gm-desk-rules'
 import { getGoogleReadGrant } from './google-read'
 import { folderQuery, listItem, readMessage, isGmailId, isPartId, type MailListItem, type MailMessage } from './mail-inbox-rules'
+import { getOwnerBook } from './mail-owners'
+import { ownersQuery, type OwnerBook } from './mail-assist-rules'
 
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const RECONNECT = 'Lighthouse cannot read this mailbox yet. Reconnect Google with the Gmail read permission.'
@@ -52,12 +54,14 @@ async function needsYou(mailbox: string, pageToken: string | null, wantOlder = f
 /** Metadata for a list of thread ids, five at a time, in the order given. Threads Gmail no longer has drop out. */
 async function metaRows(mailbox: string, ids: string[]): Promise<MailListItem[]> {
   const out: (MailListItem | null)[] = new Array(ids.length).fill(null)
+  // Owner tags need every address on the thread (exact match), so To and Cc are read too.
+  const book: OwnerBook = await getOwnerBook().catch(() => new Map())
   let i = 0
   await Promise.all(Array.from({ length: Math.min(5, ids.length) }, async () => {
     while (i < ids.length) {
       const k = i++
-      const t = await g(mailbox, `/threads/${ids[k]}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)
-      if (t.ok) out[k] = listItem(t.data)
+      const t = await g(mailbox, `/threads/${ids[k]}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Date`)
+      if (t.ok) out[k] = listItem(t.data, book)
     }
   }))
   return out.filter((x): x is MailListItem => !!x)
@@ -66,7 +70,13 @@ async function metaRows(mailbox: string, ids: string[]): Promise<MailListItem[]>
 /** One page of threads for a folder (25 a page), newest first, as list rows. */
 export async function listThreads(mailbox: string, folder: string, q: string, pageToken: string | null): Promise<ListOut> {
   if ((folder === 'needs' || folder === 'needs_older') && !String(q || '').trim()) return needsYou(mailbox, pageToken, folder === 'needs_older')
-  const p = new URLSearchParams({ maxResults: '25', q: folderQuery(folder, q) })
+  let query = folderQuery(folder, q)
+  if (folder === 'owners') {
+    const oq = ownersQuery(await getOwnerBook().catch(() => new Map()))
+    if (!oq) return { ok: true, items: [], next: null, estimate: 0 }
+    query = [oq, String(q || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200)].filter(Boolean).join(' ')
+  }
+  const p = new URLSearchParams({ maxResults: '25', q: query })
   if (pageToken && /^[A-Za-z0-9_-]{1,120}$/.test(pageToken)) p.set('pageToken', pageToken)
   const list = await g(mailbox, '/threads?' + p.toString())
   if (!list.ok) return { ok: false, error: why(list.status), status: list.status }
