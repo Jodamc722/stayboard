@@ -18,6 +18,8 @@ export type ExpectedCfg = {
   allow: number | null
   /** The Slack send to supervisors. Off until Jon has seen the sample. */
   send: boolean
+  /** The "Expected time" block in each departure clean's Breezeway description. Off until Jon has seen the sample. */
+  taskLine: boolean
   /** County pay per hour for the "est." dollars (Hazel 12-30, from the P&L table). null = not confirmed, no dollars shown. */
   rates: Record<string, number | null>
 }
@@ -28,7 +30,7 @@ export function readExpectedCfg(raw: any): ExpectedCfg {
   const rates: Record<string, number | null> = { ...DEFAULT_RATES }
   const vr = v.rates && typeof v.rates === 'object' ? v.rates : {}
   for (const m of Object.keys(DEFAULT_RATES)) if (m in vr) { const n = Number(vr[m]); rates[m] = vr[m] != null && Number.isFinite(n) && n > 0 && n < 100 ? n : null }
-  return { allow: v.allow != null && Number.isFinite(a) && a >= 0 && a <= 0.5 ? a : null, send: v.send === true, rates }
+  return { allow: v.allow != null && Number.isFinite(a) && a >= 0 && a <= 0.5 ? a : null, send: v.send === true, taskLine: v.taskLine === true, rates }
 }
 /** Estimated labor dollars for expected minutes at a county rate; null when the rate isn't set. Whole dollars. */
 export const dollars = (expectedMin: number, rate: number | null | undefined) => (rate != null && rate > 0 ? Math.round((expectedMin / 60) * rate) : null)
@@ -206,3 +208,33 @@ export function briefTotals(days: EhDay[]): { expectedMin: number; people: numbe
 }
 /** Which expected-hours markets a Field Run covers. */
 export const briefMarkets = (market: string): string[] => (market === 'Broward' ? ['Broward', 'North'] : [market])
+
+// ---- BREEZEWAY TASK BLOCK (Jon 12-30: "the expected hours to clean that unit in the actual Breezeway task") -----------
+// Its own envelope, so it is REPLACED on every write and never stacks; everything else in the description is kept.
+// English then Spanish on each line, plain words for the crew, no codes.
+export const ET_OPEN = '[EXPECTED TIME]', ET_CLOSE = '[/EXPECTED TIME]'
+const ET_RE = /\s*\[EXPECTED TIME\][\s\S]*?\[\/EXPECTED TIME\]\s*/g
+/** The block for one clean: Eric's unit minutes `min`, the allowance, and how many field people share it. */
+export function expectedTaskBlock(min: number, allow: number, people: number): string {
+  const n = Math.max(1, Math.min(3, Math.round(people) || 1))
+  const exp = Math.round(withAllow(min, allow)), clean = Math.round(min), extra = Math.max(0, exp - clean)
+  const lines = [
+    `Expected time / Tiempo esperado: ${hm(exp)}`,
+    `Cleaning ${hm(clean)} + travel and breaks ${hm(extra)} / Limpieza ${hm(clean)} + traslado y descansos ${hm(extra)}`,
+    ...(n > 1 ? [`Shared by ${n}: ${hm(exp / n)} each / Compartida entre ${n}: ${hm(exp / n)} cada una`] : []),
+    'Start the task when you arrive and finish it when you leave. / Inicie la tarea al llegar y termínela al salir.',
+  ]
+  return ET_OPEN + '\n' + lines.join('\n') + '\n' + ET_CLOSE
+}
+/** The description with our block replaced (or removed when `block` is null). Text outside the envelope is untouched. */
+export function withExpectedBlock(desc: unknown, block: string | null): string {
+  const base = String(desc ?? '').replace(ET_RE, '\n\n').trim()
+  return block ? (base ? base + '\n\n' : '') + block : base
+}
+/** Task id → { min, people } for every open departure clean on the day that has a DRR time (dedupe already applied). */
+export function taskPlan(d: EhDay): Record<string, { min: number; people: number }> {
+  const out: Record<string, { min: number; people: number }> = {}
+  for (const p of d.people) for (const c of p.cleans) if (!c.done && c.min != null) out[c.id] = { min: c.min, people: Math.round(1 / (c.share || 1)) }
+  for (const c of d.unassigned.cleans) if (!c.done && c.min != null) out[c.id] = { min: c.min, people: 1 }
+  return out
+}
