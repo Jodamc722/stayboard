@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/access'
 import { logAdmin } from '@/lib/activity'
 import { readBoard, doneItem, dueItem, ownerItem, replyItem, mergeItems, freshItem } from '@/lib/gm-board'
+import { lockTodo } from '@/lib/gm-todo'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -43,6 +44,8 @@ export async function POST(req: NextRequest) {
     default: return NextResponse.json({ ok: false, error: 'Unknown action.' }, { status: 400 })
   }
   if (!r.ok) return NextResponse.json(r, { status: r.status || 409 })
+  // Jon set the date or the owner himself: Eve leaves that field alone on this row from now on (To-do, "Jon wins").
+  if ((body.action === 'due' || body.action === 'owner') && typeof body?.key === 'string') await lockTodo(body.key, [body.action], email).catch(() => {})
   await Promise.resolve(logAdmin({ email, area: 'gm-board', action: String(body.action), target: members.map((m: any) => m.source + ':' + m.id).join(',').slice(0, 300) || String(body.a || '').slice(0, 80) })).catch(() => {})
   return NextResponse.json({ ok: true })
 }
