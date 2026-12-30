@@ -28,6 +28,7 @@ import {
   splitByOf, proposeCleaning, typeKey, lineOf, folioTotal, isSplit, cents,
   type SplitSettings, type SplitInput, type Plan, type Refusal, type AuditRow, type FeeProposal, type Line, type RepairPlan,
 } from './expedia-split-rules'
+import { EXPECTED_FEES_KEY, cleanExpected, sheetFee, unitType, feeCheck, type FeeCheck } from './expedia-fee-check-rules'
 
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const EXP_OR = 'source.ilike.%expedia%,source.ilike.%hotels%,source.ilike.%orbitz%,source.ilike.%travelocity%,source.ilike.%egencia%,source.ilike.%ebookers%,source.ilike.%wotif%'
@@ -92,13 +93,33 @@ export type QueueRow = {
   id: string; code: string; unit: string; building: string; guest: string; checkIn: string; unitType: string
   paid: number; service: number
   plan: Plan | null; blocked: Refusal | null
+  /** The cleaning-fee check against the team's fee sheet and the unit's earlier splits. A flag only. */
+  fee: FeeCheck | null
+}
+
+/** Each listing's cleaning fees on its split Expedia bookings, newest check-in first. */
+async function splitHistory(): Promise<Map<string, number[]>> {
+  const { rows } = await readRows({ split: true })
+  const m = new Map<string, number[]>()
+  for (const r of rows) {
+    const cf = cents(((r.money?.invoiceItems || []) as any[]).map(lineOf).filter((l: Line) => l.normalType === 'CF' && !l.isTax).reduce((t: number, l: Line) => t + l.amount, 0))
+    if (!(cf > 0) || !r.listingId) continue
+    const a = m.get(r.listingId) || []
+    a.push(cf)
+    m.set(r.listingId, a)
+  }
+  return m
 }
 
 /** Paid Expedia bookings that still need the split (and the ones blocked, with why). Newest check-in first. */
 export async function splitQueue(o: { month?: string; building?: string } = {}): Promise<{ rows: QueueRow[]; unpaid: number; truncated: boolean; settings: SplitSettings; buildings: string[] }> {
   const settings = await getSplitSettings()
   const range = /^\d{4}-\d{2}$/.test(o.month || '') ? { from: o.month + '-01', to: o.month + '-31' } : {}
-  const { rows, truncated } = await readRows({ ...range, split: false })
+  const [{ rows, truncated }, history, expected] = await Promise.all([
+    readRows({ ...range, split: false }),
+    splitHistory().catch(() => new Map<string, number[]>()),
+    getSettingFresh<any>(EXPECTED_FEES_KEY, null).then(cleanExpected),
+  ])
   const out: QueueRow[] = []
   let unpaid = 0
   const buildings = new Set<string>()
@@ -113,6 +134,7 @@ export async function splitQueue(o: { month?: string; building?: string } = {}):
       id: r.id, code: r.code, unit: r.unit, building: r.building, guest: r.guest, checkIn: r.checkIn, unitType: typeKey(r.building, r.bedrooms),
       paid: cents(Number(r.money?.totalPaid) || 0), service: cents(ls.filter((l: Line) => l.secondIdentifier === 'SERVICE').reduce((t: number, l: Line) => t + l.amount, 0)),
       plan: p.ok ? p : null, blocked: p.ok ? null : p,
+      fee: p.ok ? feeCheck(p.cleaning, sheetFee(expected, r.building, unitType(r.bedrooms, r.unit)), history.get(r.listingId) || []) : null,
     })
   }
   return { rows: out, unpaid, truncated, settings, buildings: Array.from(buildings).sort() }
