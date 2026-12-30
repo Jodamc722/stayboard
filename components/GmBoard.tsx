@@ -194,7 +194,7 @@ export function GmBoard() {
             <span>{eve ? `Eve ordered this list at ${new Date(eve.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}.` : 'Eve has not ordered this list yet.'} You can move anything; she won't move it back.</span>
             <button type="button" className="gd-text" disabled={eveBusy} onClick={askEve}>{eveBusy ? 'Eve is ordering…' : 'Ask Eve to order it now'}</button>
           </div> : null}
-          {items && filtered.length ? <div className="gb-heads" aria-hidden="true"><span>Task</span><span>Owner</span><span>Due</span><span>Area</span></div> : null}
+          {items && filtered.length ? <div className="gb-heads" aria-hidden="true"><span>Task</span><span>{filtered.some(i => i.owner !== 'jon' || i.section === 'waiting') ? 'Owner' : ''}</span><span>Due</span><span>Area</span></div> : null}
           {top.length ? <section><h3>Eve's top {top.length} today <span>{top.length}</span></h3><div className="gb-list">{top.map((it, i) => <Row key={it.key} it={it} {...rp} n={i + 1} />)}</div></section> : null}
           {items && !owner && !area && !shown.length ? null : SECTIONS.map(s => {
             const list = shown.filter(i => i.section === s.id)
@@ -223,9 +223,12 @@ export function GmBoard() {
                 {oldOpen ? rows(list, false) : null}
               </section>
             )
+            // An empty section is hidden (Mia 12-30): a bare red "Urgent 0" reads as an alarm with nothing behind it.
+            // Adding stays reachable from the add line at the end of the list.
+            if (!list.length && !add) return null
             return (
               <section key={s.id}>
-                <h3 className={s.id === 'urgent' ? 'gb-red' : ''}>{s.name} <span>{plus}{list.length}</span></h3>
+                <h3 className={s.id === 'urgent' && list.length ? 'gb-red' : ''}>{s.name} <span>{plus}{list.length}</span></h3>
                 {rows(list)}
               </section>
             )
@@ -259,7 +262,9 @@ function Row({ it, n, ...rp }: RowProps & { it: BoardItem; n?: number }) {
   const left = blanks.filter(b => !(answers[b] || '').trim()).length
   const red = it.section === 'urgent' || it.overdue
   const subs = subtaskLine(it.subtasks || [])
-  const sub = (it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.area} · ${it.ownerName}`) + (subs ? ` · ${subs} done` : '') + (it.repeat ? ' · Repeats' : '')
+  // Phone meta line: the owner only when it is not Jon (Mia 12-30); in Eve's top list, no checklist or repeat words.
+  const own = it.owner === 'jon' ? '' : ` · ${it.ownerName}`
+  const sub = (it.section === 'waiting' ? `With ${it.waitingOn || it.ownerName} · ${it.area}` : `${it.area}${own}`) + (!n && subs ? ` · ${subs} done` : '') + (!n && it.repeat ? ' · Repeats' : '')
   const members = [{ source: it.source, id: it.id }, ...it.also.map(m => ({ source: m.source, id: m.id }))]
   const act = picked || it.main
   // The round check: the row's own Done, in one tap (desk, card or agent ask).
@@ -282,8 +287,8 @@ function Row({ it, n, ...rp }: RowProps & { it: BoardItem; n?: number }) {
       <div className="gb-line">
         {doneAct ? <button type="button" className="gb-check" disabled={busy} aria-label={'Mark done: ' + it.title} title="Mark done. Nothing is sent." onClick={() => go(doneAct)} /> : <span className="gb-check gb-nocheck" aria-hidden="true" />}
         <button type="button" className="gb-row" aria-expanded={on} onClick={onOpen}>
-          <span className="gb-t">{n ? <b className="gb-n">{n}</b> : null}{it.title}{it.rankReason ? <small className="gb-sub-m gb-why">{it.rankReason}</small> : null}<small className="gb-sub-m">{sub}</small>{subs || it.repeat || it.rankReason ? <small className="gb-sub-d">{[it.rankReason, subs ? subs + ' done' : '', it.repeat ? 'Repeats' : ''].filter(Boolean).join(' · ')}</small> : null}</span>
-          <span className="gb-c gb-cown">{it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.ownerName}</span>
+          <span className="gb-t">{n ? <b className="gb-n">{n}.</b> : null}{it.title}{it.rankReason ? <small className="gb-sub-m gb-why">{it.rankReason}</small> : null}<small className="gb-sub-m">{sub}</small>{subs || it.repeat || it.rankReason ? <small className="gb-sub-d">{[it.rankReason, !n && subs ? subs + ' done' : '', !n && it.repeat ? 'Repeats' : ''].filter(Boolean).join(' · ')}</small> : null}</span>
+          <span className="gb-c gb-cown">{it.owner === 'jon' ? null : <span className="gb-ava gb-ag" aria-hidden="true">{initials(it.ownerName)}</span>}{it.section === 'waiting' ? 'With ' + (it.waitingOn || it.ownerName) : it.owner === 'jon' ? '' : it.ownerName}</span>
           <em className={red && it.section === 'urgent' ? 'gb-red' : it.overdue ? 'gb-late' : ''}>{n && it.due ? dayWord(it.due, today) : dueLabel(it, today)}</em>
           <span className="gb-c gb-carea">{it.area}</span>
         </button>
@@ -502,9 +507,9 @@ function BoardStyle() {
 .gb .gb-hadd{display:none;border:0;background:none;color:var(--soft);font:inherit;font-size:14px;font-weight:500;padding:0 10px;min-height:32px;cursor:pointer;margin-right:6px;border-radius:8px}
 .gb .gb-hadd:hover,.gb .gb-hadd:focus-visible{color:var(--navy);background:#fff}
 .gb-add-m{margin-top:24px}
-@media (min-width:900px){.gb .gb-hadd{display:inline-block}.gb-add-m{display:none}}
+@media (min-width:900px){.gb .gb-hadd{display:inline-block}}
 .gb-eveline{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 14px;margin:18px 2px 0;font-size:14px;color:var(--soft)}
-.gb-n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--navy);color:#fff;font-size:12px;margin-right:8px;vertical-align:2px}
+.gb-n{font-weight:600;color:var(--soft);margin-right:6px}
 .gb .gb-t .gb-why{color:var(--ink)}
 .gb .gb-late{color:var(--navy)!important;font-weight:700!important}
 .gb .gb-x{border:0;background:none;color:var(--soft);font-size:20px;line-height:1;width:44px;height:44px;padding:0;cursor:pointer;border-radius:8px}

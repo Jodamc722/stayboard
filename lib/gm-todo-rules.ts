@@ -337,3 +337,9 @@ export function applyEve(meta: Meta, pick: EvePick | null, now: string): { ok: t
 export function eveTop<T extends { rank: number | null; section: string; kids?: unknown[] }>(rows: T[], n = EVE_TOP): T[] {
   return rows.filter(r => r.rank != null && r.section !== 'waiting' && r.section !== 'old' && !r.kids).sort((a, b) => (a.rank as number) - (b.rank as number)).slice(0, n)
 }
+
+/** Rows Eve may read: no desk row (or desk member joined to the row) that is private or on Jon's hand-marked legal list. */
+export function eveEligible<T extends { source: string; id: string; also: { source: string; id: string }[] }>(rows: T[], priv: Set<string>, legal: Set<string>): T[] {
+  const bad = (id: string) => priv.has(id) || legal.has(id.toLowerCase())
+  return rows.filter(r => !(r.source === 'desk' && bad(r.id)) && !r.also.some(m => m.source === 'desk' && bad(m.id)))
+}
