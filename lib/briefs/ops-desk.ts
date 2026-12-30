@@ -27,6 +27,8 @@ import { buildDirection, type DayDirection } from './direction'
 import { doorBriefItems } from '@/lib/connecting-doors'
 import type { Built } from './field-run'
 import { guessMarket } from '@/lib/brief-plan-rules'
+import { expectedHours, turnsStaffing, STAFF_MARKETS } from '@/lib/expected-hours'
+import { personMinFor, hm } from '@/lib/expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const first = (n: string) => str(n).trim().split(/\s+/)[0] || ''
@@ -42,6 +44,22 @@ export async function buildOpsDesk(): Promise<Built> {
   const d = await gather('full')
   const sheet: any = d.sheet || {}
   const today = d.today
+  // EXPECTED HOURS IN THE OPS MORNING (Jon 12-30 21:13Z: "It should also be in the ops preview as well. So the big email
+  // that goes to me."). Same switch and same numbers as the Field Run (ops_brief.show_expected_hours; Eric's DRR minutes ÷ 0.8,
+  // nothing added). Planned time only: no dollars and no clocked hours. Capped at 25 s so it never holds the morning.
+  const ehOn = await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
+  const cap = <X,>(p: Promise<X>): Promise<X | null> => Promise.race([p.catch(() => null), new Promise<null>(r => setTimeout(() => r(null), 25_000))])
+  const [ehDays, ehStaff] = ehOn
+    ? await Promise.all([Promise.all(STAFF_MARKETS.map(m => cap(expectedHours(today, m)))), cap(turnsStaffing(today))])
+    : [[] as Awaited<ReturnType<typeof expectedHours>>[], null]
+  const ehOf = (mk: string) => { const i = (STAFF_MARKETS as readonly string[]).indexOf(mk); const x = i >= 0 ? ehDays[i] : null; return x && x.drrOk ? x : null }
+  const ehHead = (mk: string) => {
+    const x = ehOf(mk); if (!x) return ''
+    const st = ehStaff?.markets[mk]
+    const miss = x.missing.length ? ` + ${x.missing.length} clean${x.missing.length === 1 ? '' : 's'} with no time` : ''
+    return `<p style="margin:4px 0 2px;font-size:12.5px;color:#0A175F"><b>Total hours allocated: ${hm(x.total.expectedMin)}</b>${miss} · ${x.people.length} housekeeper${x.people.length === 1 ? '' : 's'}</p>`
+      + (st ? `<p style="margin:0 0 4px;font-size:12.5px;color:#0A175F">${esc(st.en)}</p>` : '')
+  }
 
   // ---- the extras, each capped so one slow source never holds the morning ------------------
   const scope = new Set<string>(); const nameOf: Record<string, string> = {}
@@ -327,11 +345,12 @@ export async function buildOpsDesk(): Promise<Built> {
     }
     const blocks = names.map(k => {
       const g = groups[k], sd = sdOf(k), done = g.filter(c => c.state === 'done').length
-      const meta = [`${g.length} clean${g.length === 1 ? '' : 's'}`, sd ? `<b style="${T.red}">${sd} same-day</b>` : '', done ? `${done} done` : '', k ? esc(shiftLabel(k)) : ''].filter(Boolean).join(' · ')
+      const ehMin = k && ehOf(mk) ? personMinFor(personName(k), ehOf(mk)!.people) : null
+      const meta = [`${g.length} clean${g.length === 1 ? '' : 's'}`, ehMin != null ? `${hm(ehMin)} expected` : '', sd ? `<b style="${T.red}">${sd} same-day</b>` : '', done ? `${done} done` : '', k ? esc(shiftLabel(k)) : ''].filter(Boolean).join(' · ')
       return person(k ? personName(k) : 'Nobody assigned', meta, g.map(c => row(c, k)), [], { tone: k ? 'none' : 'red' })
     })
     const sdAll = list.filter(c => c.sameDayArrival).length
-    return block(`Departure cleans · ${label}`, `<p style="margin:0;font-size:12px;${T.muted}">${names.filter(Boolean).length} cleaner${names.filter(Boolean).length === 1 ? '' : 's'}${sdAll ? ` · ${sdAll} same-day, listed first` : ''}</p>` + blocks.join(''), A, list.length)
+    return block(`Departure cleans · ${label}`, ehHead(mk) + `<p style="margin:0;font-size:12px;${T.muted}">${names.filter(Boolean).length} cleaner${names.filter(Boolean).length === 1 ? '' : 's'}${sdAll ? ` · ${sdAll} same-day, listed first` : ''}</p>` + blocks.join(''), A, list.length)
   }
   const guests = guestsToKnow({ arrivals, flags: ((d as any).todayFlags || {}) as any, ownerStays: sheet.ownerStays || [], forward: ((d as any).forward || []) as any[], today, niceDay })
   // YESTERDAY, ONE TILE ROW (Jon, 2026-11-20: "Everything should have a scorecard for things completed and
