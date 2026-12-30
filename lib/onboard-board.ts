@@ -1,7 +1,7 @@
-// THE ONBOARDING BOARD, READ (rules: lib/onboard-board-rules). Server only.
+// THE ONBOARDING PAGE'S HOMES, READ AND SAVED (rules: lib/onboard-board-rules). Server only.
 // Rows come from the open onboarding records; the readings from the Guesty listing mirror, the Breezeway list, the
 // PriceLabs marks and the "sent to Pacer" log. A person's mark is one app_settings row per home and step
-// ('onbmark:<code>:<unit>:<step>'), so two people ticking at once never overwrite each other.
+// ('onbmark:<code>:<unit>:<step>'), so two people ticking at once never overwrite each other. What's in the way is one row per home ('onbway:<code>:<unit>').
 // Leaves the server: owner names, dates, yes/no and the fee and tax figures. Never an onboarding code (it opens the owner's page), a tax ID, bank detail, code or email.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
@@ -15,20 +15,28 @@ import { priceLabsMarks, setPriceLabsMark } from './pricelabs-setup'
 import { approvalText, approvalBlocks } from './channel-health'
 import { portalList, currentOwners, stepsFor, type GPOwner, type GPListing } from './guesty-portal-weekly-rules'
 import { readLive, isGone } from './channel-live'
-import { readSteps, withMark, homeName, forBrowser, sortRows, common, isMark, isStep, B_STEPS, type BRow, type BTask, type BMark, type BChannel, type BState, type BStepKey, type BFacts } from './onboard-board-rules'
+import { launchListings } from './onboarding-launch-server'
+import { detectLaunch } from './onboarding-launch'
+import { readSteps, withMark, homeName, forBrowser, sortRows, common, isMark, isStep, progress, cleanWay, stepOfTodo, B_STEPS, type LaunchKey, type BWay, type BRow, type BTask, type BMark, type BChannel, type BState, type BStepKey, type BFacts } from './onboard-board-rules'
 
-const PREFIX = 'onbmark:'
+const PREFIX = 'onbmark:', WAY = 'onbway:'
+const LAUNCH: LaunchKey[] = ['checkin', 'parking', 'trash', 'guidebook']
+/** Steps ticked by hand on the launch checklist, before it became part of this one (owner_todos.checklist_key). */
+const OLD_KEYS: Record<string, BStepKey> = { automations: 'automations', house_rules: 'house_rules', checkin: 'checkin', parking: 'parking', trash: 'trash', guest_portal: 'guidebook' }
 const CH: { key: string; label: string }[] = [{ key: 'airbnb2', label: 'Airbnb' }, { key: 'homeaway2', label: 'Vrbo' }, { key: 'bookingCom', label: 'Booking.com' }, { key: 'expedia', label: 'Expedia' }, { key: 'googleVacationRentals', label: 'Google' }]
 const num = (v: any) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const taxSum = (v: any) => (Array.isArray(v) && v.length ? v.filter((t: any) => t?.units !== 'FIXED').reduce((a: number, t: any) => a + (Number(t?.amount) || 0), 0) : null)
 
-async function marks(): Promise<Map<string, BMark>> {
-  const out = new Map<string, BMark>()
-  const { rows, truncated } = await pageRows<any>((a, b) => supabaseAdmin().from('app_settings').select('key,value').like('key', PREFIX + '%').order('key').range(a, b))
+async function settingsUnder<T>(prefix: string, read: (v: any) => T | null): Promise<Map<string, T>> {
+  const out = new Map<string, T>()
+  const { rows, truncated } = await pageRows<any>((a, b) => supabaseAdmin().from('app_settings').select('key,value').like('key', prefix + '%').order('key').range(a, b))
   if (truncated) throw new Error('Could not read all the marks. Try again.')
-  for (const r of rows) try { const m = typeof r.value === 'string' ? JSON.parse(r.value) : r.value; if (m && isMark(m.s)) out.set(String(r.key).slice(PREFIX.length), { ...m, by: String(m.by || '').split('@')[0] }) } catch { /* a bad row reads as unmarked */ }
+  for (const r of rows) try { const v = read(typeof r.value === 'string' ? JSON.parse(r.value) : r.value); if (v) out.set(String(r.key).slice(prefix.length), v) } catch { /* a bad row reads as unmarked */ }
   return out
 }
+const nameOf = (by: unknown) => String(by || '').split('@')[0]
+const marks = () => settingsUnder<BMark>(PREFIX, m => (m && isMark(m.s) ? { ...m, by: nameOf(m.by) } : null))
+const ways = () => settingsUnder<BWay>(WAY, w => cleanWay(w, nameOf(w?.by), String(w?.at || '')))
 
 type Home = { rec: OORecord; unit: string; name: string; listingId: string; units: number }
 /** The homes on one record: its units, then any Guesty listing made for it that is not one of them (a combo). */
@@ -46,19 +54,25 @@ const openRecords = async () => (await Promise.all((await listRecords()).filter(
 /** The row's handle in the browser. The onboarding code opens the owner's own page, so it never leaves the server. */
 const handle = (code: string, unit: string) => hmacHex('onboard-board', code + ':' + unit).slice(0, 32)
 /** The home behind a handle, read fresh from the open records. */
+const homeIn = (homes: Home[], key: string): Home | null => homes.find(h => handle(h.rec.code, h.unit) === key) || null
 async function homeOf(key: string): Promise<Home | null> {
-  if (!/^[a-f0-9]{32}$/.test(key)) return null
-  return (await openRecords()).flatMap(homesOf).find(h => handle(h.rec.code, h.unit) === key) || null
+  return /^[a-f0-9]{32}$/.test(key) ? homeIn((await openRecords()).flatMap(homesOf), key) : null
 }
 
-/** The owner's own handle, so the to-dos page can match its cards to these rows without a code in the answer. */
+/** The owner's own handle, so the page can match an owner's next step and notes to these rows without a code in the answer. */
 export const ownerRef = (code: string) => handle(code, 'owner')
 
 type Row = BRow & { code: string }
 export async function readBoard(withTasks: boolean): Promise<{ rows: BRow[]; tasks: BTask[] | null; syncedAt: string }> {
-  const [b, t] = await Promise.all([boardRows(), withTasks ? supabaseAdmin().from('owner_todos').select('id,owner_name,oo_code,property,title,status,due_date,assignee').is('deleted_at', null).is('checklist_key', null).eq('status', 'open').order('created_at', { ascending: false }).limit(1000) : null]) // deliberate cap: open tasks only, about 25 today
+  const [b, t] = await Promise.all([boardRows(), withTasks ? supabaseAdmin().from('owner_todos').select('id,owner_name,oo_code,property,title,status,due_date,assignee,detail').is('deleted_at', null).is('checklist_key', null).eq('status', 'open').order('created_at', { ascending: false }).limit(1000) : null]) // deliberate cap: open tasks only, about 25 today
   if (t?.error) throw new Error(t.error.message)
-  return { ...forBrowser(b.rows, t ? ((t.data || []) as any[]) : null), syncedAt: b.syncedAt }
+  return { ...forBrowser(b.rows, t ? ((t.data || []) as any[]).map(x => ({ ...x, detail: x.detail ? String(x.detail).slice(0, 600) : null })) : null), syncedAt: b.syncedAt }
+}
+/** Each open owner's homes with their place on the checklist, for the Monday email. The code stays on the server. */
+export async function checklistByOwner(): Promise<Map<string, { name: string; done: number; total: number; left: string[] }[]>> {
+  const out = new Map<string, { name: string; done: number; total: number; left: string[] }[]>()
+  for (const r of (await boardRows()).rows) out.set(r.code, [...(out.get(r.code) || []), { name: r.name, ...progress(r), left: B_STEPS.filter(s => !['done', 'na'].includes(r.cells[s.key].state)).map(s => s.label) }])
+  return out
 }
 export async function addTask(p: { row: string; title: string; assignee: string; due: string | null; by: string | null }): Promise<{ ok: boolean; error?: string }> {
   const h = await homeOf(p.row)
@@ -68,10 +82,40 @@ export async function addTask(p: { row: string; title: string; assignee: string;
   const { error } = await supabaseAdmin().from('owner_todos').insert({ owner_name: h.rec.custom?.ownerName || name, oo_code: h.rec.code, property: name, source: 'lighthouse', title: p.title, due_date: p.due, assignee: p.assignee || null, priority: 'normal', created_by: p.by })
   return dbDone(error)
 }
-export async function tickTask(id: string, done: boolean, by: string | null): Promise<{ ok: boolean; error?: string }> {
+const doneFields = (done: boolean, by: string | null, now: string) => ({ status: done ? 'done' : 'open', done_at: done ? now : null, done_by: done ? by : null, updated_at: now })
+/** Tick a to-do, or change who has it and when it is due. */
+export async function changeTask(id: string, p: { done?: boolean; assignee?: string; due?: string | null }, by: string | null): Promise<{ ok: boolean; error?: string }> {
   const now = new Date().toISOString()
-  const { error } = await supabaseAdmin().from('owner_todos').update({ status: done ? 'done' : 'open', done_at: done ? now : null, done_by: done ? by : null, updated_at: now }).eq('id', id).is('deleted_at', null)
+  const { error } = await supabaseAdmin().from('owner_todos').update({ updated_at: now, ...(p.done === undefined ? {} : doneFields(p.done, by, now)), ...(p.assignee === undefined ? {} : { assignee: p.assignee || null }), ...(p.due === undefined ? {} : { due_date: p.due }) }).eq('id', id).is('deleted_at', null)
   return dbDone(error)
+}
+/** A to-do that only repeats a step closes with it ("Schedule photos" when Photos is ticked). Only this home's, only on a tick. */
+async function closeRepeats(home: Home, homes: Home[], step: BStepKey, by: string): Promise<string[]> {
+  const { data, error } = await supabaseAdmin().from('owner_todos').select('id,title,property,oo_code').eq('oo_code', home.rec.code).eq('status', 'open').is('deleted_at', null).is('checklist_key', null).limit(200) // deliberate cap: one owner's open to-dos
+  if (error) throw new Error(error.message)
+  const hits = ((data || []) as any[]).filter(t => stepOfTodo(String(t.title || '')) === step)
+  if (!hits.length) return []
+  const mine = homes.filter(h => h.rec.code === home.rec.code)
+  const ids = mine.map(h => h.listingId).filter(Boolean)
+  const { data: ls, error: e2 } = ids.length ? await supabaseAdmin().from('guesty_listings').select('id,nickname').in('id', ids) : { data: [], error: null }
+  if (e2) throw new Error(e2.message)
+  const nick = new Map(((ls || []) as any[]).map(l => [String(l.id), l.nickname]))
+  const rows = mine.map(h => ({ key: h.unit, code: h.rec.code, name: rowName(h, nick.get(h.listingId)) }))
+  // With several homes, one that doesn't name its home could be about any of them, so it stays open.
+  const close = hits.filter(t => (mine.length === 1 ? true : rows.some(r => r.name === t.property && r.key === home.unit))).map(t => String(t.id))
+  if (!close.length) return []
+  const { error: e3 } = await supabaseAdmin().from('owner_todos').update(doneFields(true, by, new Date().toISOString())).in('id', close)
+  if (e3) throw new Error(e3.message)
+  return close
+}
+/** What's in the way of one home; empty text clears it. */
+export async function setWay(row: string, w: { text: string; who: string; follow: string }, by: string): Promise<{ ok: boolean; error?: string }> {
+  const home = await homeOf(row)
+  if (!home) return { ok: false, error: 'That home is no longer on the board.' }
+  const key = WAY + home.rec.code + ':' + home.unit, way = cleanWay(w, by, new Date().toISOString())
+  if (!way) { const { error } = await supabaseAdmin().from('app_settings').delete().eq('key', key); return dbDone(error) }
+  const r = await setSetting(key, way, by)
+  return dbDone(r.ok ? null : { message: r.error || '' })
 }
 const rowName = (h: Home, nickname: unknown) => (!h.rec.custom?.paperworkOnly && homeName(nickname)) || h.name
 function dbDone(error: { message: string } | null) { if (error) console.error('[onboard-board]', error.message); return error ? { ok: false, error: 'Could not save. Try again.' } : { ok: true } }
@@ -81,13 +125,14 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
   const homes = (await openRecords()).flatMap(homesOf)
   const ids = Array.from(new Set(homes.map(h => h.listingId).filter(Boolean)))
   const some = ids.length ? ids : ['none']
-  const [ls, slim, bz, pl, pacer, mk, live, gOwners, ticked] = await Promise.all([
+  const [ls, slim, bz, pl, pacer, mk, way, live, gOwners, ticked, launch] = await Promise.all([
     db.from('guesty_listings').select('id,nickname,building,bedrooms,address_city,last_optimized,pictures,synced_at,active:raw->>active,owners:raw->owners,prices:raw->prices,taxes:raw->taxes,model:raw->businessModel,uat:raw->>useAccountTaxes,acct:raw->accountTaxes,integrations:raw->integrations').in('id', some),
     db.from('guesty_listings').select('id,nickname,active:raw->>active,building,bedrooms,address_city,listed:raw->>isListed,uat:raw->>useAccountTaxes,fee:raw->prices->>cleaningFee').limit(1000), // deliberate cap: about 340 listings in all, and it only feeds the same-building comparison
     db.from('breezeway_properties').select('reference_property_id').in('reference_property_id', some),
-    priceLabsMarks(), getSettingFresh<any>('pacer_new_units', null), marks(), readLive(),
+    priceLabsMarks(), getSettingFresh<any>('pacer_new_units', null), marks(), ways(), readLive(),
     db.from('guesty_owners').select('id,full_name,email,listing_ids,synced_at,active:raw->>active').limit(1000), // deliberate cap: about 60 owners
-    db.from('owner_todos').select('oo_code').eq('checklist_key', 'automations').eq('status', 'done').is('deleted_at', null).limit(1000), // deliberate cap: one row per owner
+    db.from('owner_todos').select('oo_code,checklist_key,done_by,done_at').not('checklist_key', 'is', null).eq('status', 'done').eq('status_by_hand', true).is('deleted_at', null).limit(1000), // deliberate cap: at most seven per owner
+    launchListings(ids),
   ])
   if (ls.error) throw new Error(ls.error.message)
   const L = new Map(((ls.data || []) as any[]).map(l => [String(l.id), l]))
@@ -103,7 +148,7 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
     cityTax.set(c, rates.length * 2 > others.length ? common(rates) : null)
   }
   if (ticked.error) throw new Error(ticked.error.message)
-  const autoTicked = new Set(((ticked.data || []) as any[]).map(x => String(x.oo_code)))
+  const oldTick = new Map(((ticked.data || []) as any[]).filter(x => OLD_KEYS[x.checklist_key]).map(x => [String(x.oo_code) + ':' + OLD_KEYS[x.checklist_key], { s: 'done', by: nameOf(x.done_by), at: String(x.done_at || '') } as BMark]))
   if (gOwners.error) throw new Error(gOwners.error.message)
   // Portal access is judged by the same rules as Friday's "add to the Guesty portal" email, so the two agree.
   const owners: GPOwner[] = ((gOwners.data || []) as any[]).map(o => ({ id: String(o.id), name: String(o.full_name || ''), email: String(o.email || ''), active: o.active === 'true', listingIds: (o.listing_ids || []).map(String), syncedAt: String(o.synced_at || '') }))
@@ -132,33 +177,34 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
       if (isGone(live, h.listingId, c.key, e.externalUrl || null, null)) return { ...c, state: 'failed', why: 'the page does not open' }
       return { ...c, state: st === 'COMPLETED' || (c.key === 'expedia' && e.externalUrl) ? 'live' : st === 'FAILED' || st === 'DISCONNECTED' ? 'failed' : 'pending' }
     }) : []
+    const seen = launch.get(h.listingId)
     const f: BFacts = {
       dealFee: r.deal?.fee ?? null, agreement: !!r.agreement, w9: t.w9, ach: t.ach, paperworkOnly: !!r.custom?.paperworkOnly,
-      walkDone: r.walk?.doneAt || '', suppliesDone: step('supplies') === 'done', photosStep: step('photos'),
+      detailsStep: step('details'), suppliesStep: r.custom?.askSupplies === false ? 'na' : step('supplies'), walkDone: r.walk?.doneAt || '', photosStep: step('photos'),
       callAt: r.call?.at || '', callDone: step('call') === 'done', now: Date.now(),
       listing: l ? {
         ownerLinked: held.has(h.listingId) || (Array.isArray(l.owners) && l.owners.length > 0), model: String(l.model?.name || '').trim(), portal: portalGap(h, l.active !== 'false'), photos: Array.isArray(l.pictures) ? l.pictures.length : 0, optimizedAt: l.last_optimized || '',
         fee: num(l.prices?.cleaningFee), feeLikeUnits: common(like), city: String(l.address_city || ''), cityTax: cityTax.get(String(l.address_city || '')) ?? null,
         taxOwn: l.uat === 'true' ? null : taxSum(l.taxes), taxAccount: l.uat === 'true' ? taxSum(l.acct) : null, channels,
       } : null,
-      automationsTicked: autoTicked.has(r.code), breezeway: inBz.has(h.listingId), pacerSent: String(pacer?.sent?.[h.listingId] || ''), pricelabs: (h.listingId && pl[h.listingId]) || null,
+      launch: seen ? Object.fromEntries(LAUNCH.map(k => [k, detectLaunch(k, seen)])) as BFacts['launch'] : null, breezeway: inBz.has(h.listingId), pacerSent: String(pacer?.sent?.[h.listingId] || ''), pricelabs: (h.listingId && pl[h.listingId]) || null,
     }
     const auto = readSteps(f), cells = {} as BRow['cells']
     for (const s of B_STEPS) {
-      let m = mk.get(r.code + ':' + h.unit + ':' + s.key)
+      let m = mk.get(r.code + ':' + h.unit + ':' + s.key) || oldTick.get(r.code + ':' + s.key)
       // PriceLabs "done" lives in the mark the launch checks already use, so clearing it there clears it here.
       if (s.key === 'pricelabs' && m?.s === 'done' && !f.pricelabs) m = undefined
       cells[s.key] = withMark(auto[s.key], m)
     }
-    return [{ key: handle(r.code, h.unit), ref: ownerRef(r.code), code: r.code, name: rowName(h, l?.nickname), owner: r.custom?.ownerName || '', listingId: h.listingId, liveDate: r.deal?.liveDate || '', live: step('live') === 'done', units: h.units, cells }]
+    return [{ key: handle(r.code, h.unit), ref: ownerRef(r.code), code: r.code, name: rowName(h, l?.nickname), owner: r.custom?.ownerName || '', listingId: h.listingId, liveDate: r.deal?.liveDate || '', live: step('live') === 'done', units: h.units, cells, way: way.get(r.code + ':' + h.unit) || null }]
   })
   return { rows: sortRows(rows), syncedAt: ((ls.data || []) as any[]).map(x => String(x.synced_at || '')).sort().pop() || '' }
 }
 
-/** Set one step on one home, or clear the mark (state null) so the reading shows again. */
-export async function setMark(p: { row: string; step: BStepKey; state: BState | null; note: string; by: string }): Promise<{ ok: boolean; error?: string }> {
+/** Set one step on one home, or clear the mark (state null) so the reading shows again. `closed` = the to-dos that only repeated it. */
+export async function setMark(p: { row: string; step: BStepKey; state: BState | null; note: string; by: string; tasks: boolean }): Promise<{ ok: boolean; error?: string; closed?: string[] }> {
   if (!isStep(p.step)) return { ok: false, error: 'Unknown step.' }
-  const home = await homeOf(p.row)
+  const homes = /^[a-f0-9]{32}$/.test(p.row) ? (await openRecords()).flatMap(homesOf) : [], home = homeIn(homes, p.row)
   if (!home) return { ok: false, error: 'That home is no longer on the board.' }
   const key = PREFIX + home.rec.code + ':' + home.unit + ':' + p.step
   if (p.step === 'pricelabs') {
@@ -167,5 +213,9 @@ export async function setMark(p: { row: string; step: BStepKey; state: BState | 
   }
   if (p.state === null) { const { error } = await supabaseAdmin().from('app_settings').delete().eq('key', key); return dbDone(error) }
   const m: BMark = { s: p.state, by: p.by, at: new Date().toISOString(), ...(p.note ? { note: p.note } : {}) }
-  return dbDone(((r) => r.ok ? null : { message: r.error || '' })(await setSetting(key, m, p.by)))
+  const w = await setSetting(key, m, p.by)
+  if (!w.ok) return dbDone({ message: w.error || '' })
+  // The tick is saved; a to-do that could not be closed with it stays open for a person.
+  const closed = p.state === 'done' && p.tasks ? await closeRepeats(home, homes, p.step, p.by).catch(e => { console.error('[onboard-board]', e?.message || e); return [] as string[] }) : []
+  return { ok: true, closed }
 }

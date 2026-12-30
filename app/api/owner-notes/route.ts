@@ -10,7 +10,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireLevel } from '@/lib/access'
 import { listRecords } from '@/lib/owner-onboard-server'
-import { ensureLaunch } from '@/lib/onboarding-launch-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,8 +24,6 @@ export async function GET(req: NextRequest) {
   const gate = await requireLevel('owner-notes', 'view')
   if (!gate.ok) return gate.res
   try {
-    // THE LAUNCH CHECKLIST (2026-12-30): every owner in onboarding has its seven rows before the list is read.
-    await ensureLaunch().catch(() => null)
     const db = supabaseAdmin()
     const owner = str(req.nextUrl.searchParams.get('owner'), 160)
     let nq = db.from('owner_notes').select('*').is('deleted_at', null).order('happened_on', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(1000)

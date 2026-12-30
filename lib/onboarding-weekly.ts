@@ -9,8 +9,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { sendOnboardingMail } from '@/lib/owner-onboard-mail'
 import { escHtml } from '@/lib/email-layout'
-import { ensureLaunch } from '@/lib/onboarding-launch-server'
-import { LAUNCH_ITEMS } from '@/lib/onboarding-launch'
+import { checklistByOwner } from '@/lib/onboard-board'
 
 export const OO_WEEKLY = 'oo_weekly'
 const DEFAULT_TO = ['jon@stay-hospitality.com']
@@ -26,9 +25,9 @@ export async function weeklyRecipients(): Promise<string[]> {
 /** The email for the week up to now. */
 export async function buildWeekly(origin: string): Promise<{ subject: string; html: string; owners: number }> {
   const now = Date.now(), since = now - 7 * DAY, today = todayET()
-  await ensureLaunch({ force: true }).catch(() => null)
-  const [rows, t, n] = await Promise.all([
+  const [rows, checks, t, n] = await Promise.all([
     listWithNext(),
+    checklistByOwner().catch(() => null),   // the email still goes without it
     supabaseAdmin().from('owner_todos').select('*').is('deleted_at', null),
     supabaseAdmin().from('owner_notes').select('*').is('deleted_at', null).gte('created_at', new Date(since).toISOString()),
   ])
@@ -50,7 +49,7 @@ export async function buildWeekly(origin: string): Promise<{ subject: string; ht
     const happened = (r.events || []).filter(e => Date.parse(e.at) >= since).map(e => EVT_WORDS[e.kind] + ' (' + shortDate(e.at.slice(0, 10)) + ')')
     const open = todos.filter(td => td.status === 'open' && keyOf(td) === r.code && !td.checklist_key)
     const done = todos.filter(td => td.status === 'done' && keyOf(td) === r.code && !td.checklist_key && td.done_at && Date.parse(td.done_at) >= since)
-    const launch = todos.filter(td => keyOf(td) === r.code && td.checklist_key)
+    const homes = checks?.get(r.code) || []
     const wk = notes.filter(nt => keyOf(nt) === r.code)
     lateTodos += open.filter(td => late(td.due_date)).length
     const lines: string[] = []
@@ -58,16 +57,13 @@ export async function buildWeekly(origin: string): Promise<{ subject: string; ht
     lines.push('<b>Next:</b> ' + escHtml(x.next.text) + (x.next.who === 'owner' ? ' (owner)' : x.next.who === 'us' ? ' (us)' : ''))
     if (p.reminder) lines.push('<b>Follow-up:</b> ' + escHtml(p.reminder))
     if (p.open.length) lines.push('<b>Still missing:</b> ' + escHtml(p.open.map(o => o.label).join(', ')))
-    if (launch.length) {
-      const left = launch.filter(td => td.status === 'open')
-      lines.push('<b>Launch checklist:</b> ' + (launch.length - left.length) + ' of ' + LAUNCH_ITEMS.length + ' done' + (left.length ? ' (open: ' + escHtml(left.map(td => td.title).join(', ')) + ')' : ''))
-    }
+    for (const h of homes) lines.push('<b>' + escHtml(homes.length > 1 ? h.name + ' checklist' : 'Checklist') + ':</b> ' + h.done + ' of ' + h.total + ' done' + (h.left.length ? ' (open: ' + escHtml(h.left.slice(0, 6).join(', ') + (h.left.length > 6 ? ' and ' + (h.left.length - 6) + ' more' : '')) + ')' : ''))
     for (const td of open) lines.push((late(td.due_date) ? '<span style="color:#B42318;font-weight:600">' : '<span>') + 'To-do: ' + escHtml(td.title) + (td.due_date ? ' · due ' + escHtml(shortDate(td.due_date)) : '') + (td.assignee ? ' · ' + escHtml(td.assignee) : '') + '</span>')
     for (const td of done) lines.push('Done: ' + escHtml(td.title))
     for (const nt of wk) lines.push('<b>Note' + (nt.title ? ' · ' + escHtml(nt.title) : '') + ':</b> ' + escHtml(String(nt.body).slice(0, 600)).replace(/\n/g, '<br>'))
     const live = r.liveSince ? 'Live since ' + shortDate(r.liveSince) : r.liveDate ? 'Live date ' + shortDate(r.liveDate) : 'No live date'
     cards.push(block(escHtml(r.ownerName || 'Owner') + (r.property || r.unitLabel ? ' · ' + escHtml([r.property, r.unitLabel].filter(Boolean).join(' ')) : ''),
-      escHtml([x.status.label, live, x.progress.label + ' steps'].join(' · ')), lines))
+      escHtml([x.status.label, live].join(' · ')), lines))
   }
   // owners with to-dos or notes who are not in onboarding
   const known = new Set(active.map(a => a.r.code))
@@ -77,13 +73,13 @@ export async function buildWeekly(origin: string): Promise<{ subject: string; ht
 
   const lateOwners = active.filter(a => a.x.status.key === 'late').length
   const summary = [active.length + ' owners in onboarding', lateOwners ? lateOwners + ' past their live date' : '', lateTodos ? lateTodos + ' to-dos past due' : '', notes.length ? notes.length + ' new notes' : ''].filter(Boolean).join(' · ')
-  const url = origin.replace(/\/$/, '') + '/owner-onboarding/todos'
+  const url = origin.replace(/\/$/, '') + '/owner-onboarding?view=todos'
   const html = `<!doctype html><html><body style="margin:0;background:#F6F3EE"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
 <table role="presentation" width="640" cellpadding="0" cellspacing="0" style="max-width:640px;width:100%;background:#FFFFFF;border-radius:8px"><tr><td style="padding:28px 28px 8px">
 <div style="font:600 10.5px/1.3 Helvetica,Arial,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#8A8172">Internal · weekly</div>
 <h1 style="font:600 24px/1.25 Georgia,serif;color:#1E2A3A;margin:6px 0 4px">Owner onboarding this week</h1>
 <p style="font:14px/1.5 Helvetica,Arial,sans-serif;color:#444;margin:0 0 6px">${escHtml(summary)}</p>
-<p style="margin:12px 0 4px"><a href="${escHtml(url)}" style="display:inline-block;background:#1E2A3A;color:#FFFFFF;text-decoration:none;font:600 13px Helvetica,Arial,sans-serif;padding:10px 16px;border-radius:6px">Open the onboarding to-dos</a></p>
+<p style="margin:12px 0 4px"><a href="${escHtml(url)}" style="display:inline-block;background:#1E2A3A;color:#FFFFFF;text-decoration:none;font:600 13px Helvetica,Arial,sans-serif;padding:10px 16px;border-radius:6px">Open owner onboarding</a></p>
 </td></tr><tr><td style="padding:0 28px 24px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${cards.join('') || '<tr><td style="padding:16px 0;font:14px Helvetica,Arial,sans-serif;color:#666">Nobody is in onboarding right now.</td></tr>'}</table></td></tr></table>
 </td></tr></table></body></html>`
   return { subject: 'Owner onboarding this week · ' + summary, html, owners: active.length }

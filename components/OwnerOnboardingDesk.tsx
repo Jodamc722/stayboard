@@ -1,6 +1,6 @@
 'use client'
 // OWNER ONBOARDING, THE TEAM'S SIDE (lib/owner-onboard).
-//   OwnerOnboardingDesk  — /owner-onboarding: every owner link, and a new one (owner, property, who sends the
+//   NewOwner             — on /owner-onboarding (components/OnboardingHome): a new owner link (owner, property, who sends the
 //                          introductory email, what to ask, optionally the home started for them, the agreement)
 //   OwnerOnboardingReport — /owner-onboarding/<code>: the report the team works from: the home, what it has and
 //                          needs, the timeline, the onboarding call, the paperwork and the handoff to accounting.
@@ -8,11 +8,11 @@ import { BookingLinksAdmin, OwnerBookingLinks } from '@/components/BookingLinksA
 import { remindState, REMIND_LABEL } from '@/lib/owner-onboard-remind'
 import { AddressInput } from './AddressInput'
 import { OnboardingReportsCard } from './OnboardingReports'
-import { readRow, byLive, pendingOf, laneOf, stepStates, rowOfRecord, LANE_ORDER, LANE_TITLES, type Lane, type Read, type Pending, type Who } from '@/lib/owner-onboard-next'
+import { readRow, pendingOf, laneOf, stepStates, rowOfRecord, LANE_TITLES, type Lane, type Who } from '@/lib/owner-onboard-next'
 import { unitListing, matchUnits, type UnitMatch } from '@/lib/owner-onboard-listings'
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, Clock, ChevronDown } from 'lucide-react'
-import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, withPhone, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, DEFAULT_FEE, type OOIndexRow, type OOItem, type OOStepStatus, type OOHome } from '@/lib/owner-onboard'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Plus, Loader2, Copy, Check, Mail, Phone, MessageSquare, ExternalLink, FileUp, Download, Send, Lock, Printer, Search, Archive, ChevronDown } from 'lucide-react'
+import { OO_STEPS, OO_BEDS, OO_APPLIANCES, OO_APPLIANCE_LABEL, DEFAULT_GM, DEFAULT_SALES, DEFAULT_HOME, OO_DECISIONS, stockOf, orderTierLabel, linenLines, introEmail, withPhone, stepLabel, daysToLive, liveLabel, liveIn, feeLabel, DEFAULT_FEE, type OOItem, type OOStepStatus, type OOHome } from '@/lib/owner-onboard'
 
 type Any = any
 const lab = 'text-[10.5px] uppercase tracking-[0.16em] text-muted font-semibold'
@@ -31,15 +31,6 @@ const LANE_TONE: Record<Lane, { dot: string; text: string; soft: string; edge: s
 }
 const STEP_TONE = { done: 'bg-emerald-600', doing: 'bg-amber-400', todo: 'bg-slate-300' }
 const STEP_WORD = { done: 'Done', doing: 'In progress', todo: 'To do' }
-/** Eight small blocks, one per step, in order: the whole onboarding at a glance. */
-function StepBar({ steps, wide }: { steps?: string; wide?: boolean }) {
-  const ss = stepStates(steps)
-  return (
-    <span className="inline-flex items-center gap-[3px]" role="img" aria-label={ss.map(s => s.label + ': ' + STEP_WORD[s.state]).join(', ')} title={ss.map(s => s.label + ': ' + STEP_WORD[s.state]).join('\n')}>
-      {ss.map(s => <i key={s.key} className={'block rounded-[3px] ' + (wide ? 'h-2.5 w-5 ' : 'h-2 w-3.5 ') + STEP_TONE[s.state]} />)}
-    </span>
-  )
-}
 /** Whose move it is, as a small tag. */
 function WhoTag({ who }: { who: Who }) {
   if (who === 'none') return null
@@ -62,34 +53,6 @@ function copyText(t: string, done: () => void) {
   const fb = () => { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy') } catch { /* */ } a.remove(); done() }
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done).catch(fb); else fb()
 }
-/* THE OVERVIEW ON HOVER (Jon 12-10 "hover over name and see whats pending"; 12-14 "an overview of what's completed and
-   some notes ... clean cut"). Hovering a row (or focusing / tapping the name on a phone) shows one short card: live
-   date, what's done, what's open, the next step and the team notes. Fixed-position so the table's scroll box doesn't
-   clip it. Read-only, team-only page. */
-function RowOverview({ x, p, at, onEnter, onClose }: { x: Read; p: Pending; at: { top: number; bottom: number; left: number }; onEnter: () => void; onClose: () => void }) {
-  const r = x.row as Any
-  const W = 340
-  const notes = String(r.notes || '').trim()
-  const below = typeof window === 'undefined' || at.bottom + 260 < window.innerHeight
-  const style = { position: 'fixed' as const, left: Math.max(8, Math.min(at.left, (typeof window === 'undefined' ? 1200 : window.innerWidth) - W - 8)), ...(below ? { top: at.bottom + 4 } : { bottom: (typeof window === 'undefined' ? 0 : window.innerHeight) - at.top + 4 }) }
-  const live = r.liveSince ? 'Live since ' + liveLabel(r.liveSince) : r.liveDate ? 'Live ' + liveLabel(r.liveDate) + (daysToLive(r.liveDate) != null ? ' · ' + liveIn(daysToLive(r.liveDate) as number) : '') : 'No live date set'
-  return (
-    <div role="tooltip" onClick={e => e.stopPropagation()} onMouseEnter={onEnter} onMouseLeave={onClose} style={{ ...style, width: W }}
-      className="z-50 rounded-xl border border-line bg-white p-3.5 shadow-soft text-left cursor-default">
-      <p className="text-[13px] font-semibold text-ink truncate">{r.ownerName || '—'}</p>
-      <p className="text-[12px] text-muted mt-0.5">{live}</p>
-      {p.doneLabels.length ? <p className="mt-2.5 text-[12px] leading-snug text-emerald-800"><span className="font-semibold">Done</span> · {p.doneLabels.join(', ')}</p> : null}
-      {p.open.length ? (
-        <div className="mt-2"><p className="text-[12px] font-semibold text-ink">Open</p>
-          <ul className="mt-0.5 space-y-0.5">{p.open.map(i => <li key={i.label} className="flex justify-between gap-3 text-[12px]"><span className="text-ink">{i.label}</span><span className="text-muted text-right">{i.state}</span></li>)}</ul>
-        </div>
-      ) : null}
-      {x.next.text && x.next.text !== 'Done' ? <p className="mt-2 text-[12px] text-ink"><span className="font-semibold">Next</span> · {x.next.text}</p> : null}
-      {notes ? <p className="mt-2 pt-2 border-t border-line text-[12px] leading-snug text-ink/80 line-clamp-3"><span className="font-semibold text-muted">Notes</span> · {notes}</p> : null}
-    </div>
-  )
-}
-
 function CopyBtn({ text, label, small }: { text: string; label: string; small?: boolean }) {
   const [ok, setOk] = useState(false)
   return <button type="button" onClick={() => copyText(text, () => { setOk(true); setTimeout(() => setOk(false), 1600) })} className={'inline-flex items-center gap-1.5 rounded-xl border border-line bg-white font-semibold text-ink hover:bg-app ' + (small ? 'px-2.5 py-1 text-[12px]' : 'px-3 py-2 text-[13px]')}>{ok ? <Check size={13} /> : <Copy size={13} />} {ok ? 'Copied' : label}</button>
@@ -741,28 +704,14 @@ function HomeEditor({ home, set }: { home: OOHome; set: (h: OOHome) => void }) {
   )
 }
 
-export function OwnerOnboardingDesk() {
-  const [links, setLinks] = useState<OOIndexRow[] | null>(null)
-  const [q, setQ] = useState('')
-  const [showArch, setShowArch] = useState(false)
-  // THE PIPELINE (Jon 12-17): the tiles on top filter the list; Open shows every lane, grouped, most urgent first.
-  const [chip, setChip] = useState<'open' | Lane>('open')
-  const [bookOpen, setBookOpen] = useState(false)
-  const [peek, setPeek] = useState<string | null>(null)   // tapped owner name (mobile): its pending card stays open
-  const [sum, setSum] = useState<{ text: string; at: string } | null>(null)
-  useEffect(() => { fetch('/api/owner-onboarding/summary').then(r => r.json()).then(j => { if (j?.ok && j.text) setSum({ text: j.text, at: j.at }) }).catch(() => { /* the list never waits on it */ }) }, [])
-  const [hov, setHov] = useState<{ code: string; at: { top: number; bottom: number; left: number } } | null>(null)
-  const hovT = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const hoverRow = (code: string, el: HTMLElement | null) => { if (hovT.current) clearTimeout(hovT.current); if (!el) { hovT.current = setTimeout(() => setHov(null), 120); return } hovT.current = setTimeout(() => { const r = el.getBoundingClientRect(); setHov({ code, at: { top: r.top, bottom: r.bottom, left: r.left + 12 } }) }, 250) }
-  const [creating, setCreating] = useState(false)
+/** NEW OWNER: the form, then the link and the emails to send. The list itself is the one onboarding page (components/OnboardingHome). */
+export function NewOwner({ onClose, onMade }: { onClose: () => void; onMade: () => void }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [made, setMade] = useState<Any>(null)
   const [f, setF] = useState<Any>({ owners: [], ownerName: '', ownerEmail: '', ownerPhone: '', property: '', listingId: '', unitLabel: '', from: 'gm', greeting: '', gm: { ...DEFAULT_GM }, sales: { ...DEFAULT_SALES }, askSupplies: true, askLinen: true, askPayout: true, prefill: false, home: { ...DEFAULT_HOME }, teamNotes: '', liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })
   const agree = useRef<HTMLInputElement>(null)
   const [agreeFile, setAgreeFile] = useState<File | null>(null)
-  const load = () => fetch('/api/owner-onboarding', { cache: 'no-store' }).then(r => r.json()).then(d => setLinks(d?.ok ? d.links : [])).catch(() => setLinks([]))
-  useEffect(() => { load() }, [])
 
   async function create(e: React.FormEvent) {
     e.preventDefault(); setMsg('')
@@ -790,45 +739,18 @@ export function OwnerOnboardingDesk() {
         await fetch(`/api/owner-onboarding/${d.code}/agreement`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ newOwnerNote: true }) }).catch(() => null)
       }
       const full = await fetch('/api/owner-onboarding/' + d.code).then(r => r.json())
-      setMade(full.record); setCreating(false); setAgreeFile(null); setF((x: Any) => ({ ...x, liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })); load()
+      setMade(full.record); setAgreeFile(null); setF((x: Any) => ({ ...x, liveDate: '', noLive: false, fee: '', noAgree: false, llc: '', address: '', terms: '' })); onMade()
     } catch (err: Any) { setMsg(err.message) } finally { setBusy(false) }
   }
 
-  const inScope = (links || []).filter(l => (showArch || !l.archived) && (!q.trim() || (l.ownerName + ' ' + l.property + ' ' + l.unitLabel).toLowerCase().includes(q.trim().toLowerCase())))
-  // FIVE COLUMNS (revamp PR 4): Owner · Home · Status · Progress · Next step, from lib/owner-onboard-next (rules, tested).
-  const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
-  const nowMs = Date.now()
-  const reads: Read[] = inScope.map(l => readRow(l as Any, todayYmd, nowMs))
-  const laneBy = new Map(reads.map(x => [x.row.code, laneOf(x)]))
-  const counts: Record<'open' | Lane, number> = { open: 0, late: 0, us: 0, owner: 0, live: 0, done: 0 }
-  for (const x of reads) { const k = laneBy.get(x.row.code); if (!k) continue; counts[k]++; if (k !== 'done') counts.open++ }
-  const inView = (x: Read) => { const k = laneBy.get(x.row.code); return chip === 'open' ? !!k && k !== 'done' : k === chip }
-  // ALWAYS BY LIVE DATE (Jon 12-14), inside each lane; Completed is its own filter, never in the default Open view.
-  // Archived rows show only with the Archived box ticked, after the rest.
-  const laneRank = (x: Read) => { const k = laneBy.get(x.row.code); return k ? LANE_ORDER.indexOf(k) : 99 }
-  const shown = [...reads.filter(x => inView(x) || (showArch && x.status.key === 'archived'))].sort((a, b) => laneRank(a) - laneRank(b) || byLive(a, b, chip === 'done'))
-  const TILES: ('open' | Lane)[] = ['open', 'late', 'us', 'owner', 'live', 'done']
-  const hovX = hov ? shown.find(x => x.row.code === hov.code) : undefined
-  const peekX = peek ? shown.find(x => x.row.code === peek) : undefined
-  // a lane header before the first row of each lane (Open view only; one lane needs no header)
-  const headAt = (i: number) => { if (chip !== 'open') return null; const k = laneBy.get(shown[i].row.code) || null; const prev = i ? laneBy.get(shown[i - 1].row.code) || null : undefined; return k !== prev ? k : undefined }
   const P = (k: 'gm' | 'sales', key: string, label: string) => <label className="block"><span className={lab}>{label}</span><input value={f[k][key]} onChange={e => setF({ ...f, [k]: { ...f[k], [key]: e.target.value } })} className={field} /></label>
 
   return (
-    <div className="max-w-[1200px] mx-auto">
-      {/* CLEANER HEADER (Jon, 2026-12-16: "feels so messy… clean it up, make it more useful"): one line, the to-do page
-          first, the booking links and email settings moved to the foot of the page. */}
-      <header className="flex flex-wrap items-center gap-2 mb-4">
-        <h1 className="font-serif text-[30px] leading-none text-ink mr-auto">Owner onboarding</h1>
-        <a href="/owner-onboarding/board" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-[13px] font-semibold text-ink">Onboarding board</a>
-        <a href="/owner-onboarding/todos" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2 text-[13px] font-semibold text-ink">Onboarding to-dos</a>
-        <button type="button" onClick={() => { setCreating(c => !c); setMade(null) }} className="inline-flex items-center gap-1.5 rounded-xl bg-ink text-white px-3.5 py-2 text-[13px] font-semibold"><Plus size={15} /> New owner</button>
-      </header>
-
+    <>
       {made ? (
         <div className="space-y-4 mb-8">
           <section className={card + ' border-emerald-300 bg-emerald-50/40'}>
-            <p className="text-[13px] font-semibold text-emerald-800 flex items-center gap-1.5"><Check size={15} /> Link ready for {made.custom.ownerName || 'the owner'}</p>
+            <p className="text-[13px] font-semibold text-emerald-800 flex items-center gap-1.5"><Check size={15} /> Link ready for {made.custom.ownerName || 'the owner'}<button type="button" onClick={onClose} className="ml-auto min-h-[32px] px-2 text-[13px] font-semibold text-ink underline underline-offset-2">Close</button></p>
             <div className="flex flex-wrap items-center gap-2 mt-2">
               <input readOnly value={ownerLink(made.code)} onFocus={e => e.target.select()} className="min-w-0 flex-1 rounded-xl border border-line bg-white px-3 py-2 text-[13px] text-ink" />
               <CopyBtn text={ownerLink(made.code)} label="Copy link" />
@@ -841,7 +763,7 @@ export function OwnerOnboardingDesk() {
         </div>
       ) : null}
 
-      {creating ? (
+      {!made ? (
         <form onSubmit={create} className={card + ' mb-8 space-y-5'}>
           <h2 className="font-serif text-[26px] leading-none text-ink">New owner link</h2>
           <div className="grid gap-3 sm:grid-cols-3">
@@ -890,80 +812,26 @@ export function OwnerOnboardingDesk() {
           </div>
           <label className="block"><span className={lab}>Team notes (never shown to the owner)</span><textarea rows={3} value={f.teamNotes} onChange={e => setF({ ...f, teamNotes: e.target.value })} className={field} /></label>
           {msg ? <p className="text-[13px] text-red-700">{msg}</p> : null}
-          <div className="flex gap-2"><button type="submit" disabled={busy} className="rounded-xl bg-ink text-white px-4 py-2.5 text-[13.5px] font-semibold disabled:opacity-50">{busy ? 'Creating…' : 'Create the link and email'}</button><button type="button" onClick={() => setCreating(false)} className="rounded-xl border border-line px-4 py-2.5 text-[13.5px] font-semibold text-ink">Cancel</button></div>
+          <div className="flex gap-2"><button type="submit" disabled={busy} className="rounded-xl bg-ink text-white px-4 py-2.5 text-[13.5px] font-semibold disabled:opacity-50">{busy ? 'Creating…' : 'Create the link and email'}</button><button type="button" onClick={onClose} className="rounded-xl border border-line px-4 py-2.5 text-[13.5px] font-semibold text-ink">Cancel</button></div>
         </form>
       ) : null}
 
-      {/* THE PIPELINE (Jon 12-17: "centralize the data and make it easier for me to see what's going on"): one tile per
-          lane with its count; a tile filters the list below. Open = every lane still in progress. */}
-      {links && inScope.length ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-4" role="tablist" aria-label="Which owners">
-          {TILES.map(k => { const t = k === 'open' ? null : LANE_TONE[k]; const on = chip === k; return (
-            <button key={k} type="button" role="tab" aria-selected={on} onClick={() => setChip(k)}
-              className={'relative overflow-hidden rounded-xl border bg-white px-3.5 pt-3 pb-2.5 text-left transition ' + (on ? 'border-ink ring-1 ring-ink shadow-soft' : 'border-slate-300/70 hover:border-ink/40')}>
-              <i className={'absolute inset-x-0 top-0 h-1 ' + (t ? t.dot : 'bg-ink')} />
-              <span className={'block text-[28px] leading-none font-semibold tabular-nums ' + (t && counts[k] && k === 'late' ? t.text : 'text-ink')}>{counts[k]}</span>
-              <span className="block mt-1.5 text-[13px] font-semibold text-ink">{k === 'open' ? 'All open' : LANE_TITLES[k]}</span>
-              <span className="block text-[11.5px] text-muted leading-snug">{k === 'open' ? 'Every onboarding in progress' : t!.blurb}</span>
-            </button>) })}
-        </div>
-      ) : null}
-      {/* THE SUMMARY (revamp PR 4): 2-3 sentences from the same rules as the list, number-guarded, 10 min cache. */}
-      {sum ? <div className="mb-4 flex gap-3 rounded-xl border border-brand-200 bg-brand-50 px-4 py-3"><span className="mt-0.5 shrink-0 text-[11px] font-bold uppercase tracking-wider text-brand-700">Today</span><p className="text-[13.5px] text-ink leading-relaxed">{sum.text}</p></div> : null}
-      <section className="rounded-2xl border border-slate-300/70 bg-white">
-        <div className="flex flex-wrap items-center gap-2 p-4 border-b border-slate-200">
-          <h2 className="font-sans font-semibold text-[18px] leading-tight text-ink mr-auto">{chip === 'open' ? 'Open onboardings' : LANE_TITLES[chip]} <span className="text-muted font-normal text-[15px] tabular-nums">{shown.length}</span></h2>
-          <span className="hidden lg:inline-flex items-center gap-3 text-[11.5px] text-muted mr-2" aria-hidden><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.done} />Done</span><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.doing} />In progress</span><span className="inline-flex items-center gap-1"><i className={'block h-2 w-3 rounded-[2px] ' + STEP_TONE.todo} />To do</span></span>
-          <label className="inline-flex items-center gap-1.5 text-[12.5px] text-muted" title="Show archived links at the end of the list"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} /> Archived</label>
-          <label className="flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 w-full sm:w-64"><Search size={14} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner or property" className="w-full min-w-0 text-[13px] bg-transparent outline-none" /></label>
-        </div>
-        {!links ? <p className="py-10 text-center text-muted"><Loader2 size={15} className="inline animate-spin" /></p> : !shown.length ? <p className="p-5 text-[13px] text-muted">{inScope.length ? (chip === 'us' ? 'Nothing needs us right now.' : chip === 'late' ? 'Nobody is past their live date.' : chip === 'owner' ? 'Nobody is waiting on an owner.' : chip === 'done' ? 'No completed onboardings yet.' : chip === 'open' ? 'Every onboarding is complete.' : 'No owners here.') : 'No owner links yet. Make the first with “New owner”.'}</p> : (
-          <>
-          {/* ON A PHONE (2026-12-16): one card per owner instead of a table that scrolls sideways. */}
-          <ul className="md:hidden">{shown.map((x, i) => { const l = x.row as unknown as OOIndexRow; const head = headAt(i); const ln = laneBy.get(l.code) || null; return (
-            <Fragment key={l.code}>
-            {head !== undefined && head !== null ? <li className={'px-4 py-2 border-y border-slate-200 text-[12px] font-bold uppercase tracking-wider flex items-center gap-2 ' + LANE_TONE[head].soft + ' ' + LANE_TONE[head].text}><i className={'block w-2 h-2 rounded-full ' + LANE_TONE[head].dot} />{LANE_TITLES[head]} <span className="tabular-nums">{counts[head]}</span></li> : null}
-            <li className="border-b border-slate-200 last:border-0"><a href={'/owner-onboarding/' + l.code} className="block px-4 py-3 active:bg-app">
-              <div className="flex items-center gap-2"><span className="font-semibold text-ink text-[14.5px] mr-auto">{l.ownerName || 'Owner'}</span><StatusPill lane={ln} label={x.status.label} /></div>
-              <div className="text-[12.5px] text-slate-700 mt-0.5">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || 'No home yet'}{l.liveDate && !l.liveSince ? ' · live ' + liveLabel(l.liveDate) : ''}</div>
-              <div className="flex items-center gap-2 mt-2"><StepBar steps={l.steps} /><span className="text-[12px] text-slate-700 tabular-nums">{x.progress.label}</span></div>
-              <div className="flex items-start gap-2 mt-1.5"><WhoTag who={x.next.who} /><span className="text-[13px] min-w-0 text-ink">{x.next.text}</span></div>
-            </a></li></Fragment>) })}</ul>
-          <div className="hidden md:block overflow-x-auto"><table className="w-full min-w-[920px] text-[13px]">
-            <thead><tr className="text-left text-[11px] uppercase tracking-[0.12em] text-slate-700 border-b border-slate-200 bg-app/60"><th className="py-2.5 pl-4 pr-3 font-bold">Owner</th><th className="pr-3 font-bold">Home</th><th className="pr-3 font-bold">Live date</th><th className="pr-3 font-bold">Status</th><th className="pr-3 font-bold">Steps</th><th className="pr-4 font-bold">Next step</th></tr></thead>
-            <tbody>{shown.map((x, i) => { const l = x.row as unknown as OOIndexRow; const head = headAt(i); const ln = laneBy.get(l.code) || null; return (<Fragment key={l.code}>
-              {head !== undefined && head !== null ? <tr><td colSpan={6} className={'px-4 py-2 border-y border-slate-200 ' + LANE_TONE[head].soft}><span className={'inline-flex items-center gap-2 text-[12px] font-bold uppercase tracking-wider ' + LANE_TONE[head].text}><i className={'block w-2 h-2 rounded-full ' + LANE_TONE[head].dot} />{LANE_TITLES[head]} <span className="tabular-nums">{counts[head]}</span><span className="normal-case tracking-normal font-normal text-slate-700">· {LANE_TONE[head].blurb}</span></span></td></tr> : null}
-              <tr onClick={() => { window.location.href = '/owner-onboarding/' + l.code }} onMouseEnter={e => hoverRow(l.code, e.currentTarget)} onMouseLeave={() => hoverRow(l.code, null)} data-oo-row={l.code} className="border-b border-slate-200 last:border-0 cursor-pointer hover:bg-app align-top">
-                <td className="py-3 pl-4 pr-3 font-semibold text-ink"><button type="button" aria-expanded={peek === l.code} onClick={e => { e.stopPropagation(); setPeek(v => (v === l.code ? null : l.code)) }} className="text-left text-[14px] font-semibold text-ink underline decoration-dotted decoration-slate-400 underline-offset-4 hover:decoration-ink">{l.ownerName || '—'}</button>{l.archived ? <span className="ml-1 text-[11px] text-muted">(archived)</span> : null}{feeLabel(l.fee) ? <span className="block text-[11.5px] font-normal text-slate-700 mt-0.5">{feeLabel(l.fee)} fee</span> : null}</td>
-                <td className="py-3 pr-3 text-ink">{[l.property, l.unitLabel].filter(Boolean).join(' · ') || <span className="text-muted">—</span>}{(l.units || 0) > 1 ? <span className="block text-[11.5px] text-slate-700 mt-0.5">{l.units} units</span> : null}</td>
-                <td className="py-3 pr-3 whitespace-nowrap"><LiveCell liveDate={l.liveDate} liveSince={l.liveSince} /></td>
-                <td className="py-3 pr-3"><span title={l.liveDate ? 'Planned live date ' + liveLabel(l.liveDate) : 'No live date set'}><StatusPill lane={ln} label={x.status.label} /></span></td>
-                <td className="py-3 pr-3 whitespace-nowrap"><span className="inline-flex flex-col gap-1"><StepBar steps={l.steps} /><span className="text-[11.5px] text-slate-700 tabular-nums">{x.progress.label} done</span></span></td>
-                <td className="py-3 pr-4"><div className="flex items-start gap-2"><WhoTag who={x.next.who} /><span className={'text-[13px] min-w-0 ' + (x.next.who === 'none' ? 'text-slate-700' : 'text-ink font-medium')}>{x.next.text}</span><a href={'/owner-onboarding/' + l.code} onClick={e => e.stopPropagation()} className="ml-auto shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:border-ink">Open</a></div></td>
-              </tr>
-            </Fragment>) })}</tbody>
-          </table></div>
-          </>
-        )}
-      </section>
-      {(() => { const x = peekX || hovX; if (!x) return null
-        const at = peekX ? (() => { const el = document.querySelector('[data-oo-row="' + peekX.row.code + '"]'); const r = el?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left + 12 } : { top: 80, bottom: 80, left: 16 } })() : hov!.at
-        return <RowOverview x={x} p={pendingOf(x.row, nowMs)} at={at} onEnter={() => { if (hovT.current) clearTimeout(hovT.current) }} onClose={() => { if (!peekX) setHov(null) }} /> })()}
+    </>
+  )
+}
+
+/** The booking links owners use, and the onboarding email settings: kept at the foot of the onboarding page. */
+export function OnboardingSettings() {
+  const [bookOpen, setBookOpen] = useState(false)
+  return (
+    <>
       <section className="mt-6 rounded-2xl border border-line bg-white">
         <button type="button" onClick={() => setBookOpen(o => !o)} aria-expanded={bookOpen} className="w-full text-left px-4 py-3 text-[13.5px] font-semibold text-ink">Booking links {bookOpen ? '▾' : '▸'} <span className="font-normal text-muted text-[12.5px]">· the links owners use to book their calls</span></button>
         {bookOpen ? <div className="px-4 pb-4"><BookingLinksAdmin /></div> : null}
       </section>
       <HandoffSettings />
-    </div>
+    </>
   )
-}
-
-/** THE LIVE DATE, EASY TO SEE (Jon 12-14): the date, and how far off it is. */
-function LiveCell({ liveDate, liveSince }: { liveDate?: string; liveSince?: string }) {
-  if (liveSince) return <span className="text-[12.5px] text-emerald-700 font-semibold">Live since {liveLabel(liveSince)}</span>
-  if (!liveDate) return <span className="text-[12.5px] text-slate-700 italic">Not set</span>
-  const d = daysToLive(liveDate)
-  return <span><span className="block text-[13px] font-semibold text-ink">{liveLabel(liveDate)}</span>{d != null ? <span className={'block text-[11.5px] font-semibold ' + (d < 0 ? 'text-rose-700' : d <= 14 ? 'text-amber-700' : 'text-slate-700 font-normal')}>{liveIn(d)}</span> : null}</span>
 }
 
 function HandoffSettings() {
