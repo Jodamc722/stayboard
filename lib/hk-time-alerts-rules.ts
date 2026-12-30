@@ -49,7 +49,9 @@ export function leftRunning(t: HtaTask, nowMs: number, dayStartMs: number, stale
   if (s == null || isDone(t)) return false
   return s < dayStartMs || (t.kind !== 'clean' && nowMs - s > staleMin * 60000)
 }
-export const first = (n: string) => String(n || '').trim().split(/\s+/)[0] || 'Someone'
+/** Breezeway sends some names in lowercase (Nico 12-30): capitalize each part, keep the rest as typed. */
+export const cap = (w: string) => w.split(/([-'])/).map(x => x ? x[0].toLocaleUpperCase('es') + x.slice(1) : x).join('')
+export const first = (n: string) => cap(String(n || '').trim().split(/\s+/)[0] || '') || 'Someone'
 
 /** "9:30 AM" ET. */
 export function clockET(iso: number | string | null): string {
@@ -158,7 +160,7 @@ export function hoursText(manager: string, rows: HoursRow[]): { en: string; es: 
     if (r.left) bits.push(es ? `${r.left} ${r.left === 1 ? 'pendiente' : 'pendientes'}` : `${r.left} to go`)
     return bits.join(', ')
   }
-  const all = (k: number, es: boolean) => (es ? `sus ${k} ${k === 1 ? 'limpieza' : 'limpiezas'}` : k === 1 ? 'the clean' : k === 2 ? 'both cleans' : `all ${k} cleans`)
+  const all = (k: number, es: boolean) => (es ? (k === 1 ? 'su limpieza' : `sus ${k} limpiezas`) : k === 1 ? 'the clean' : k === 2 ? 'both cleans' : `all ${k} cleans`)
   const en = [`Hi ${manager}, ${n === 1 ? 'one person' : NUM_EN[n] + ' people'} may need a hand this afternoon.`,
     ...rows.map(r => `${r.display || first(r.name)}: ${hm(round5(r.clockedMin))} on the clock, and ${hm(round5(r.allottedMin))} is the time for ${all(r.n, false)}. ${parts(r, false)}.${r.laundry ? ' Laundry was part of the morning.' : ''}`),
     'Timers can be off. Could you check in and see if they need anything?'].join('\n')
@@ -183,7 +185,7 @@ export const reasonKind = (reason: string) => String(reason || '').replace(/\d+/
 export const heldKey = (rule: string, key: string, reason: string) => `held:${rule}:${reasonKind(reason)}:${key}`.slice(0, 200)
 /** First names, a last initial where two tracked people share one (same rule as the KPI lines). */
 export function displayNames(names: string[]): Record<string, string> {
-  const f = (n: string) => String(n).trim().split(/\s+/)[0] || String(n).trim()
+  const f = (n: string) => cap(String(n).trim().split(/\s+/)[0] || String(n).trim())
   const count: Record<string, number> = {}
   for (const n of names) { const k = f(n).toLowerCase(); count[k] = (count[k] || 0) + 1 }
   const out: Record<string, string> = {}
