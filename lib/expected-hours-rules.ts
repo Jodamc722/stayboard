@@ -80,7 +80,7 @@ export function short(min: number): string {
   return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0')
 }
 
-export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[] }
+export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[]; linked?: boolean }
 export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean }
 export type EhPerson = { name: string; cleans: EhClean[]; cleanMin: number; expectedMin: number }
 export type EhDay = {
@@ -94,6 +94,36 @@ export type EhDay = {
   total: { cleans: number; cleanMin: number; expectedMin: number }
   /** Extra departure cleans on a unit that already has one that day (left out of every count; Bree 12-30). */
   dups: { id: string; unit: string; listingId: string; keptId: string }[]
+}
+
+// ---- LOCK-OFFS (Hazel 12-30: Arya 1705 2BR departed and a stray clean on its part 1705/1 doubled the turn) ------------
+/** The name a combined unit and its parts share: "Arya 1705 - 2BR" and "Arya 1002 Full - 2BR" → "arya 1705" / "arya 1002". */
+const loBase = (name: string) => String(name || '').split(/\s*-\s+/)[0].replace(/\bfull\b/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+/** A part's parent base: "Arya 1705/1 - Suite" or "Arya 1002-1 - Studio" → "arya 1705" / "arya 1002". Capri 109/110 is not a part. */
+const loPartOf = (name: string): string | null => { const m = loBase(name).match(/^(.*\d{2,})\s*[\/-]\s*(\d)$/); return m ? m[1].trim() : null }
+/** listingId of a lock-off part → listingId of its combined listing (only when exactly one combined listing has that base). */
+export function lockOffParents(units: { listingId: string; unit: string }[]): Record<string, string> {
+  const byBase = new Map<string, string[]>()
+  for (const u of units) { if (loPartOf(u.unit)) continue; const b = loBase(u.unit); byBase.set(b, [...(byBase.get(b) || []), u.listingId]) }
+  const out: Record<string, string> = {}
+  for (const u of units) { const p = loPartOf(u.unit); const c = p ? byBase.get(p) : undefined; if (c && c.length === 1 && c[0] !== u.listingId) out[u.listingId] = c[0] }
+  return out
+}
+/** When the combined listing departs that day, a departure clean on one of its parts with no booking of its own is the same
+ *  turn: it leaves the counts (shown as a possible duplicate) and its people join the combined clean, so the hours split. */
+export function foldLockOffs(cards: EhCard[], parentOf: Record<string, string>): { cards: EhCard[]; dups: { id: string; unit: string; listingId: string; keptId: string }[] } {
+  const parentCard = new Map<string, EhCard>()
+  for (const c of cards) if (c.kind === 'departures' && c.listingId && !parentOf[c.listingId] && !parentCard.has(c.listingId)) parentCard.set(c.listingId, c)
+  const extra = new Map<string, string[]>()
+  const keep: EhCard[] = [], dups: { id: string; unit: string; listingId: string; keptId: string }[] = []
+  for (const c of cards) {
+    const par = c.kind === 'departures' && c.listingId ? parentOf[c.listingId] : undefined
+    const pc = par ? parentCard.get(par) : undefined
+    if (pc && !c.linked) { dups.push({ id: c.id, unit: c.unit, listingId: c.listingId as string, keptId: pc.id }); extra.set(pc.id, [...(extra.get(pc.id) || []), ...c.assignees]); continue }
+    keep.push(c)
+  }
+  const out = keep.map(c => { const x = extra.get(c.id); if (!x) return c; const seen = new Set(c.assignees.map(a => a.trim().toLowerCase())); return { ...c, assignees: [...c.assignees, ...x.filter(a => a && !seen.has(a.trim().toLowerCase()) && (seen.add(a.trim().toLowerCase()), true))] } })
+  return { cards: out, dups }
 }
 
 /** One departure clean per unit per day (Bree 12-30, Rustic 5: two live cleans for one booking after an extension).
@@ -121,12 +151,15 @@ export function dedupeDepartures(cards: EhCard[]): { keep: EhCard[]; dups: { id:
  * The day per cleaner. `unitMin(listingId, unit)` = Eric's budget minutes for that unit, or null. `notField(name)` =
  * a supervisor, office person or off-Breezeway worker (shown on the task, never credited).
  */
-export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null, unit: string) => number | null, notField: (name: string) => boolean, allow: number): EhDay {
+export function expectedDay(cards0: EhCard[], unitMin: (listingId: string | null, unit: string) => number | null, notField: (name: string) => boolean, allow: number, parentOf: Record<string, string> = {}): EhDay {
+  const lo = foldLockOffs(cards0, parentOf)
+  const cards = lo.cards
   const by = new Map<string, EhPerson>()
   const un: EhClean[] = []
   const missing: { id: string; unit: string }[] = []
   let total = 0, n = 0
-  const { keep, dups } = dedupeDepartures(cards)
+  const dd = dedupeDepartures(cards)
+  const keep = dd.keep, dups = [...dd.dups, ...lo.dups]
   const dupOf = new Set(dups.map(d => d.keptId))
   for (const c of keep) {
     if (c.kind !== 'departures') continue
