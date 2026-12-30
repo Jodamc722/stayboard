@@ -1,0 +1,144 @@
+// EXPECTED HOURS PER CLEANER (Jon, 2026-12-30 call): "give an indication to Guillermo and Yoslenis that based on the
+// hours or the cleans that are scheduled, it should give them how many hours those girls should be working. For the
+// day so that they can communicate on the front end." / "that data should be all coming from Eric's app."
+//
+// Rules (Hazel, 12-30, /mnt/project-files/housekeeping/expected-hours/):
+//  1. Source: Eric's DRR kpi-scorecard units[].budgetMinutes only. A unit with no DRR number is MISSING; no fallback.
+//  2. Eric's budget is cleaning time with the allowance (meta.budgetAllow, 0.2) TAKEN OUT for driving and breaks.
+//     Expected = budget ÷ (1 − allowance), added back once. The allowance can be overridden in a setting.
+//  3. Departure and turnover cleans only. Inspections, maintenance and supervisor tasks don't count.
+//  4. A shared clean splits evenly over the field cleaners on it. Supervisors and people who work off Breezeway
+//     are shown on it but never credited.
+//  5. A person's day is rounded to the nearest 15 minutes.
+// Pure: no imports, so node tests it directly.
+
+export const EXPECTED_HOURS_KEY = 'expected_hours'
+export type ExpectedCfg = {
+  /** The allowance to add back, 0..0.5. null = Eric's own meta.budgetAllow. */
+  allow: number | null
+  /** The Slack send to supervisors. Off until Jon has seen the sample. */
+  send: boolean
+  /** County pay per hour for the "est." dollars (Hazel 12-30, from the P&L table). null = not confirmed, no dollars shown. */
+  rates: Record<string, number | null>
+}
+export const DEFAULT_RATES: Record<string, number | null> = { Miami: 21.23, Broward: 20.76, North: null }
+export function readExpectedCfg(raw: any): ExpectedCfg {
+  const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const a = Number(v.allow)
+  const rates: Record<string, number | null> = { ...DEFAULT_RATES }
+  const vr = v.rates && typeof v.rates === 'object' ? v.rates : {}
+  for (const m of Object.keys(DEFAULT_RATES)) if (m in vr) { const n = Number(vr[m]); rates[m] = vr[m] != null && Number.isFinite(n) && n > 0 && n < 100 ? n : null }
+  return { allow: v.allow != null && Number.isFinite(a) && a >= 0 && a <= 0.5 ? a : null, send: v.send === true, rates }
+}
+/** Estimated labor dollars for expected minutes at a county rate; null when the rate isn't set. Whole dollars. */
+export const dollars = (expectedMin: number, rate: number | null | undefined) => (rate != null && rate > 0 ? Math.round((expectedMin / 60) * rate) : null)
+
+/** The allowance in use: the setting's, else Eric's meta.budgetAllow, else 0.2 (Eric's guide). Never outside 0..0.5. */
+export function allowOf(cfg: ExpectedCfg, drrMeta: any): number {
+  if (cfg.allow != null) return cfg.allow
+  const m = Number(drrMeta?.budgetAllow)
+  return Number.isFinite(m) && m >= 0 && m <= 0.5 ? m : 0.2
+}
+
+/**
+ * Who is never credited. Supervisors are stored by first name, so a first-name match counts for them. The
+ * outsideBreezeway / excludeStaff lists match on the full name only (Hazel 12-30: a list entry "George" must not drop
+ * every other George who cleans). `full(a, b)` is the full-name matcher (lib/person-name nameMatches).
+ */
+export function notFieldOf(skip: { sup: string[]; list: string[] }, full: (a: string, b: string) => boolean): (name: string) => boolean {
+  const low = (x: string) => x.trim().toLowerCase().replace(/\s+/g, ' ')
+  const first = (x: string) => low(x).split(' ')[0]
+  return (name: string) => {
+    const n = low(name)
+    if (!n) return false
+    if (skip.sup.some(x => x.trim() && first(name) === first(x))) return true
+    return skip.list.some(x => { const e = low(x); if (!e) return false; return e.includes(' ') ? full(name, x) : n === e })
+  }
+}
+
+/** Cleaning minutes → expected minutes on the clock: ÷ (1 − allowance). */
+export const withAllow = (min: number, allow: number) => min / (1 - allow)
+/** Nearest 15 minutes. */
+export const round15 = (min: number) => Math.round(min / 15) * 15
+/** "6 h 45 m", "3 h", "45 m". */
+export function hm(min: number): string {
+  const m = Math.max(0, Math.round(min))
+  const h = Math.floor(m / 60), r = m % 60
+  return h && r ? `${h} h ${r} m` : h ? `${h} h` : `${r} m`
+}
+/** "1h21" for a unit's cleaning time, the way Hazel's sample writes it. */
+export function short(min: number): string {
+  const m = Math.max(0, Math.round(min))
+  return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0')
+}
+
+export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[] }
+export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean }
+export type EhPerson = { name: string; cleans: EhClean[]; cleanMin: number; expectedMin: number }
+export type EhDay = {
+  allow: number
+  people: EhPerson[]
+  unassigned: { cleans: EhClean[]; cleanMin: number; expectedMin: number }
+  /** Departure cleans with no DRR number (shown, never guessed). */
+  missing: { id: string; unit: string }[]
+  /** Every departure clean has a field cleaner. */
+  complete: boolean
+  total: { cleans: number; cleanMin: number; expectedMin: number }
+}
+
+/**
+ * The day per cleaner. `unitMin(listingId, unit)` = Eric's budget minutes for that unit, or null. `notField(name)` =
+ * a supervisor, office person or off-Breezeway worker (shown on the task, never credited).
+ */
+export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null, unit: string) => number | null, notField: (name: string) => boolean, allow: number): EhDay {
+  const by = new Map<string, EhPerson>()
+  const un: EhClean[] = []
+  const missing: { id: string; unit: string }[] = []
+  let total = 0, n = 0
+  for (const c of cards) {
+    if (c.kind !== 'departures') continue
+    n++
+    const min = unitMin(c.listingId, c.unit)
+    if (min == null) missing.push({ id: c.id, unit: c.unit })
+    const seen = new Set<string>()
+    const field = c.assignees.map(a => String(a || '').trim()).filter(a => a && !notField(a) && !seen.has(a) && (seen.add(a), true))
+    if (min != null) total += min
+    if (!field.length) { un.push({ id: c.id, unit: c.unit, min, share: 1, done: c.done }); continue }
+    for (const p of field) {
+      const r = by.get(p) || { name: p, cleans: [], cleanMin: 0, expectedMin: 0 }
+      const share = 1 / field.length
+      r.cleans.push({ id: c.id, unit: c.unit, min, share, done: c.done })
+      if (min != null) r.cleanMin += min * share
+      by.set(p, r)
+    }
+  }
+  const people = Array.from(by.values()).map(p => ({ ...p, cleanMin: Math.round(p.cleanMin), expectedMin: round15(withAllow(p.cleanMin, allow)) }))
+    .sort((a, b) => b.expectedMin - a.expectedMin || a.name.localeCompare(b.name))
+  const unMin = un.reduce((t, c) => t + (c.min || 0), 0)
+  return {
+    allow, people, missing, complete: un.length === 0,
+    unassigned: { cleans: un, cleanMin: Math.round(unMin), expectedMin: round15(withAllow(unMin, allow)) },
+    total: { cleans: n, cleanMin: Math.round(total), expectedMin: round15(withAllow(total, allow)) },
+  }
+}
+
+/** The supervisor's Slack line, English then Spanish (one message). `link` is the page. Names are first names only. */
+export function slackText(d: EhDay, o: { market: string; dateLabelEn: string; dateLabelEs: string; link: string; agent: string }): string {
+  const first = (s: string) => s.split(/\s+/)[0]
+  const list = d.people.map(p => `${first(p.name)} ${hm(p.expectedMin)}`).join(', ') || 'nobody assigned yet'
+  const listEs = d.people.map(p => `${first(p.name)} ${hm(p.expectedMin)}`).join(', ') || 'nadie asignado todavía'
+  const unEn = d.unassigned.cleans.length ? ` Not assigned: ${d.unassigned.cleans.length} clean${d.unassigned.cleans.length === 1 ? '' : 's'}, ${hm(d.unassigned.expectedMin)}.` : ''
+  const unEs = d.unassigned.cleans.length ? ` Sin asignar: ${d.unassigned.cleans.length} limpieza${d.unassigned.cleans.length === 1 ? '' : 's'}, ${hm(d.unassigned.expectedMin)}.` : ''
+  return `Jon's AI assistant (${o.agent}): Expected hours, ${o.dateLabelEn}, ${o.market}: ${list}.${unEn} Each unit's time: ${o.link}\n` +
+    `Horas esperadas, ${o.dateLabelEs}, ${o.market}: ${listEs}.${unEs} Tiempo por unidad: ${o.link}`
+}
+
+/** Has anyone's expected day moved by 30 minutes or more since the last post (new or dropped people included)? */
+export function movedEnough(prev: Record<string, number>, d: EhDay, minMove = 30): boolean {
+  const now: Record<string, number> = {}
+  for (const p of d.people) now[p.name] = p.expectedMin
+  now['__unassigned'] = d.unassigned.expectedMin
+  const keys = Array.from(new Set(Object.keys(prev).concat(Object.keys(now))))
+  for (const k of keys) if (Math.abs((now[k] || 0) - (prev[k] || 0)) >= minMove) return true
+  return false
+}

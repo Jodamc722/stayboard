@@ -1,0 +1,87 @@
+// EXPECTED HOURS: the server read. Rules are lib/expected-hours-rules (Hazel, 12-30). One day, one market: every
+// Breezeway departure clean on that day (the mirror), with the Scheduler's staged picks on top (schedule_staged, the
+// same pending work the Week plan shows), priced from Eric's DRR unit budgets only. Read-only.
+import 'server-only'
+import { supabaseAdmin } from './supabase-admin'
+import { liveListings } from './multical-data'
+import { pageRows } from './db-page'
+import { taskTabOf, isDoneStatus } from './task-tabs-rules'
+import { noCodes } from './briefs/field-recap'
+import { unitLabel } from './segments'
+import { getDrrKpi } from './drr-kpi'
+import { unitKey } from './drr-kpi-rules'
+import { getSetting, getSettingFresh } from './app-settings'
+import { getTaskAutomation } from './auto-inspections'
+import { nameMatches } from './person-name'
+import { listBreezewayPeople } from './breezeway'
+import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
+import { EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, type EhCard, type EhDay } from './expected-hours-rules'
+
+const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
+
+export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
+  const db = supabaseAdmin()
+  const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
+    liveListings(),
+    pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at')
+      .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
+    db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
+    getDrrKpi(),
+    getSettingFresh<any>(EXPECTED_HOURS_KEY, null).catch(() => null),
+    getTaskAutomation().catch(() => null),
+    getSetting<any>('hk_kpi_alerts', null).catch(() => null),
+    db.from('schedule_staged').select('listing_id,date,cleaner_name,helper_names').eq('date', date).not('cleaner_id', 'is', null).limit(500),
+    getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null),
+  ])
+  // Desk moves staged but not pushed yet (same as the Week plan): a task moved INTO this day is read too, one moved out is dropped.
+  const staged = readStaged(stagedRaw)
+  const rows = r.rows as any[]
+  const have = new Set(rows.map(t => str(t.id)))
+  const pull = Object.values(staged).filter(e => e.op !== 'cancel' && !have.has(e.taskId) && e.after.date === date).map(e => e.taskId).slice(0, 200)
+  if (pull.length) {
+    const { data } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at').in('id', pull).neq('status', 'deleted')
+    for (const t of (data || []) as any[]) rows.push(t)
+  }
+  const roster: Record<number, string> = {}
+  if (Object.keys(staged).length) { try { for (const p of await listBreezewayPeople()) roster[Number((p as any).id)] = str((p as any).name) } catch { /* names fall back */ } }
+  const cfg = readExpectedCfg(cfgRaw)
+  const allow = allowOf(cfg, drr.meta && typeof drr.meta === 'object' ? (drr.meta as any) : null)
+  const byL: Record<string, { label: string; raw: string; market: string }> = {}
+  for (const u of units) byL[u.listingId] = { label: unitLabel(u.unit, u.building), raw: u.unit, market: u.market }
+  const byHome: Record<string, { lid: string; name: string }> = {}
+  for (const p of ((props.data || []) as any[])) byHome[String(p.home_id)] = { lid: str(p.reference_property_id), name: str(p.name) }
+  const schedBy = new Map<string, string[]>()
+  for (const x of ((sched.data || []) as any[])) schedBy.set(str(x.listing_id), [str(x.cleaner_name), ...(Array.isArray(x.helper_names) ? x.helper_names.map(str) : [])].filter(Boolean))
+
+  // Not credited: each market's supervisor, people who work mostly off Breezeway, and accounts that are not staff.
+  const list = (x: any): string[] => (Array.isArray(x) ? x.map(str).filter(Boolean).slice(0, 50) : [])
+  const not = { sup: Object.values(auto?.supervisors || {}).map(str).filter(Boolean), list: [...list(kpiCfg?.outsideBreezeway), ...list(kpiCfg?.excludeStaff)] }
+  const notField = notFieldOf(not, nameMatches)
+
+  const cards: EhCard[] = []
+  for (const t of rows) {
+    const lid = str(t.reference_property_id) || byHome[String(t.home_id)]?.lid || ''
+    const place = byL[lid]
+    if (!place || (market !== 'All' && place.market !== market)) continue
+    const kind = taskTabOf(str(t.name), t.type_department)
+    if (kind !== 'departures') continue
+    const done = isDoneStatus(t.status, t.finished_at)
+    const e = !done ? staged[str(t.id)] : undefined
+    if (e && e.op !== 'cancel' && e.after.date !== date) continue
+    const asg = Array.isArray(t.assignees) ? t.assignees : []
+    let names: string[] = asg.map((a: any) => str(a?.name)).filter(Boolean)
+    if (!names.length && str(t.assignee_name)) names = [str(t.assignee_name)]
+    if (e && e.op !== 'cancel') names = e.after.ids.map(id => roster[id] || 'Someone')
+    const picks = !done ? schedBy.get(lid) : undefined
+    if (picks && picks.length) names = picks
+    cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names })
+  }
+  const unitMin = (lid: string | null) => { const u = lid ? byL[lid] : null; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
+  const day = expectedDay(cards, unitMin, notField, allow)
+  // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
+  // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
+  const um: Record<string, number> = {}
+  for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = drr.unitMin.get(unitKey(u.unit)); if (m != null) um[u.listingId] = m }
+  return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: Array.from(new Set(cards.flatMap(c => c.assignees).filter(n => notField(n)))), rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
+}
