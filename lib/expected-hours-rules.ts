@@ -27,6 +27,11 @@ export type ExpectedCfg = {
   rates: Record<string, number | null>
 }
 export const DEFAULT_RATES: Record<string, number | null> = { Miami: 21.23, Broward: 20.76, North: null }
+/** A listing a departure clean can be priced on: any status but inactive/disabled/archived/deleted. Combined "Full"
+ *  lock-off listings count (Hazel 12-30), unlike the calendar's live list. */
+export function isWorkListing(status: unknown): boolean {
+  return ['inactive', 'disabled', 'archived', 'deleted'].indexOf(String(status ?? '').toLowerCase()) < 0
+}
 export function readExpectedCfg(raw: any): ExpectedCfg {
   const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const a = Number(v.allow)
