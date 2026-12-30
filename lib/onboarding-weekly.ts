@@ -9,6 +9,8 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { getSettingFresh, setSetting } from '@/lib/app-settings'
 import { sendOnboardingMail } from '@/lib/owner-onboard-mail'
 import { escHtml } from '@/lib/email-layout'
+import { ensureLaunch } from '@/lib/onboarding-launch-server'
+import { LAUNCH_ITEMS } from '@/lib/onboarding-launch'
 
 export const OO_WEEKLY = 'oo_weekly'
 const DEFAULT_TO = ['jon@stay-hospitality.com']
@@ -24,6 +26,7 @@ export async function weeklyRecipients(): Promise<string[]> {
 /** The email for the week up to now. */
 export async function buildWeekly(origin: string): Promise<{ subject: string; html: string; owners: number }> {
   const now = Date.now(), since = now - 7 * DAY, today = todayET()
+  await ensureLaunch({ force: true }).catch(() => null)
   const [rows, t, n] = await Promise.all([
     listWithNext(),
     supabaseAdmin().from('owner_todos').select('*').is('deleted_at', null),
@@ -45,8 +48,9 @@ export async function buildWeekly(origin: string): Promise<{ subject: string; ht
   for (const { r, x } of active) {
     const p = pendingOf(r as unknown as NextRow, now)
     const happened = (r.events || []).filter(e => Date.parse(e.at) >= since).map(e => EVT_WORDS[e.kind] + ' (' + shortDate(e.at.slice(0, 10)) + ')')
-    const open = todos.filter(td => td.status === 'open' && keyOf(td) === r.code)
-    const done = todos.filter(td => td.status === 'done' && keyOf(td) === r.code && td.done_at && Date.parse(td.done_at) >= since)
+    const open = todos.filter(td => td.status === 'open' && keyOf(td) === r.code && !td.checklist_key)
+    const done = todos.filter(td => td.status === 'done' && keyOf(td) === r.code && !td.checklist_key && td.done_at && Date.parse(td.done_at) >= since)
+    const launch = todos.filter(td => keyOf(td) === r.code && td.checklist_key)
     const wk = notes.filter(nt => keyOf(nt) === r.code)
     lateTodos += open.filter(td => late(td.due_date)).length
     const lines: string[] = []
@@ -54,6 +58,10 @@ export async function buildWeekly(origin: string): Promise<{ subject: string; ht
     lines.push('<b>Next:</b> ' + escHtml(x.next.text) + (x.next.who === 'owner' ? ' (owner)' : x.next.who === 'us' ? ' (us)' : ''))
     if (p.reminder) lines.push('<b>Follow-up:</b> ' + escHtml(p.reminder))
     if (p.open.length) lines.push('<b>Still missing:</b> ' + escHtml(p.open.map(o => o.label).join(', ')))
+    if (launch.length) {
+      const left = launch.filter(td => td.status === 'open')
+      lines.push('<b>Launch checklist:</b> ' + (launch.length - left.length) + ' of ' + LAUNCH_ITEMS.length + ' done' + (left.length ? ' (open: ' + escHtml(left.map(td => td.title).join(', ')) + ')' : ''))
+    }
     for (const td of open) lines.push((late(td.due_date) ? '<span style="color:#B42318;font-weight:600">' : '<span>') + 'To-do: ' + escHtml(td.title) + (td.due_date ? ' · due ' + escHtml(shortDate(td.due_date)) : '') + (td.assignee ? ' · ' + escHtml(td.assignee) : '') + '</span>')
     for (const td of done) lines.push('Done: ' + escHtml(td.title))
     for (const nt of wk) lines.push('<b>Note' + (nt.title ? ' · ' + escHtml(nt.title) : '') + ':</b> ' + escHtml(String(nt.body).slice(0, 600)).replace(/\n/g, '<br>'))
@@ -64,7 +72,7 @@ export async function buildWeekly(origin: string): Promise<{ subject: string; ht
   // owners with to-dos or notes who are not in onboarding
   const known = new Set(active.map(a => a.r.code))
   const others = new Map<string, { name: string; lines: string[] }>()
-  for (const td of todos.filter(td => td.status === 'open' && !known.has(keyOf(td)))) { const k = keyOf(td); if (!others.has(k)) others.set(k, { name: td.owner_name, lines: [] }); others.get(k)!.lines.push('To-do: ' + escHtml(td.title) + (td.due_date ? ' · due ' + escHtml(shortDate(td.due_date)) : '')) }
+  for (const td of todos.filter(td => td.status === 'open' && !td.checklist_key && !known.has(keyOf(td)))) { const k = keyOf(td); if (!others.has(k)) others.set(k, { name: td.owner_name, lines: [] }); others.get(k)!.lines.push('To-do: ' + escHtml(td.title) + (td.due_date ? ' · due ' + escHtml(shortDate(td.due_date)) : '')) }
   for (const o of Array.from(others.values())) cards.push(block(escHtml(o.name), 'Not in onboarding', o.lines))
 
   const lateOwners = active.filter(a => a.x.status.key === 'late').length
