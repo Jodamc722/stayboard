@@ -152,7 +152,7 @@ async function addGuestyDates(rows: any[]): Promise<boolean> {
   return ok
 }
 
-export async function loadStays(from: string, to: string): Promise<{ rooms: SegRoom[]; stays: SegStay[]; partial: boolean }> {
+export async function loadStays(from: string, to: string, opts: { payout?: boolean } = {}): Promise<{ rooms: SegRoom[]; stays: SegStay[]; partial: boolean }> {
   const db = supabaseAdmin()
   const { rooms, botanica, listingRoom } = await segmentRooms()
   const ids = Object.keys(listingRoom)
@@ -168,7 +168,7 @@ export async function loadStays(from: string, to: string): Promise<{ rooms: SegR
   const dated = await addGuestyDates(cb.rows as any[])
   const held = emptyHeld()
   const stays: SegStay[] = []
-  for (const r of (cb.rows as any[])) { const st = fromCb(r, botanica); if (st) { holdCb(held, r); stays.push(st) } }
+  for (const r of (cb.rows as any[])) { const st = fromCb(r, botanica, opts); if (st) { holdCb(held, r); stays.push(st) } }
   // A ported Guesty stay can sit in Cloudbeds under a check-in outside this window: also hold every code Cloudbeds has for these.
   const matched = await holdCodes(held, (gy.rows as any[]).map(r => r.confirmation_code))
   for (const r of (gy.rows as any[])) { const st = fromGy(r, listingRoom, held); if (st) stays.push(st) }

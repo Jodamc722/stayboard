@@ -261,7 +261,7 @@ export default function BotanicaReportPage() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-5">
               <HeroStat label="Botanica revenue" value={money0(total.rev)} sub={total.hotelRev > 0 ? pct1(total.rev / total.hotelRev) + ' of the hotel\'s ' + money0(total.hotelRev) : fmtDate(range.from) + ' – ' + fmtDate(range.to)} />
-              <HeroStat label="Average ADR" value={total.rns - total.unpriced > 0 ? money(total.adr) : '—'} sub={'includes cleaning' + (total.unpriced ? ' · ' + total.unpriced + ' nights with no rate left out' : '')} />
+              <HeroStat label="Average ADR" value={total.rns - total.unpriced > 0 ? money(total.adr) : '—'} sub={'gross, before Airbnb\'s host fee (est.) · includes cleaning' + (total.unpriced ? ' · ' + total.unpriced + ' nights with no rate left out' : '')} />
               <HeroStat label="Hotel occupancy" value={total.inv > 0 ? pct1(total.hotelOcc) : '—'} sub={total.inv > 0 ? 'Botanica ' + pct1(total.occ) + ' + Garden ' + pct1(total.hotelOcc - total.occ) + ' · ' + total.rns + ' of ' + total.hotelRns + ' nights are Botanica' : ''} />
             </div>
             <p className="text-[11px] text-neutral-400 mt-3 max-w-2xl">Botanica is the hotel&apos;s Airbnb bookings (never HotelTonight); every other channel is the Garden. Both share the hotel&apos;s {rows[0]?.inv || ''} sellable rooms, so their occupancy adds up to the hotel&apos;s. Occupancy divides by the hotel&apos;s sellable rooms: every room less the ones blocked in Cloudbeds. Lighthouse does not keep a night-by-night history of blocks, so every night uses today&apos;s count.{data.basis ? ' Revenue: ' + data.basis + '.' : ''}</p>
@@ -367,7 +367,7 @@ export default function BotanicaReportPage() {
             </table>
           </div>
         </div>
-        <p className="text-[11px] text-neutral-400 mt-3">Botanica = Airbnb bookings · share = Botanica nights ÷ the hotel&apos;s rooms, so Botanica + Garden = the hotel&apos;s occupancy · ADR includes cleaning and leaves out nights with no rate · today&apos;s night is still in progress · <span className="text-sky-600">shaded &ldquo;soon&rdquo; rows</span> are upcoming reservations on the books, not yet arrived.</p>
+        <p className="text-[11px] text-neutral-400 mt-3">Botanica = Airbnb bookings · money is gross, before Airbnb&apos;s host fee (est.: Airbnb&apos;s payout ÷ 0.845, cleaning as paid) · share = Botanica nights ÷ the hotel&apos;s rooms, so Botanica + Garden = the hotel&apos;s occupancy · ADR includes cleaning and leaves out nights with no rate · today&apos;s night is still in progress · <span className="text-sky-600">shaded &ldquo;soon&rdquo; rows</span> are upcoming reservations on the books, not yet arrived.</p>
       </div>
     </div>
   )

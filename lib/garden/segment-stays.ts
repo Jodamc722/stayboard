@@ -1,6 +1,6 @@
 // One Cloudbeds or Guesty reservation as a SegStay (lib/garden/segments): pure, so the plain-node tests load it.
 // The channel rule, the cutover and the matching are lib/garden/botanica-rule.
-import { isBotanicaSource, guestyUntil, heldInCloudbeds, codeKey, nameKey, rateMissing } from './botanica-rule'
+import { isBotanicaSource, guestyUntil, heldInCloudbeds, codeKey, nameKey, rateMissing, grossRent } from './botanica-rule'
 import { bookedInCloudbeds, bookedInGuesty } from './booking-window'
 import type { SegStay, StayPart, Segment } from './segments'
 
@@ -14,17 +14,23 @@ const nightsOf = (ci: string, co: string, n: any) => Math.max(1, num(n) || Math.
  * Botanica money is on the Botanica basis: room revenue + the fee Cloudbeds adds (the cleaning fee; Airbnb remits
  * the tax), the same thing as Guesty's accommodation + cleaning. The Garden's stays as it was: room revenue alone.
  */
-export function fromCb(r: any, _botanica?: Set<string>): SegStay | null {
+/** `payout: true` keeps Botanica on Airbnb's payout (the Pacer email's basis until Jon decides; Adam 12-30). */
+export function fromCb(r: any, _botanica?: Set<string>, opts: { payout?: boolean } = {}): SegStay | null {
   const ci = s(r.check_in).slice(0, 10), co = s(r.check_out).slice(0, 10)
   if (!ci || !co) return null
   const names: string[] = Array.isArray(r.room_names) ? r.room_names.map(s).filter(Boolean) : []
   const net = r.room_revenue != null && Number.isFinite(Number(r.room_revenue)) ? Number(r.room_revenue) : null
-  const rent = net != null ? net : num(r.total)
+  const paid = net != null ? net : num(r.total)
   // Beyond rooms and taxes: only knowable once Cloudbeds' breakdown has been read for the reservation.
   const other = net != null && r.taxes_fees != null ? Math.max(0, Math.round((num(r.total) - net - num(r.taxes_fees)) * 100) / 100) : 0
   const seg: Segment = isBotanicaSource(r.source) ? 'botanica' : 'garden'
-  const fees = seg === 'botanica' && net != null ? Math.round(num(r.taxes_fees) * 100) / 100 : 0, total = rent + fees
+  const fees = seg === 'botanica' && net != null ? Math.round(num(r.taxes_fees) * 100) / 100 : 0
   const missing = seg === 'botanica' && net != null && rateMissing(net, nightsOf(ci, co, r.nights))
+  // GROSS (Jon 12-30, card "Yes, show gross (labelled est.)"): Cloudbeds' Airbnb amounts are Airbnb's payout after its
+  // host-only fee, so Botanica is grossed up: (rent + fees) ÷ (1 − fee), the whole add-back on rent, cleaning unchanged.
+  // Rate-missing stays are left as they are (they are excluded anyway). Guesty's pre-cutover path is already gross.
+  const rent = seg === 'botanica' && !missing && !opts.payout ? grossRent(paid, fees) : paid
+  const total = rent + fees
   const k = Math.max(1, names.length)
   let parts: StayPart[] = names.length ? names.map(nm => ({ room: nm, segment: seg, total: total / k, rent: rent / k, fees: fees / k, other: other / k })) : [{ room: '', segment: seg, total, rent, fees, other }]
   // ROOM BY ROOM, EACH ON ITS OWN NIGHTS (2026-11-25, checked against the GM's Cloudbeds occupancy report: counting

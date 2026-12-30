@@ -22,7 +22,7 @@ export type Res = { id: string; status: string; source: string | null; check_in:
 /** A stay as lib/garden/segments gives it, just the fields the on-the-books rows need. */
 export type BookStay = { status: string; checkIn: string; checkOut: string; nights: number; rent: number; rateMissing?: boolean; parts: { segment: string; rent: number; total?: number; from?: string; to?: string }[] }
 /** A booking's money on the report's basis (room + cleaning fee, or the reservation total while room revenue is NULL), and whether its rate is missing. */
-export function stayMoney(r: Res): { total: number; missing: boolean } { const st = fromCb(r); return { total: st ? st.total : 0, missing: !!st?.rateMissing } }
+export function stayMoney(r: Res): { total: number; missing: boolean } { const st = fromCb(r, undefined, { payout: true }); return { total: st ? st.total : 0, missing: !!st?.rateMissing } }
 
 const s = (v: unknown) => (v == null ? '' : String(v))
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
