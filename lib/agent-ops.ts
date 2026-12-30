@@ -24,6 +24,7 @@
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates, terms.minNights) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
 //   guesty_listing_photos_reorder → Guesty PUT /listings/{id} { pictures } = the live picture objects, reordered and/or re-captioned or removed by picture id (removal pinned by expectCount; never uploads or swaps one); read back after (dry: first 10 before/after)
 //   training_seed → seedStarter: load the role course (new role modules as drafts); dry lists the modules it would add
+//   guesty_cleaning_fee → Guesty PUT /listings/{id} { prices } with only cleaningFee changed, on a live listing, pinned to expectNow; other price fields read back unchanged (dry: now / after)
 //   guesty_price_adjust → Guesty POST /price-adjustments/manual-total-amount: move existing lines of one booking by set amounts (dry: before/after lines)
 //   guesty_reservation_create → Guesty POST /reservations: one confirmed booking on an existing guest, every night free on the live calendar (dry: checks + body, creates nothing)
 //   guesty_listing_create → Guesty POST /listings (active, no channels) + calendar closed to blockUntil (dry: duplicate check + body, creates nothing)
@@ -31,7 +32,7 @@
 // retried: an exception after the call started is recorded as 'unknown' for a person to check.
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
-import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, prRemovePlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, spDetailsRefusal } from '@/lib/agent-ops-rules'
+import { cleanArgs, mayRun, actorOf, slackJoinRefusal, replyTextOk, isStuck, bzDateRefusal, dueLine, glBlockRefusal, glArchiveRefusal, glArchiveBody, GL_BLOCKED_BODY, glRulesPrint, glPriceRefusal, glPriceBody, glPricesPrint, glPriceExtras, cfRefusal, bnDateRefusal, bnCalendarRefusal, bnHolds, nightsBetween, glBody, glNickKey, linkUnit, glPatchMismatch, luPlan, luMismatch, luSnippet, luFullPub, luUntouchedChanged, LU_SECTIONS, prPlan, prMismatch, prCaptionPlan, prRemovePlan, tsStandingRefusal, tsPrivateTerms, tsPrivateRefusal, spWhereRefusal, spQuietRefusal, SP_DAILY_CAP, rcCalendarRefusal, rcBody, rcNights, paPlan, isBotOwn, spOwnRefusal, spDeleteRepliesRefusal, type PrPic, type LuLive, MAX_PER_RUN, type OpRow, type CleanArgs, type Standing, type Team, teamEntryFor, teamYesRefusal, SLACK_REF, bzCloseDecision, bzCloseNote, bzHasCloseNote, BZ_CLOSE_ROW_MS, type BzCloseTask, ocSteps, spLint, spDetailsRefusal } from '@/lib/agent-ops-rules'
 import { isSuperadmin } from '@/lib/access'
 import { replyWindowClosed } from '@/lib/review-autopost-rules'
 import { cleanText } from '@/lib/api-v1-text'
@@ -134,6 +135,23 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
       up('agent_work_log', work.map(w => ({ ...w, source: 'work-log', updated_at: now })), 'key'),
     ])).filter(Boolean)
     return errs.length ? { status: 'failed', result: { error: errs.join('; ').slice(0, 500), counts, skippedWork } } : { status: 'done', result: { wrote: counts, skippedWork } }
+  }
+  if (a.op === 'guesty_cleaning_fee') {
+    const { guestyGet, guestyWrite, mapListing } = await import('@/lib/guesty')
+    const l: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+    const why = cfRefusal(l, a)
+    if (why) return { status: why === 'no such Guesty listing' ? 'failed' : 'refused', result: { error: why, nickname: l?.nickname ?? null } }
+    const before = Number(l.prices?.cleaningFee)
+    if (before === a.cleaningFee) return { status: 'done', result: { unchanged: true, nickname: l.nickname, cleaningFee: before } }
+    if (row.dry) return { status: 'done', result: { dry: true, nickname: l.nickname, cleaningFeeNow: before, cleaningFeeAfter: a.cleaningFee, priceExtras: glPriceExtras(l) } }
+    const pricesBefore = glPricesPrint(l)
+    await guestyWrite('/listings/' + a.listingId, glPriceBody({ cleaningFee: a.cleaningFee }, l), 'PUT')
+    const now: any = await guestyGet('/listings/' + a.listingId).catch(() => null)
+    if (now?._id) await db.from('guesty_listings').upsert([mapListing(now)], { onConflict: 'id' })
+    await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-cleaning-fee', target: a.listingId, detail: { from: before, to: a.cleaningFee, via: by } }).catch(() => {})
+    const got = Number(now?.prices?.cleaningFee)
+    const moved = !now?._id || glPricesPrint(now) !== pricesBefore
+    return { status: got === a.cleaningFee && !moved ? 'done' : 'unknown', result: { nickname: l.nickname, cleaningFeeBefore: before, cleaningFee: now?._id ? got : null, ...(moved ? { priceWarning: 'other price fields changed (or could not be read back); check them in Guesty', pricesBefore, pricesAfter: now?._id ? glPricesPrint(now) : null } : {}) } }
   }
   if (a.op === 'guesty_price_adjust') {
     // Money on a guest's booking (Jon 12-14, David): never standing, never twice, exact subtotal or nothing.
