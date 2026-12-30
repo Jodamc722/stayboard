@@ -38,7 +38,7 @@ export async function readFaqSheet(homes: Map<string, FaqHome>, opts: { fresh?: 
   if (!m.ok) return done('Sheet not readable (' + m.status + ')')
   const titles: string[] = ((await m.json())?.sheets || []).map((s: any) => String(s?.properties?.title || '')).filter((s: string) => s && !SKIP_TAB.test(s))
   const want = new Map<string, string[]>()
-  for (const [hid, h] of homes) want.set(hid, tabsFor(titles, h))
+  for (const [hid, h] of Array.from(homes.entries())) want.set(hid, tabsFor(titles, h))
   const need = Array.from(new Set(Array.from(want.values()).flat()))
   const rowsOf = new Map<string, unknown[][]>()
   for (let i = 0; i < need.length; i += 20) {
@@ -49,7 +49,7 @@ export async function readFaqSheet(homes: Map<string, FaqHome>, opts: { fresh?: 
     const j: any = await r.json()
     ;(j?.valueRanges || []).forEach((vr: any, k: number) => rowsOf.set(need[i + k], Array.isArray(vr?.values) ? vr.values : []))
   }
-  for (const [hid, h] of homes) {
+  for (const [hid, h] of Array.from(homes.entries())) {
     const tabs = (want.get(hid) || []).map(title => ({ title, rows: rowsOf.get(title) || [] }))
     if (tabs.length) out.byHome.set(hid, faqFor(tabs, h))
   }

@@ -62,7 +62,7 @@ export async function ensureLaunch(opts: { force?: boolean } = {}): Promise<{ ad
     const homes = new Map<string, FaqHome>()
     for (const u of (uf || []) as any[]) homes.set(String(u.listing_id), { building: String(u.building || ''), nickname: String(u.nickname || ''), unit: u.unit ? String(u.unit) : null })
     const faq = await readFaqSheet(homes, { fresh: opts.force }).catch(() => ({ read: false, byHome: new Map() } as any))
-    for (const [id, l] of byId) { l.faqRead = !!faq.read; l.faq = faq.byHome.get(id) || null }
+    for (const [id, l] of Array.from(byId.entries())) { l.faqRead = !!faq.read; l.faq = faq.byHome.get(id) || null }
     out.faq = faq.read ? 'read' : (faq.why || 'not read')
   }
   const { data: have, error: e2 } = await db.from('owner_todos').select('id,oo_code,checklist_key,status,done_by,detail,deleted_at,status_by_hand').in('oo_code', rows.map(r => r.code)).not('checklist_key', 'is', null)
