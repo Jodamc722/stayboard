@@ -581,7 +581,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   useEffect(() => {
     if (view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
     let dead = false
-    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number(j.allow) || 0.2, unitMin: j.unitMin || {}, skip: Array.isArray(j.skip) ? j.skip.map(String) : [], cleansFirst: j.cleansFirst === true }) }).catch(() => { /* the label just stays off */ })
+    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number.isFinite(Number(j.allow)) && j.allow != null ? Number(j.allow) : 0.2, unitMin: j.unitMin || {}, skip: Array.isArray(j.skip) ? j.skip.map(String) : [], cleansFirst: j.cleansFirst === true }) }).catch(() => { /* the label just stays off */ })
     return () => { dead = true }
   // Re-read when picks change, so a newly picked supervisor is still left out (the server says who, by name).
   }, [view, boardDate, Object.keys(overrides).length, Object.keys(helpers).length])
@@ -591,12 +591,14 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   const [staffLines, setStaffLines] = useState<{ date: string; markets: Record<string, StaffLine> } | null>(null)
   const sortTouched = useRef(false)
   useEffect(() => { if (cleansOn && !sortTouched.current) setSortBy('turns') }, [cleansOn])
+  // Jon 12-30 21:22Z ("same day turns, all of those features should be there"): the staffing line and the "Same-day
+  // turns first" sort are always offered on the day view. The setting only decides whether that sort is the default.
   useEffect(() => {
-    if (!cleansOn || view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
+    if (view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
     let dead = false
     fetch('/api/expected-hours/staffing?date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok && j.markets) setStaffLines({ date: j.date, markets: j.markets }) }).catch(() => { /* the line just stays off */ })
     return () => { dead = true }
-  }, [cleansOn, view, boardDate])
+  }, [view, boardDate])
   // Non-admins receive the rates already in hours (payPerHour = 1 there), so dollars only for admins.
   const PAY = (cleanRates && rateDollars && cleanRates.payPerHour) || 20
   const SHIFT_H = (fc && fc.shiftHours) || 8
@@ -1434,7 +1436,7 @@ async function pushBlocks() {
           <label className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-muted">
             <ArrowDownUp size={13} /> Sort
             <select value={sortBy} onChange={e => { sortTouched.current = true; setSortBy(e.target.value as any) }} className="text-[12px] font-semibold text-ink bg-white border border-line rounded-lg px-2 py-1 outline-none">
-              {cleansOn && <option value="turns">Same-day turns first</option>}
+              <option value="turns">Same-day turns first</option>
               <option value="building">Building</option>
               <option value="area">Area (location)</option>
               <option value="cleaner">Cleaner</option>
@@ -1446,10 +1448,13 @@ async function pushBlocks() {
         )}
       </div>}
 
-      {cleansOn && view === 'day' && staffLines && staffLines.date === boardDate && (() => {
+      {view === 'day' && staffLines && staffLines.date === boardDate && (() => {
         const mks = (market === 'all' || market === 'vendor' ? ['Miami', 'Broward', 'North'] : [market]).filter(m => staffLines.markets[m])
-        return mks.length ? <div className="rounded-xl border border-line bg-white px-3.5 py-2 text-[12.5px] leading-snug" title="Departure cleans and same-day turns: Eric's unit times ÷ 0.8, vendor buildings left out. On shift: scheduled Homebase hours of field cleaners only (no supervisors, office or maintenance). 8 h per cleaner.">
-          {mks.map(m => <div key={m} className="tabular-nums" style={{ color: '#0A175F' }}><span className="font-semibold">{m}</span> · {staffLines.markets[m].en}</div>)}
+        return mks.length ? <div className="rounded-xl border border-line bg-white px-3.5 py-2 text-[12.5px] leading-snug flex flex-wrap items-start gap-x-4 gap-y-2">
+          <div className="min-w-0" title="Departure cleans and same-day turns: Eric's unit times as they are, vendor buildings left out. On shift: scheduled Homebase hours of field cleaners only (no supervisors, office or maintenance). 8 h per cleaner.">
+            {mks.map(m => <div key={m} className="tabular-nums" style={{ color: '#0A175F' }}><span className="font-semibold">{m}</span> · {staffLines.markets[m].en}</div>)}
+          </div>
+          <ExpectedTimeButton date={boardDate} />
         </div> : null
       })()}
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-700 flex items-center gap-2"><AlertTriangle size={14} className="shrink-0" /> <span className="min-w-0">{error}</span></div>}
@@ -1851,7 +1856,7 @@ function WorkingRail({ dragging = false, onDropClean, head, date, dayLabel, docs
                         return null
                       })()}
                       {lp ? <span className="text-[10.5px] tabular-nums shrink-0 order-2 text-ink font-semibold" title={lp.cleans + ' clean' + (lp.cleans === 1 ? '' : 's') + ': the hours they should take on the KPI'}>{fmtH(lp.hours)} <span className="text-muted font-normal">KPI · {lp.cleans}</span></span> : null}
-                      {lp && lp.expMin != null && lp.expMin > 0 ? <a href={'/schedule/expected-hours?date=' + date + '&market=' + mk} className="text-[10.5px] tabular-nums shrink-0 order-2 font-semibold" style={{ color: '#0A175F' }} title="Expected hours: Eric's unit times divided by 0.8, which undoes the 20% his scorecard takes off. Travel is already inside; nothing else is added. Rounded to 15 minutes">{hm(lp.expMin)} expected</a> : null}
+                      {lp && lp.expMin != null && lp.expMin > 0 ? <a href={'/schedule/expected-hours?date=' + date + '&market=' + mk} className="text-[10.5px] tabular-nums shrink-0 order-2 font-semibold" style={{ color: '#0A175F' }} title="Expected hours from Eric's unit times. Travel is already inside; nothing else is added. Rounded to 15 minutes. Tap for the full rule">{hm(lp.expMin)} expected</a> : null}
                       {/* Blank means "whatever Homebase says" — the placeholder shows what that is, so
                           an untouched cell still reads as a real answer rather than a dash. */}
                       <select value={r.val} onChange={e => onSet(mk, r.mem, date, e.target.value)} style={{ order: 1, marginLeft: 'auto', maxWidth: 108 }}
@@ -1926,4 +1931,42 @@ function WorkingRail({ dragging = false, onDropClean, head, date, dayLabel, docs
       </div>
     </div>
   )
+}
+
+/** "Add expected time" (Jon 12-30 21:21Z: on, but only when someone asks). Press once to see how many of the day's open
+ *  departure cleans would get the [EXPECTED TIME] block in Breezeway; press again to write it. Nothing runs by itself. */
+function ExpectedTimeButton({ date }: { date: string }) {
+  const [st, setSt] = useState<{ k: 'idle' | 'checking' | 'ready' | 'writing' | 'done' | 'err'; n?: number; already?: number; failed?: number; msg?: string }>({ k: 'idle' })
+  useEffect(() => { setSt({ k: 'idle' }) }, [date])
+  const check = async () => {
+    setSt({ k: 'checking' })
+    try {
+      const j = await fetch('/api/expected-hours/task-line?date=' + date, { cache: 'no-store' }).then(r => r.json())
+      if (!j?.ok) return setSt({ k: 'err', msg: String(j?.error || 'Could not check') })
+      setSt({ k: 'ready', n: Number(j.changed) || 0, already: Number(j.already) || 0 })
+    } catch { setSt({ k: 'err', msg: 'Could not check' }) }
+  }
+  const write = async () => {
+    setSt(s => ({ ...s, k: 'writing' }))
+    try {
+      const j = await fetch('/api/expected-hours/task-line', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ date }) }).then(r => r.json())
+      if (!j?.ok) return setSt({ k: 'err', msg: String(j?.error || 'Not written') })
+      setSt({ k: 'done', n: Number(j.changed) || 0, failed: Number(j.failed) || 0 })
+    } catch { setSt({ k: 'err', msg: 'Not written' }) }
+  }
+  const btn = 'shrink-0 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:bg-app disabled:opacity-60'
+  if (st.k === 'idle' || st.k === 'err') return <div className="ml-auto flex items-center gap-2">
+    {st.k === 'err' && <span className="text-[12px] text-muted">{st.msg}</span>}
+    <button className={btn} onClick={check} title="Adds each clean's expected time to its Breezeway task description. You'll see the count first.">Add expected time to Breezeway…</button>
+  </div>
+  if (st.k === 'checking') return <span className="ml-auto text-[12px] text-muted">Checking…</span>
+  if (st.k === 'ready') return <div className="ml-auto flex items-center gap-2 text-[12px]">
+    {st.n ? <>
+      <span className="text-muted">{st.n} clean{st.n === 1 ? '' : 's'} will get it{st.already ? ` · ${st.already} already have it` : ''}</span>
+      <button className={btn} style={{ background: '#0A175F', color: '#fff', borderColor: '#0A175F' }} onClick={write}>Add to {st.n}</button>
+      <button className="text-muted underline" onClick={() => setSt({ k: 'idle' })}>Cancel</button>
+    </> : <span className="text-muted">Nothing to add{st.already ? ` · ${st.already} already have it` : ''}</span>}
+  </div>
+  if (st.k === 'writing') return <span className="ml-auto text-[12px] text-muted">Adding…</span>
+  return <span className="ml-auto text-[12px]" style={{ color: '#0A175F' }}>Added to {st.n} clean{st.n === 1 ? '' : 's'}{st.failed ? ` · ${st.failed} skipped` : ''}</span>
 }

@@ -45,8 +45,8 @@ export async function buildOpsDesk(): Promise<Built> {
   const sheet: any = d.sheet || {}
   const today = d.today
   // EXPECTED HOURS IN THE OPS MORNING (Jon 12-30 21:13Z: "It should also be in the ops preview as well. So the big email
-  // that goes to me."). Same switch and same numbers as the Field Run (ops_brief.show_expected_hours; Eric's DRR minutes ÷ 0.8,
-  // nothing added). Planned time only: no dollars and no clocked hours. Capped at 25 s so it never holds the morning.
+  // that goes to me."). Same switch and same numbers as the Field Run (ops_brief.show_expected_hours; Eric's DRR minutes, divided only
+  // if expected_hours.allow > 0 — 0 since Jon 12-30 21:28Z "take the actual labor per hours as is"; nothing added). Planned time only: no dollars and no clocked hours. Capped at 25 s so it never holds the morning.
   const ehOn = await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
   const cap = <X,>(p: Promise<X>): Promise<X | null> => Promise.race([p.catch(() => null), new Promise<null>(r => setTimeout(() => r(null), 25_000))])
   const [ehDays, ehStaff] = ehOn
