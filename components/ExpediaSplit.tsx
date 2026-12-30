@@ -127,6 +127,7 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
   const canEdit = !!d.canEdit
   const readyIds = rows.filter(r => r.plan && !results[r.id]?.ok).map(r => r.id)
   const all = readyIds.length > 0 && readyIds.every((id: string) => sel[id])
+  const flagged = rows.filter(r => r.fee?.status === 'flag').length, noSheet = rows.filter(r => r.fee?.status === 'no_sheet').length
   return (
     <div>
       {canEdit ? (
@@ -138,6 +139,7 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
           <span className="text-[12px] text-muted">Limit on the tax difference: {money(d.settings?.plugMax)}</span>
         </div>
       ) : <p className="text-[12.5px] text-muted mb-2">View only: splitting needs edit access on Statement review.</p>}
+      {flagged || noSheet ? <p className="text-[12.5px] text-muted mb-2">Fee sheet check: {flagged} cleaning fee{flagged === 1 ? '' : 's'} to look at{noSheet ? ', ' + noSheet + ' with no sheet fee for the unit type' : ''}. Flags never block a split.</p> : null}
       <div className="rounded-2xl border border-line bg-white overflow-x-auto">
         <table className="w-full text-[13px]">
           <thead className="text-[10.5px] uppercase tracking-wider text-muted"><tr className="border-b border-line">
@@ -154,7 +156,7 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
                 <td className="px-3 py-2 text-right tabular-nums">{money(r.paid)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{money(r.service)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p ? money(p.revenueFee) : '—'}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{p ? <>{money(p.cleaning)}{p.check?.flag ? <span className="ml-1"><Tag tone="amber" title={p.check.flag}>check</Tag></span> : null}</> : '—'}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{p ? <>{money(p.cleaning)}{r.fee?.status === 'flag' ? <span className="ml-1"><Tag tone="amber" title={r.fee.text}>check</Tag></span> : r.fee?.status === 'no_sheet' ? <span className="ml-1"><Tag tone="slate" title={r.fee.text}>no sheet fee</Tag></span> : null}</> : '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p ? money(p.plug) : '—'}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
                   {res?.ok ? <Tag tone="emerald">Split · verified</Tag>
@@ -176,6 +178,7 @@ function Queue({ d, sel, setSel, open, setOpen, busy, results, onSplit, onBulk, 
                       <div><div className="text-[10.5px] uppercase tracking-wider text-muted mb-1">Guesty calls, in order</div>
                         <ol className="text-[12px] space-y-0.5">{p.ops.map((o: any, i: number) => <li key={i}><span className="text-muted">{o.step}.</span> {o.label} <span className="text-muted">· POST {o.path.split('/').slice(0, 3).join('/')}</span></li>)}</ol>
                         <p className="text-[12px] text-muted mt-2">Revenue Fee = Service {money(p.service)} − Cleaning fee {money(p.cleaning)} = {money(p.revenueFee)}. Table {money(p.check?.table)}, Guesty {money(p.check?.guesty)}{p.check?.flag ? <span className="text-amber-800"> · {p.check.flag} (flagged, not blocked)</span> : null}. Lighthouse re-reads the booking and the listing from Guesty when you split.</p>
+                        {r.fee ? <p className={'text-[12px] mt-1 ' + (r.fee.status === 'ok' ? 'text-muted' : 'text-amber-800')}>Fee sheet check: {r.fee.text} This is a flag only; it never changes the split.</p> : null}
                         <p className="text-[12px] text-muted mt-1">Total after {money(p.expectedTotal)} = paid {money(p.totalPaid)}. Cleaning fee = Service − {d.settings?.revenuePct}% × net ({money(p.fare)} fare + {money(p.markup)} markup {money(p.hostFee)} host fee = {money(p.net)}), to the whole dollar. Fees realized on {day(p.checkIn)}.</p>
                       </div>
                     </div>) : null}
