@@ -19,7 +19,7 @@ import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H, STAY_LOGO_PNG_BASE64 } from '@/l
 import { buildBillingPdf, type PdfOwner } from '@/lib/billing-pdf'
 import { noCodes } from '@/lib/briefs/field-recap'
 import { cleanText } from '@/lib/api-v1-text'
-import { onStatement, auditedLabel, statementCounts } from '@/lib/billing-send'
+import { onStatement, auditedLabel, statementCounts, maskOut } from '@/lib/billing-send'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -94,12 +94,18 @@ function linesOf(t: BillingTask): Line[] {
   return out
 }
 
-function toCsv(tasks: BillingTask[]): string {
-  const head = ['Billing owner', 'Unit', 'Building', 'Date', 'Task', 'Department', 'Line type', 'Description', 'Hours', 'Rate', 'Amount', 'Assignee', 'Status', 'Excluded', 'Audited by GM', 'Note']
+/** emailed = the copy attached to the accounting email: task text masked (codes can sit in Breezeway names),
+ *  notes left out (Vic, PR 668). The admin download keeps every column as it was. */
+function toCsv(tasks: BillingTask[], emailed = false): string {
+  const head = ['Billing owner', 'Unit', 'Building', 'Date', 'Task', 'Department', 'Line type', 'Description', 'Hours', 'Rate', 'Amount', 'Assignee', 'Status', 'Excluded', 'Audited by GM']
+  if (!emailed) head.push('Note')
   const rows: string[] = [head.join(',')]
+  const m = (v: string) => emailed ? maskOut(v) : v
   for (const t of tasks) {
     for (const l of linesOf(t)) {
-      rows.push([l.owner, l.unit, l.building, l.date, l.task, l.dept, l.kind, l.description, l.hours, l.rate, money(t.excluded ? 0 : l.amount), l.assignee, l.status, l.excluded ? 'yes' : '', auditedLabel(t), l.note].map(esc).join(','))
+      const r = [l.owner, l.unit, l.building, l.date, m(l.task), l.dept, l.kind, m(l.description), l.hours, l.rate, money(t.excluded ? 0 : l.amount), l.assignee, l.status, l.excluded ? 'yes' : '', auditedLabel(t)]
+      if (!emailed) r.push(l.note)
+      rows.push(r.map(esc).join(','))
     }
   }
   return rows.join('\n')
@@ -683,7 +689,7 @@ export async function POST(req: NextRequest) {
     if (body?.check) return NextResponse.json({ ok: true, month, owners: rows.length, total, ...audit, already })
     if (!rows.length) return NextResponse.json({ ok: false, error: 'Nothing to bill in ' + label + '.' }, { status: 400 })
     // Every line, with the audit column, for accounting's own check. Never attached to an owner's statement.
-    files.push({ filename: label + ' billables - all lines (audit).csv', content: Buffer.from(toCsv(approved), 'utf8'), contentType: 'text/csv' })
+    files.push({ filename: label + ' billables - all lines (audit).csv', content: Buffer.from(toCsv(approved, true), 'utf8'), contentType: 'text/csv' })
     const fmt = (n: number) => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     const unassigned = rows.find(r => /unassigned/i.test(r.owner))
     const html = '<p>Hi Bethany,</p><p>Attached are the ' + label + ' billables, one file per owner: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total) + ' in total.</p>'

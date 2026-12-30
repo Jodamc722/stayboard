@@ -5,7 +5,10 @@
 // The statement set is every FINISHED line that is not excluded, bills more than $0 and, under the simple
 // rules (2026-12-15), sits in Ready. Needs team and Not billed stay home, as before. The GM's sign-off
 // (review_state 'gm_approved') no longer gates anything: it only marks the line "Audited by GM".
-// Pure: no imports with values, so node tests it and the browser can use it.
+// Pure (only the text maskers), so node tests it and the browser can use it.
+
+import { cleanText } from './api-v1-text'
+import { noCodes } from './briefs/field-recap'
 
 export type SendTask = {
   excluded: boolean
@@ -45,3 +48,6 @@ export function statementCounts<T extends SendTask>(tasks: T[]) {
     notAuditedAmt: r2(lines.reduce((s, t) => s + (isAudited(t) ? 0 : t.billedAmount), 0)),
   }
 }
+
+/** Breezeway text that leaves by email (the accounting CSV): door codes masked, stored-text scrub applied (Vic, PR 668). */
+export const maskOut = (v: unknown) => noCodes(cleanText(String(v == null ? '' : v)) || '')
