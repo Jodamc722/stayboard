@@ -64,6 +64,32 @@ export const DEFAULT_VENDOR_BUILDINGS: VendorBuilding[] = [
   { id: 'lucerne',     label: 'Lucerne',     terms: ['lucerne', 'lucenre'],  enabled: false, assignTo: 'Opal Works', inHouseFrom: '2026-12-07' },  // 'lucenre' = common misspelling
 ]
 
+/** WHICH REGISTRY VENDORS BECOME VENDOR BUILDINGS (Jon, 2026-12-30: "We currently clean all of Capri,
+ *  Lucerne, and Boynton in-house. The only vendor that cleans as of today is Amrit.").
+ *  The /users vendor list also holds handymen, locksmiths and pest control tagged to the buildings
+ *  they serve (19 of them on Capri and Lucerne, 12-16). Merged as-is, each made its buildings read
+ *  "vendor-cleaned" on every board, brief and KPI, and the in-house crew there (Diana, Leana) looked
+ *  like a vendor's. Now only a CLEANING company's buildings ride in, and never a building a preset
+ *  row already decides (an in-house row such as Capri, or the vendor's own preset row). */
+export const CLEANING_VENDOR_RE = /\b(clean|cleaning|cleaners?|housekeep\w*|maid|janitor\w*|turnover)\b/i
+export function registryVendorRows(presetRows: VendorBuilding[], vendors: { key: string; label: string; buildings: string[]; notes?: string | null; active?: boolean }[]): VendorBuilding[] {
+  const have = new Set(presetRows.map(v => v.id))
+  const decided = presetRows.flatMap(v => [...(v.terms || []), ...(v.wordTerms || [])]).map(t => String(t).toLowerCase().trim()).filter(Boolean)
+  const words = (x: string) => x.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  // Same building when one name's words all appear in the other's ("Capri" vs "capri", "Park Towers" vs "park tower").
+  const sameAs = (a: string, b: string) => { const A = words(a), B = words(b); if (!A.length || !B.length) return false; const [s, l] = A.length <= B.length ? [A, B] : [B, A]; return s.every(w => l.some(x => x === w || x.replace(/s$/, '') === w.replace(/s$/, ''))) }
+  const takenBy = (b: string) => decided.some(t => sameAs(b, t))
+  const out: VendorBuilding[] = []
+  for (const v of vendors) {
+    if (v.active === false || have.has('vendor:' + v.key)) continue
+    if (!CLEANING_VENDOR_RE.test(v.label + ' ' + (v.notes || ''))) continue
+    const buildings = (v.buildings || []).map(String).filter(b => b.trim() && !takenBy(b))
+    if (!buildings.length) continue
+    out.push({ id: 'vendor:' + v.key, label: v.label, terms: [], wordTerms: buildings, enabled: true, untracked: false, noBreezeway: false })
+  }
+  return out
+}
+
 function esc(s: string): string { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') }
 // "park tower" -> "park\s*tower" so it also matches "parktowers" / "park  towers".
 function termRe(t: string): string { return esc(t.trim()).replace(/\\?\s+/g, '\\s*') }
