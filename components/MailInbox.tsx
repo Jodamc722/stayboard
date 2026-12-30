@@ -7,7 +7,7 @@
 // HTML MAIL (Vic): sanitized in the browser with DOMPurify, then shown in a sandboxed frame that runs no script and,
 // by its own Content-Security-Policy, loads nothing remote until the person taps "Show images".
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Loader2, Paperclip, Search, X, ArrowLeft, ExternalLink, RefreshCw, ImageIcon, Copy, Check, Sparkles } from 'lucide-react'
+import { Loader2, Paperclip, Search, X, ArrowLeft, ExternalLink, RefreshCw, ImageIcon, Copy, Check, Sparkles, Lock } from 'lucide-react'
 import { MAIL_FOLDERS, frameCsp, displayName, type MailListItem, type MailMessage } from '@/lib/mail-inbox-rules'
 
 const NAVY = '#0A175F'
@@ -93,7 +93,7 @@ export function MailInbox({ mailbox, note, needsYou = false, assist = false, onR
         {/* FOLDERS (desktop) */}
         <aside className="hidden md:flex flex-col gap-0.5 p-3 bg-[#F6F2EA] border-r border-line">
           {folders.map(f => <button key={f.key} onClick={() => pick(f.key)} aria-current={!q && (folder === f.key || (f.key === 'needs' && folder === 'needs_older')) ? 'true' : undefined} className={'text-left rounded-lg px-3 py-2 text-[14px] ' + (!q && (folder === f.key || (f.key === 'needs' && folder === 'needs_older')) ? 'bg-[#E9E1D3] font-bold text-ink' : 'font-medium text-slate-700 hover:bg-white/60')}>{f.label}</button>)}
-          <p className="mt-auto px-2 pt-3 text-[12px] leading-snug text-slate-500">{mailbox}<br />{note || 'Only you can see this inbox.'}</p>
+          <p className="mt-auto px-2 pt-3 text-[12px] leading-snug text-slate-500 min-w-0"><span className="block truncate" title={mailbox}>{mailbox}</span>{note || 'Only you can see this inbox.'}</p>
         </aside>
         {/* LIST */}
         <section className={'flex flex-col min-h-0 min-w-0 md:border-r border-line ' + (open ? 'hidden md:flex' : '')} aria-label={label}>
@@ -141,9 +141,9 @@ export function MailInbox({ mailbox, note, needsYou = false, assist = false, onR
         <section className={'min-h-0 min-w-0 flex-col bg-white ' + (open ? 'flex fixed inset-0 z-[70] md:static md:z-auto' : 'hidden md:flex')} aria-label="Email">
           {!open ? <p className="m-auto px-6 text-center text-[14px] text-slate-500">Pick an email to read it.</p>
             : <>
-              <div className="flex items-center gap-2 px-4 py-3 border-b border-[#E9E1D3]">
+              <div className={"flex items-center gap-2 px-4 py-3 border-b border-[#E9E1D3]" + (assist ? " md:hidden" : "")}>
                 <button onClick={() => setOpen(null)} className="md:hidden inline-flex items-center gap-1 h-10 rounded-full border border-line px-3 text-[14px] font-semibold"><ArrowLeft size={15} /> Back</button>
-                <a href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${encodeURIComponent(open)}`} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 h-10 rounded-full border border-line px-3 text-[13.5px] font-semibold text-ink hover:bg-[#FCFAF6]"><ExternalLink size={14} /> Open in Gmail</a>
+                <a href={`https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${encodeURIComponent(open)}`} target="_blank" rel="noopener noreferrer" className={'ml-auto inline-flex items-center gap-1 h-10 rounded-full border border-line px-3 text-[13.5px] font-semibold text-ink hover:bg-[#FCFAF6]' + (assist ? ' md:hidden' : '')}><ExternalLink size={14} /> Open in Gmail</a>
               </div>
               <div className="flex-1 min-h-0 overflow-y-auto px-4 md:px-6 py-4">
                 {tLoading ? <p className="flex items-center gap-2 text-[14px] text-slate-500"><Loader2 size={15} className="animate-spin" /> Opening…</p>
@@ -270,13 +270,26 @@ function AssistPanel({ mailbox, id }: { mailbox: string; id: string }) {
   if (busy === 'open') return <div className="my-3 flex items-center gap-2 rounded-xl bg-[#F6F2EA] px-4 py-3 text-[14px] text-slate-600"><Loader2 size={15} className="animate-spin" /> Reading the thread and looking things up…</div>
   if (err && !a) return <p className="my-3 rounded-xl border border-line bg-[#F6F2EA] px-4 py-3 text-[14px] text-ink">{err}</p>
   if (!a) return null
-  if (a.blocked) return <p className="my-3 rounded-xl bg-[#F6F2EA] px-4 py-3 text-[14px] text-slate-600">{a.blocked}</p>
   const gmail = `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(mailbox)}#all/${encodeURIComponent(id)}`
+  const gmailBtn = <a href={gmail} target="_blank" rel="noopener noreferrer" className="hidden md:inline-flex items-center gap-1.5 h-10 rounded-full border border-line bg-white px-4 text-[14px] font-semibold text-ink"><ExternalLink size={14} /> Open in Gmail</a>
+  if (a.blocked) return (
+    <div className="my-3 flex flex-wrap items-center gap-3 rounded-xl bg-[#F6F2EA] px-4 py-3">
+      <span className="h-7 w-7 shrink-0 rounded-full grid place-items-center border border-line bg-white text-slate-600"><Lock size={14} /></span>
+      <p className="flex-1 min-w-[200px] text-[14px] text-slate-600">{a.blocked}</p>
+      {gmailBtn}
+    </div>
+  )
+  // The summary's first line is what happened (slate); the second is the ask, set apart so it can't hide (Mia).
+  const [said, ...rest] = String(a.summary || '').split('\n').map(x => x.trim()).filter(Boolean)
+  const todo = rest.join(' ')
   return (
     <div className="my-3 flex flex-col gap-2">
       {a.summary ? <div className="flex gap-3 rounded-xl bg-[#F6F2EA] px-4 py-3">
         <span className="mt-0.5 h-7 w-7 shrink-0 rounded-full grid place-items-center text-white" style={{ background: NAVY }}><Sparkles size={14} /></span>
-        <p className="whitespace-pre-line text-[14.5px] leading-snug text-ink">{a.summary}</p>
+        <div className="flex flex-col gap-1">
+          <p className="text-[14.5px] leading-snug text-slate-600">{said}</p>
+          {todo ? <p className="text-[14.5px] leading-snug font-semibold" style={{ color: NAVY }}>{/^to do:/i.test(todo) ? todo : 'To do: ' + todo}</p> : null}
+        </div>
       </div> : null}
       {a.draft ? <div className="rounded-2xl border border-line overflow-hidden">
         <div className="px-3 pt-2 text-[12.5px] text-slate-500 truncate" title={'to ' + a.draft.to.join(', ') + (a.draft.cc.length ? ' · cc ' + a.draft.cc.join(', ') : '')}>
@@ -292,14 +305,14 @@ function AssistPanel({ mailbox, id }: { mailbox: string; id: string }) {
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-[#E9E1D3] bg-[#F6F2EA] px-3 py-2.5">
           <button onClick={copy} className="inline-flex items-center gap-1.5 h-10 rounded-full px-4 text-[14px] font-semibold text-white" style={{ background: NAVY }}>{copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copied' : 'Copy reply'}</button>
-          <a href={gmail} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 h-10 rounded-full border border-line bg-white px-4 text-[14px] font-semibold text-ink"><ExternalLink size={14} /> Open in Gmail</a>
-          <span className="text-[12.5px] text-slate-500">Sending from here comes next.</span>
+          {gmailBtn}
         </div>
       </div> : <div className="rounded-2xl border border-line px-3 py-3 flex flex-col gap-2">
         {a.held ? <p className="text-[14px] text-slate-600">{a.held}</p> : <p className="text-[14px] text-slate-600">No reply drafted. The assistant thinks none is needed.</p>}
         <div className="flex flex-wrap gap-2">
           <input value={ask} onChange={e => setAsk(e.target.value)} maxLength={400} placeholder="What should it say? (optional)" aria-label="What the reply should say" className="flex-1 min-w-[200px] h-10 rounded-full border border-line px-3 text-[14px] outline-none" />
           <button onClick={() => act('draft')} disabled={!!busy} className="inline-flex items-center gap-1.5 h-10 rounded-full px-4 text-[14px] font-semibold text-white disabled:opacity-60" style={{ background: NAVY }}>{busy === 'draft' ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />} Draft it for me</button>
+          {gmailBtn}
         </div>
       </div>}
       {err ? <p className="rounded-lg bg-[#F6F2EA] px-3 py-2 text-[13.5px] text-ink">{err}</p> : null}
