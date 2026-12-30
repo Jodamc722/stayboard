@@ -3,10 +3,11 @@
 //   · Board: one row per home, one cell per step. Tap a cell or a home to open its panel: what Lighthouse reads, a
 //     mark for each step, and that home's tasks.
 //   · Tasks: every open task by due date, with a "whose" filter, to tick off.
-// Reads /api/owner-onboarding/board and /api/owner-notes (the tasks are the same ones the to-dos page shows).
+// Everything goes through /api/owner-onboarding/board (the tasks are the same ones the to-dos page shows). A home is an
+// opaque key here: the onboarding code opens the owner's own page, so it never reaches the browser.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Check, CheckSquare, ExternalLink, Loader2, Minus, Plus, RefreshCw, Square, X } from 'lucide-react'
-import { B_STEPS, DUE_TITLES, day, dueGroup, progress, taskRow, type BCell, type BRow, type BState, type BStepKey, type BTask, type DueGroup } from '@/lib/onboard-board-rules'
+import { AlertTriangle, Check, CheckSquare, Loader2, Minus, Plus, RefreshCw, Square, X } from 'lucide-react'
+import { B_STEPS, DUE_TITLES, day, dueGroup, progress, type BCell, type BRow, type BState, type BStepKey, type BTask, type DueGroup } from '@/lib/onboard-board-rules'
 
 const inp = 'rounded-lg border border-line bg-white px-2.5 py-2 text-[16px] sm:text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-brand-200'
 const btn = 'inline-flex items-center justify-center gap-1.5 min-h-[36px] rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-semibold whitespace-nowrap text-ink hover:bg-slate-50 disabled:opacity-50'
@@ -15,6 +16,7 @@ const WORD: Record<BState, string> = { done: 'Done', doing: 'In progress', issue
 const TINT: Record<BState, string> = { done: 'bg-emerald-50 text-emerald-700', doing: 'bg-amber-50 text-amber-700', issue: 'bg-rose-50 text-rose-700', todo: 'bg-white text-muted border border-dashed border-line', na: 'text-muted/60' }
 // First names only: this repository is public.
 const PEOPLE = ['Bernadette', 'Jon', 'Guillermo', 'Yoslenis', 'Ryan', 'Bethany']
+const BOARD = '/api/owner-onboarding/board'
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
 const who = (by: string) => { const n = by.split('@')[0].split(/[._]/)[0]; return n.charAt(0).toUpperCase() + n.slice(1) }
 
@@ -46,6 +48,7 @@ export function OnboardingBoard() {
   const [synced, setSynced] = useState('')
   const [tasks, setTasks] = useState<BTask[]>([])
   const [err, setErr] = useState('')
+  const [noTasks, setNoTasks] = useState(false)
   const [taskErr, setTaskErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [view, setView] = useState<'board' | 'tasks'>('board')
@@ -54,11 +57,10 @@ export function OnboardingBoard() {
   const [whose, setWhose] = useState('')
   const today = todayET()
 
+  const put = (j: any) => { setRows(j.rows || []); setSynced(j.syncedAt || ''); setNoTasks(j.tasks === null); setTasks(ts => { const now: BTask[] = j.tasks || []; return [...now, ...ts.filter(t => t.status === 'done' && !now.some(x => x.id === t.id))] }) }
   const load = useCallback(async () => {
     setBusy(true); setErr(''); setTaskErr('')
-    const [a, b] = await Promise.allSettled([api('/api/owner-onboarding/board'), api('/api/owner-notes')])
-    if (a.status === 'fulfilled') { setRows(a.value.rows || []); setSynced(a.value.syncedAt || '') } else { setErr(a.reason.message); setRows(r => r || []) }
-    if (b.status === 'fulfilled') setTasks(b.value.todos || []); else setTaskErr(b.reason.message)
+    try { put(await api(BOARD)) } catch (e: any) { setErr(e.message); setRows(r => r || []) }
     setBusy(false)
   }, [])
   useEffect(() => { load() }, [load])
@@ -67,22 +69,22 @@ export function OnboardingBoard() {
   const openTasks = useMemo(() => tasks.filter(t => t.status === 'open'), [tasks])
   const tasksOf = useMemo(() => {
     const m = new Map<string, BTask[]>()
-    for (const t of openTasks) { const k = taskRow(t, rows || []); if (k) m.set(k, [...(m.get(k) || []), t]) }
+    for (const t of openTasks) { if (t.row) m.set(t.row, [...(m.get(t.row) || []), t]) }
     return m
-  }, [openTasks, rows])
+  }, [openTasks])
   const lateRow = (r: BRow) => !r.live && !!r.liveDate && r.liveDate < today
   const setup = all.filter(r => !r.live), lateTasks = openTasks.filter(t => dueGroup(t.due_date, today) === 'late').length
   const late = setup.filter(lateRow).length
 
   async function tick(t: BTask) {
     const status = t.status === 'open' ? 'done' as const : 'open' as const
-    const put = (s: BTask['status']) => setTasks(ts => ts.map(x => (x.id === t.id ? { ...x, status: s } : x)))
-    put(status); setTaskErr('')
-    try { await api('/api/owner-notes', 'PATCH', { type: 'todo', id: t.id, status }) } catch (e: any) { put(t.status); setTaskErr(e.message) }
+    const show = (s: BTask['status']) => setTasks(ts => ts.map(x => (x.id === t.id ? { ...x, status: s } : x)))
+    show(status); setTaskErr('')
+    try { await api(BOARD, 'PATCH', { task: t.id, done: status === 'done' }) } catch (e: any) { show(t.status); setTaskErr(e.message) }
   }
   async function mark(r: BRow, step: BStepKey, state: BState | null, note: string) {
-    await api('/api/owner-onboarding/board', 'POST', { code: r.code, unit: r.unit, step, state, note })
-    const j = await api('/api/owner-onboarding/board'); setRows(j.rows || [])
+    await api(BOARD, 'POST', { row: r.key, step, state, note })
+    put(await api(BOARD))
   }
   const cur = open ? all.find(r => r.key === open.key) : undefined
   const groups: { title: string; rows: BRow[] }[] = [{ title: 'Being set up', rows: setup }, { title: 'Live, finishing up', rows: all.filter(r => r.live) }].filter(g => g.rows.length)
@@ -93,7 +95,7 @@ export function OnboardingBoard() {
       <header className="mb-3 flex flex-wrap items-center gap-2">
         <div className="mr-auto">
           <h1 className="font-serif text-[30px] leading-none text-ink">Onboarding board</h1>
-          {rows ? <p className="mt-1.5 text-[13px] text-muted">{setup.length} being set up{late ? <>, <b className="text-rose-700">{late} past the live date</b></> : null}. {openTasks.length} open {openTasks.length === 1 ? 'task' : 'tasks'}{lateTasks ? <>, <b className="text-rose-700">{lateTasks} overdue</b></> : null}.</p> : null}
+          {rows ? <p className="mt-1.5 text-[13px] text-muted">{setup.length} being set up{late ? <>, <b className="text-rose-700">{late} past the live date</b></> : null}. {noTasks ? 'Tasks need Owner notes access' : <>{openTasks.length} open {openTasks.length === 1 ? 'task' : 'tasks'}</>}{lateTasks ? <>, <b className="text-rose-700">{lateTasks} overdue</b></> : null}.</p> : null}
         </div>
         <a href="/owner-onboarding" className={btn}>Owner onboarding</a>
         <button type="button" onClick={load} disabled={busy} aria-label="Refresh" className={btn}>{busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}</button>
@@ -154,7 +156,7 @@ export function OnboardingBoard() {
             })}</div>
           </section>
         ))}
-      {cur ? <Panel key={cur.key} row={cur} step={open?.step} when={when(cur)} tasks={tasks.filter(t => taskRow(t, all) === cur.key)} today={today} onClose={() => setOpen(null)} onMark={mark} onTick={tick} onAdded={load} /> : null}
+      {cur ? <Panel key={cur.key} row={cur} step={open?.step} when={when(cur)} tasks={tasks.filter(t => t.row === cur.key)} today={today} onClose={() => setOpen(null)} onMark={mark} onTick={tick} onAdded={load} /> : null}
     </div>
   )
 }
@@ -169,7 +171,6 @@ function Panel({ row, step, when, tasks, today, onClose, onMark, onTick, onAdded
       <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-label={row.name} onClick={e => e.stopPropagation()} className="h-full w-full max-w-[520px] overflow-y-auto bg-white p-4 outline-none sm:p-5">
         <div className="mb-3 flex items-start gap-2">
           <div className="mr-auto"><h2 className="font-serif text-[24px] leading-tight text-ink">{row.name}</h2><p className="text-[12.5px] text-muted">{[row.owner, when].filter(Boolean).join(' · ')}</p></div>
-          <a href={'/owner-onboarding/' + row.code} className={btn}><ExternalLink size={13} /> Full record</a>
           <button type="button" onClick={onClose} aria-label="Close" className={btn}><X size={15} /></button>
         </div>
         <h3 className="mb-1 text-[13px] font-semibold text-ink">Tasks</h3>
@@ -243,7 +244,7 @@ function TaskList({ tasks, rows, today, whose, setWhose, onTick, onOpen }: { tas
       {(['late', 'today', 'week', 'later', 'none'] as DueGroup[]).map(g => {
         const xs = shown.filter(t => dueGroup(t.due_date, today) === g)
         return xs.length ? <section key={g} className="mb-4"><h2 className={'mb-1 text-[13px] font-semibold ' + (g === 'late' ? 'text-rose-700' : 'text-ink')}>{DUE_TITLES[g]} <span className="font-normal text-muted">{xs.length}</span></h2>
-          <ul className="rounded-xl border border-line bg-white px-1.5">{xs.map(t => { const k = taskRow(t, rows); return <TaskLine key={t.id} t={t} today={today} home={(k && rows.find(r => r.key === k)?.name) || t.property || t.owner_name} onTick={onTick} onOpen={k ? () => onOpen(k) : undefined} /> })}</ul>
+          <ul className="rounded-xl border border-line bg-white px-1.5">{xs.map(t => { const k = t.row; return <TaskLine key={t.id} t={t} today={today} home={(k && rows.find(r => r.key === k)?.name) || t.property || t.owner_name} onTick={onTick} onOpen={k ? () => onOpen(k) : undefined} /> })}</ul>
         </section> : null
       })}
     </div>
@@ -261,7 +262,7 @@ function AddTask({ rows, fixed, onClose, onAdded }: { rows: BRow[]; fixed?: stri
   async function add(e: React.FormEvent) {
     e.preventDefault(); if (!row || !title.trim()) return
     setBusy(true); setErr('')
-    try { await api('/api/owner-notes', 'POST', { type: 'todo', owner_name: row.owner || row.name, oo_code: row.code, property: row.name, title: title.trim(), assignee: person.trim() || null, due_date: due || null }); setTitle(''); onAdded() } catch (x: any) { setErr(x.message) }
+    try { await api(BOARD, 'POST', { row: row.key, task: { title: title.trim(), assignee: person.trim(), due_date: due || null } }); setTitle(''); onAdded() } catch (x: any) { setErr(x.message) }
     setBusy(false)
   }
   return (

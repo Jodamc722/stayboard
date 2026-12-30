@@ -104,7 +104,8 @@ export function withMark(auto: BCell, m: BMark | undefined): BCell {
   return { ...auto, state: m.s, mark: m }
 }
 
-export type BRow = { key: string; code: string; unit: string; name: string; owner: string; listingId: string; liveDate: string; live: boolean; units: number; cells: Record<BStepKey, BCell> }
+/** What the page gets. `key` is an opaque handle: the onboarding code opens the owner's own page, so it stays on the server. */
+export type BRow = { key: string; name: string; owner: string; listingId: string; liveDate: string; live: boolean; units: number; cells: Record<BStepKey, BCell> }
 export function progress(r: Pick<BRow, 'cells'>): { done: number; total: number } {
   const xs = B_STEPS.map(s => r.cells[s.key]).filter(c => c.state !== 'na')
   return { done: xs.filter(c => c.state === 'done').length, total: xs.length }
@@ -123,11 +124,19 @@ export function common(xs: number[]): number | null {
   return top && top[1] * 2 > xs.length ? top[0] : null
 }
 
-export type BTask = { id: string; owner_name: string; oo_code: string | null; property: string | null; title: string; detail: string | null; status: 'open' | 'done'; priority: 'high' | 'normal'; due_date: string | null; assignee: string | null }
+/** `row` is the key of the home the task belongs to, matched on the server. */
+export type BTask = { id: string; row: string | null; owner_name: string; property: string | null; title: string; status: 'open' | 'done'; due_date: string | null; assignee: string | null }
 /** Which home a task belongs to: the one named on it, else the owner's first home on the board, else none (null). */
-export function taskRow(t: Pick<BTask, 'oo_code' | 'property'>, rows: Pick<BRow, 'key' | 'code' | 'name'>[]): string | null {
+export function taskRow(t: { oo_code: string | null; property: string | null }, rows: { key: string; code: string; name: string }[]): string | null {
   const mine = rows.filter(r => r.code === t.oo_code)
   return (mine.find(r => r.name === t.property) || mine[0])?.key || null
+}
+/** What may leave the server, field by field: the onboarding code is dropped from every row and task here. */
+export function forBrowser(rows: (BRow & { code: string })[], todos: (Omit<BTask, 'row'> & { oo_code: string | null })[] | null): { rows: BRow[]; tasks: BTask[] | null } {
+  return {
+    rows: rows.map(r => ({ key: r.key, name: r.name, owner: r.owner, listingId: r.listingId, liveDate: r.liveDate, live: r.live, units: r.units, cells: r.cells })),
+    tasks: todos && todos.map(t => ({ id: t.id, row: taskRow(t, rows), owner_name: t.owner_name, property: t.property, title: t.title, status: t.status, due_date: t.due_date, assignee: t.assignee })),
+  }
 }
 export type DueGroup = 'late' | 'today' | 'week' | 'later' | 'none'
 export const DUE_TITLES: Record<DueGroup, string> = { late: 'Overdue', today: 'Today', week: 'Next 7 days', later: 'Later', none: 'No date' }

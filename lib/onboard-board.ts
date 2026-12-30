@@ -2,21 +2,21 @@
 // Rows come from the open onboarding records; the readings from the Guesty listing mirror, the Breezeway list, the
 // PriceLabs marks and the "sent to Pacer" log. A person's mark is one app_settings row per home and step
 // ('onbmark:<code>:<unit>:<step>'), so two people ticking at once never overwrite each other.
-// Leaves the server: owner names, dates, yes/no and the fee and tax figures. Never a tax ID, bank detail, code or email.
+// Leaves the server: owner names, dates, yes/no and the fee and tax figures. Never an onboarding code (it opens the owner's page), a tax ID, bank detail, code or email.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSettingFresh, setSetting } from './app-settings'
 import { pageRows } from './db-page'
+import { hmacHex } from './signing'
 import { listRecords, readRecord } from './owner-onboard-server'
 import { unitsOf, bareUnit, trackOf, type OORecord } from './owner-onboard'
 import { unitListing } from './owner-onboard-listings'
 import { priceLabsMarks, setPriceLabsMark } from './pricelabs-setup'
 import { approvalText, approvalBlocks } from './channel-health'
 import { readLive, isGone } from './channel-live'
-import { readSteps, withMark, homeName, sortRows, common, isMark, isStep, B_STEPS, type BRow, type BMark, type BChannel, type BState, type BStepKey, type BFacts } from './onboard-board-rules'
+import { readSteps, withMark, homeName, forBrowser, sortRows, common, isMark, isStep, B_STEPS, type BRow, type BTask, type BMark, type BChannel, type BState, type BStepKey, type BFacts } from './onboard-board-rules'
 
 const PREFIX = 'onbmark:'
-const UNIT_RE = /^[A-Za-z0-9_-]{1,40}$/
 const CH: { key: string; label: string }[] = [{ key: 'airbnb2', label: 'Airbnb' }, { key: 'homeaway2', label: 'Vrbo' }, { key: 'bookingCom', label: 'Booking.com' }, { key: 'expedia', label: 'Expedia' }, { key: 'googleVacationRentals', label: 'Google' }]
 const num = (v: any) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
 const taxSum = (v: any) => (Array.isArray(v) && v.length ? v.filter((t: any) => t?.units !== 'FIXED').reduce((a: number, t: any) => a + (Number(t?.amount) || 0), 0) : null)
@@ -42,7 +42,37 @@ function homesOf(rec: OORecord): Home[] {
 }
 const openRecords = async () => (await Promise.all((await listRecords()).filter(r => !r.archived && !r.completed).slice(0, 150).map(r => readRecord(r.code)))).filter((r): r is OORecord => !!r && !r.archived && !r.completedAt)
 
-export async function boardRows(): Promise<{ rows: BRow[]; syncedAt: string }> {
+/** The row's handle in the browser. The onboarding code opens the owner's own page, so it never leaves the server. */
+const handle = (code: string, unit: string) => hmacHex('onboard-board', code + ':' + unit).slice(0, 32)
+/** The home behind a handle, read fresh from the open records. */
+async function homeOf(key: string): Promise<Home | null> {
+  if (!/^[a-f0-9]{32}$/.test(key)) return null
+  return (await openRecords()).flatMap(homesOf).find(h => handle(h.rec.code, h.unit) === key) || null
+}
+
+type Row = BRow & { code: string }
+export async function readBoard(withTasks: boolean): Promise<{ rows: BRow[]; tasks: BTask[] | null; syncedAt: string }> {
+  const [b, t] = await Promise.all([boardRows(), withTasks ? supabaseAdmin().from('owner_todos').select('id,owner_name,oo_code,property,title,status,due_date,assignee').is('deleted_at', null).eq('status', 'open').order('created_at', { ascending: false }).limit(1000) : null]) // deliberate cap: open tasks only, about 25 today
+  if (t?.error) throw new Error(t.error.message)
+  return { ...forBrowser(b.rows, t ? ((t.data || []) as any[]) : null), syncedAt: b.syncedAt }
+}
+export async function addTask(p: { row: string; title: string; assignee: string; due: string | null; by: string | null }): Promise<{ ok: boolean; error?: string }> {
+  const h = await homeOf(p.row)
+  if (!h) return { ok: false, error: 'That home is no longer on the board.' }
+  const { data } = h.listingId ? await supabaseAdmin().from('guesty_listings').select('nickname').eq('id', h.listingId).limit(1) : { data: null }
+  const name = rowName(h, (data as any)?.[0]?.nickname)
+  const { error } = await supabaseAdmin().from('owner_todos').insert({ owner_name: h.rec.custom?.ownerName || name, oo_code: h.rec.code, property: name, source: 'lighthouse', title: p.title, due_date: p.due, assignee: p.assignee || null, priority: 'normal', created_by: p.by })
+  return dbDone(error)
+}
+export async function tickTask(id: string, done: boolean, by: string | null): Promise<{ ok: boolean; error?: string }> {
+  const now = new Date().toISOString()
+  const { error } = await supabaseAdmin().from('owner_todos').update({ status: done ? 'done' : 'open', done_at: done ? now : null, done_by: done ? by : null, updated_at: now }).eq('id', id).is('deleted_at', null)
+  return dbDone(error)
+}
+const rowName = (h: Home, nickname: unknown) => (!h.rec.custom?.paperworkOnly && homeName(nickname)) || h.name
+function dbDone(error: { message: string } | null) { if (error) console.error('[onboard-board]', error.message); return error ? { ok: false, error: 'Could not save. Try again.' } : { ok: true } }
+
+async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
   const db = supabaseAdmin()
   const homes = (await openRecords()).flatMap(homesOf)
   const ids = Array.from(new Set(homes.map(h => h.listingId).filter(Boolean)))
@@ -68,7 +98,7 @@ export async function boardRows(): Promise<{ rows: BRow[]; syncedAt: string }> {
   }
   const inBz = new Set(((bz.data || []) as any[]).map(x => String(x.reference_property_id)))
 
-  const rows = homes.flatMap((h): BRow[] => {
+  const rows = homes.flatMap((h): Row[] => {
     const r = h.rec, l: any = L.get(h.listingId) || null, t = trackOf(r)
     // a listing that was made and then switched off is not a home being set up, unless it is one of the owner's units
     if (!h.unit.startsWith('u') && (!l || l.active === 'false')) return []
@@ -101,23 +131,22 @@ export async function boardRows(): Promise<{ rows: BRow[]; syncedAt: string }> {
       if (s.key === 'pricelabs' && m?.s === 'done' && !f.pricelabs) m = undefined
       cells[s.key] = withMark(auto[s.key], m)
     }
-    return [{ key: r.code + ':' + h.unit, code: r.code, unit: h.unit, name: (!r.custom?.paperworkOnly && l && homeName(l.nickname)) || h.name, owner: r.custom?.ownerName || '', listingId: h.listingId, liveDate: r.deal?.liveDate || '', live: step('live') === 'done', units: h.units, cells }]
+    return [{ key: handle(r.code, h.unit), code: r.code, name: rowName(h, l?.nickname), owner: r.custom?.ownerName || '', listingId: h.listingId, liveDate: r.deal?.liveDate || '', live: step('live') === 'done', units: h.units, cells }]
   })
   return { rows: sortRows(rows), syncedAt: ((ls.data || []) as any[]).map(x => String(x.synced_at || '')).sort().pop() || '' }
 }
 
 /** Set one step on one home, or clear the mark (state null) so the reading shows again. */
-export async function setMark(p: { code: string; unit: string; step: BStepKey; state: BState | null; note: string; by: string }): Promise<{ ok: boolean; error?: string }> {
-  if (!UNIT_RE.test(p.unit) || !isStep(p.step)) return { ok: false, error: 'Unknown home or step.' }
-  const rec = await readRecord(p.code)
-  const home = rec ? homesOf(rec).find(h => h.unit === p.unit) : null
+export async function setMark(p: { row: string; step: BStepKey; state: BState | null; note: string; by: string }): Promise<{ ok: boolean; error?: string }> {
+  if (!isStep(p.step)) return { ok: false, error: 'Unknown step.' }
+  const home = await homeOf(p.row)
   if (!home) return { ok: false, error: 'That home is no longer on the board.' }
-  const key = PREFIX + p.code + ':' + p.unit + ':' + p.step
+  const key = PREFIX + home.rec.code + ':' + home.unit + ':' + p.step
   if (p.step === 'pricelabs') {
     if (p.state === 'done' && !home.listingId) return { ok: false, error: 'Create the Guesty listing first.' }
     if (home.listingId) { const r = await setPriceLabsMark(home.listingId, p.state === 'done', p.by); if (!r.ok) return r }
   }
-  if (p.state === null) { const { error } = await supabaseAdmin().from('app_settings').delete().eq('key', key); return error ? { ok: false, error: error.message } : { ok: true } }
+  if (p.state === null) { const { error } = await supabaseAdmin().from('app_settings').delete().eq('key', key); return dbDone(error) }
   const m: BMark = { s: p.state, by: p.by, at: new Date().toISOString(), ...(p.note ? { note: p.note } : {}) }
-  return setSetting(key, m, p.by)
+  return dbDone(((r) => r.ok ? null : { message: r.error || '' })(await setSetting(key, m, p.by)))
 }
