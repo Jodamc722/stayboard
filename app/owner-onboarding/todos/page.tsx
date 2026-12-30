@@ -11,12 +11,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Shell } from '@/components/Shell'
 import { Plus, RefreshCw, X, Square, CheckSquare, Sparkles, Loader2, ExternalLink, ChevronDown, Search } from 'lucide-react'
 import { readRow, pendingOf, isComplete, shortDate, type Read, type NextRow } from '@/lib/owner-onboard-next'
+import { LAUNCH_ORDER } from '@/lib/onboarding-launch'
 
 type Note = { id: string; owner_name: string; oo_code: string | null; property: string | null; kind: string; title: string | null; body: string; raw: string | null; happened_on: string | null; source: string; created_at: string }
-type Todo = { id: string; owner_name: string; oo_code: string | null; property: string | null; note_id: string | null; title: string; detail: string | null; status: 'open' | 'done'; priority: 'high' | 'normal'; due_date: string | null; assignee: string | null; created_at: string; done_at: string | null }
+type Todo = { id: string; owner_name: string; oo_code: string | null; property: string | null; note_id: string | null; title: string; detail: string | null; status: 'open' | 'done'; priority: 'high' | 'normal'; due_date: string | null; assignee: string | null; created_at: string; done_at: string | null; checklist_key?: string | null }
 type Draft = { ownerCode: string | null; ownerName: string; property: string; kind: string; title: string; note: string; todos: { keep: boolean; title: string; due_date: string | null; assignee: string | null; priority: 'high' | 'normal' }[] }
 type Filter = 'attention' | 'all' | 'owner' | 'live'
-type Card = { key: string; name: string; home: string; read: Read | null; todos: Todo[]; notes: Note[]; urgency: number }
+type Card = { key: string; name: string; home: string; read: Read | null; todos: Todo[]; launch: Todo[]; notes: Note[]; urgency: number }
 
 const KIND_LABEL: Record<string, string> = { call: 'Call', meeting: 'Meeting', email: 'Email', text: 'Text', note: 'Note' }
 const inp = 'w-full rounded-lg border border-line bg-white px-2.5 py-2 text-[16px] sm:text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-brand-200'
@@ -64,14 +65,15 @@ export default function OnboardingTodosPage() {
     for (const l of links || []) {
       if (l.archived) continue
       const read = readRow(l as NextRow, today, now)
-      byKey.set(l.code, { key: l.code, name: l.ownerName || 'Owner', home: [l.property, l.unitLabel].filter(Boolean).join(' · '), read, todos: [], notes: [], urgency: 0 })
+      byKey.set(l.code, { key: l.code, name: l.ownerName || 'Owner', home: [l.property, l.unitLabel].filter(Boolean).join(' · '), read, todos: [], launch: [], notes: [], urgency: 0 })
     }
     const keyOf = (x: { oo_code: string | null; owner_name: string }) => (x.oo_code && byKey.has(x.oo_code) ? x.oo_code : (owners.find(o => o.name.toLowerCase() === x.owner_name.trim().toLowerCase())?.code || 'name:' + x.owner_name.trim().toLowerCase()))
-    const get = (x: { oo_code: string | null; owner_name: string; property: string | null }) => { const k = keyOf(x); if (!byKey.has(k)) byKey.set(k, { key: k, name: x.owner_name, home: x.property || '', read: null, todos: [], notes: [], urgency: 0 }); return byKey.get(k)! }
-    for (const t of todos) if (t.status === 'open') get(t).todos.push(t)
+    const get = (x: { oo_code: string | null; owner_name: string; property: string | null }) => { const k = keyOf(x); if (!byKey.has(k)) byKey.set(k, { key: k, name: x.owner_name, home: x.property || '', read: null, todos: [], launch: [], notes: [], urgency: 0 }); return byKey.get(k)! }
+    for (const t of todos) { if (t.checklist_key) { if (byKey.has(keyOf(t))) get(t).launch.push(t) } else if (t.status === 'open') get(t).todos.push(t) }
     for (const n of notes) get(n).notes.push(n)
     const out = Array.from(byKey.values())
     for (const c of out) {
+      c.launch.sort((a, b) => (LAUNCH_ORDER[a.checklist_key || ''] ?? 9) - (LAUNCH_ORDER[b.checklist_key || ''] ?? 9))
       c.todos.sort((a, b) => (a.priority !== b.priority ? (a.priority === 'high' ? -1 : 1) : String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))))
       const late = c.todos.filter(t => t.due_date && t.due_date < today).length
       const soon = c.todos.filter(t => t.due_date && t.due_date >= today && dayDiff(today, t.due_date) <= 3).length
@@ -90,7 +92,7 @@ export default function OnboardingTodosPage() {
     if (filter === 'live') return c.read?.status.key === 'live'
     return c.todos.length > 0 || c.read?.status.key === 'late' || c.read?.next.who === 'us'
   })
-  const openTodos = todos.filter(t => t.status === 'open')
+  const openTodos = todos.filter(t => t.status === 'open' && !t.checklist_key)
   const lateTodos = openTodos.filter(t => t.due_date && t.due_date < today).length
   const dueToday = openTodos.filter(t => t.due_date === today).length
 
@@ -167,6 +169,23 @@ function OwnerCard({ c, today, onTick, onAdd, onDetails }: { c: Card; today: str
           {p && p.open.length ? <p className="text-[12.5px] text-muted">Still missing: {p.open.map(o => o.label).join(', ')}</p> : null}
         </div>
       ) : <p className="mt-1 text-[12px] text-muted">Not in onboarding</p>}
+
+      {c.launch.length ? (() => {
+        const n = c.launch.filter(t => t.status === 'done').length
+        return (
+          <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2">
+            <p className="text-[11.5px] font-semibold uppercase tracking-wide text-muted">Launch checklist · {n} of {c.launch.length}</p>
+            <ul className="mt-1 grid gap-x-4 gap-y-0.5 sm:grid-cols-2">
+              {c.launch.map(t => (
+                <li key={t.id} className="flex items-start gap-2" title={t.detail || undefined}>
+                  <button onClick={() => onTick(t)} aria-label={t.status === 'done' ? 'Mark not done' : 'Mark done'} className="mt-0.5 shrink-0 text-muted hover:text-ink">{t.status === 'done' ? <CheckSquare size={16} className="text-emerald-600" /> : <Square size={16} />}</button>
+                  <span className={'min-w-0 flex-1 text-[13px] ' + (t.status === 'done' ? 'text-muted' : 'text-ink')}>{t.title}{t.detail ? <span className="block text-[11.5px] text-muted">{t.detail}</span> : null}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })() : null}
 
       <ul className="mt-3 space-y-1">
         {c.todos.map(t => {
