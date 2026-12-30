@@ -6,9 +6,12 @@
 //   Check-in instructions   Guesty's check-in instructions, or its "Entry Instructions" custom field (a check-in method
 //                           alone, like "door code", is not instructions)
 //   Parking / Trash         Guesty's parking instructions / trash field (what the unit FAQ is built from)
+//   Building house rules    the building's tab in the team's FAQ sheet (lib/faq-sheet), read only; Guesty's house
+//                           rules are the listing's own, not the building's, so they don't count
+//   (check-in, parking and trash also count when the home's FAQ sheet tab has them)
 //   Listed to OTA           listed on Airbnb, Booking.com or Vrbo, and none of the three failed
-//   Automations, Building house rules   ticked by a person: Guesty's automations can't be read through our connection,
-//                           and Guesty's house rules are the listing's own, not the building's.
+//   Automations             ticked by a person: Guesty's automations can't be read through our connection. So is
+//                           Building house rules for a home whose building has no tab in the FAQ sheet.
 // Internal only: nothing here reaches an owner's report or portal (lib/onboarding-progress takes no to-dos).
 
 export type LaunchKey = 'guest_portal' | 'automations' | 'checkin' | 'parking' | 'trash' | 'house_rules' | 'ota'
@@ -18,7 +21,7 @@ export const LAUNCH_ITEMS: { key: LaunchKey; title: string; auto: boolean }[] = 
   { key: 'checkin', title: 'Check-in instructions', auto: true },
   { key: 'parking', title: 'Parking', auto: true },
   { key: 'trash', title: 'Trash', auto: true },
-  { key: 'house_rules', title: 'Building house rules', auto: false },
+  { key: 'house_rules', title: 'Building house rules', auto: true },
   { key: 'ota', title: 'Listed to OTA', auto: true },
 ]
 export const LAUNCH_ORDER: Record<string, number> = Object.fromEntries(LAUNCH_ITEMS.map((x, i) => [x.key, i]))
@@ -37,6 +40,10 @@ export type LaunchListing = {
   portal?: { state: 'live' | 'draft' | 'other' | 'missing'; name?: string } | null
   /** a live guidebook exists for this listing but Guesty has no link to it */
   portalUnlinked?: boolean
+  /** the home's tabs in the FAQ sheet and which lines hold words (yes or no only), when the sheet was read */
+  faq?: { tabs: string[]; found: Record<'parking' | 'trash' | 'checkin' | 'house_rules', boolean> } | null
+  /** false when the FAQ sheet couldn't be read this time: then nothing is unticked on its account */
+  faqRead?: boolean
 }
 
 // Words a writer leaves when there's nothing yet. Anything like this, or too short to say anything, doesn't count.
@@ -49,21 +56,33 @@ export function realText(v: unknown, min: number): boolean {
 
 const OTAS: [string, string][] = [['airbnb2', 'Airbnb'], ['bookingCom', 'Booking.com'], ['homeaway2', 'Vrbo']]
 
-function one(key: LaunchKey, l: LaunchListing): { done: boolean; detail: string } {
+export type Seen = { done: boolean; detail: string; sure: boolean }
+const tabWords = (l: LaunchListing) => (l.faq?.tabs.length ? 'the FAQ sheet (' + l.faq.tabs.join(', ') + ')' : 'the FAQ sheet')
+
+function one(key: LaunchKey, l: LaunchListing): Seen | null {
+  const inFaq = (k: 'parking' | 'trash' | 'checkin' | 'house_rules') => !!l.faq?.found[k]
+  // a "no" is only sure when the FAQ sheet was read (or the home has no tab there to look in)
+  const sureNo = l.faqRead !== false
+  const notYet = (k: 'parking' | 'trash' | 'checkin'): Seen => ({ done: false, detail: l.faq ? 'Not in Guesty or ' + tabWords(l) + ' yet' : 'Not in Guesty yet', sure: sureNo || !l.faq })
   if (key === 'checkin') {
-    if (realText(l.checkInNotes, 20)) return { done: true, detail: 'In Guesty check-in instructions' }
-    if (realText(l.entry, 20)) return { done: true, detail: 'In Guesty entry instructions' }
-    return { done: false, detail: 'Not in Guesty yet' }
+    if (realText(l.checkInNotes, 20)) return { done: true, detail: 'In Guesty check-in instructions', sure: true }
+    if (realText(l.entry, 20)) return { done: true, detail: 'In Guesty entry instructions', sure: true }
+    if (inFaq('checkin')) return { done: true, detail: 'In ' + tabWords(l), sure: true }
+    return notYet('checkin')
   }
-  if (key === 'parking') return realText(l.parking, 10) ? { done: true, detail: 'In Guesty parking instructions' } : { done: false, detail: 'Not in Guesty yet' }
-  if (key === 'trash') return realText(l.trash, 5) ? { done: true, detail: 'In Guesty trash details' } : { done: false, detail: 'Not in Guesty yet' }
+  if (key === 'parking') return realText(l.parking, 10) ? { done: true, detail: 'In Guesty parking instructions', sure: true } : inFaq('parking') ? { done: true, detail: 'In ' + tabWords(l), sure: true } : notYet('parking')
+  if (key === 'trash') return realText(l.trash, 5) ? { done: true, detail: 'In Guesty trash details', sure: true } : inFaq('trash') ? { done: true, detail: 'In ' + tabWords(l), sure: true } : notYet('trash')
+  if (key === 'house_rules') {
+    if (!l.faq || l.faqRead === false) return null   // no tab for this building, or the sheet wasn't read: a person ticks it
+    return inFaq('house_rules') ? { done: true, detail: 'In ' + tabWords(l), sure: true } : { done: false, detail: 'Not in ' + tabWords(l) + ' yet', sure: true }
+  }
   if (key === 'guest_portal') {
     const p = l.portal
-    if (p?.state === 'live') return { done: true, detail: 'Guidebook live and linked in Guesty' }
-    if (p?.state === 'other') return { done: false, detail: 'Guesty links to a guidebook made for another listing' + (p.name ? ' (' + p.name + ')' : '') }
-    if (p?.state === 'draft') return { done: false, detail: 'Guesty links to a guidebook that is still a draft' }
-    if (p?.state === 'missing') return { done: false, detail: 'Guesty links to a guidebook that no longer exists' }
-    return { done: false, detail: l.portalUnlinked ? 'Guidebook live, link not in Guesty yet' : 'No live guidebook yet' }
+    if (p?.state === 'live') return { done: true, detail: 'Guidebook live and linked in Guesty', sure: true }
+    if (p?.state === 'other') return { done: false, detail: 'Guesty links to a guidebook made for another listing' + (p.name ? ' (' + p.name + ')' : ''), sure: true }
+    if (p?.state === 'draft') return { done: false, detail: 'Guesty links to a guidebook that is still a draft', sure: true }
+    if (p?.state === 'missing') return { done: false, detail: 'Guesty links to a guidebook that no longer exists', sure: true }
+    return { done: false, detail: l.portalUnlinked ? 'Guidebook live, link not in Guesty yet' : 'No live guidebook yet', sure: true }
   }
   // ota
   const ints = Array.isArray(l.integrations) ? l.integrations : []
@@ -75,15 +94,17 @@ function one(key: LaunchKey, l: LaunchListing): { done: boolean; detail: string 
     if (st === 'COMPLETED') live.push(name); else not.push(name + (i ? (st === 'FAILED' ? ' failed' : ' in progress') : ' not connected'))
     if (st === 'FAILED') failed = true
   }
-  return { done: live.length > 0 && !failed, detail: [live.length ? live.join(', ') + ' listed' : '', not.join(', ')].filter(Boolean).join(' · ') }
+  return { done: live.length > 0 && !failed, detail: [live.length ? live.join(', ') + ' listed' : '', not.join(', ')].filter(Boolean).join(' · '), sure: true }
 }
 
 /** What the scan shows for an item across the home's listings, or null when it can't tell (a hand item, no listing). */
-export function detectLaunch(key: LaunchKey, listings: LaunchListing[]): { done: boolean; detail: string } | null {
+export function detectLaunch(key: LaunchKey, listings: LaunchListing[]): Seen | null {
   const item = LAUNCH_ITEMS.find(x => x.key === key)
   if (!item || !item.auto || !listings.length) return null
   const each = listings.map(l => one(key, l))
-  if (listings.length === 1) return each[0]
-  const n = each.filter(e => e.done).length
-  return { done: n === each.length, detail: n === each.length ? 'Done for all ' + listings.length + ' units' : 'Done for ' + n + ' of ' + listings.length + ' units' }
+  if (each.some(e => !e)) return null
+  const all = each as Seen[]
+  if (all.length === 1) return all[0]
+  const n = all.filter(e => e.done).length
+  return { done: n === all.length, detail: n === all.length ? 'Done for all ' + all.length + ' units' : 'Done for ' + n + ' of ' + all.length + ' units', sure: all.every(e => e.sure) }
 }
