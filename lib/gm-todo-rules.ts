@@ -275,11 +275,89 @@ export function freshSubtasks(list: Subtask[]): Subtask[] {
 export const EVE_TOP = 5
 export const EVE_REASON_MAX = 140
 export const EVE_MAX_ROWS = 120
+/** Bumped when the ordering rules change, so the next run re-orders even if the list did not. */
+export const EVE_RULES = 'rules-2'
+
+// The prompt asks for Jon's order, and these rules make sure of it whatever the model returns (GM desk 12-30, after the
+// first live run put a subscription notice above a budget due today and a guest's leak at 12th):
+//   tier 0  a guest in the unit with a hazard (safety words + a guest word in the title), even if Eve left it out;
+//   tier 1  due tomorrow or sooner (overdue included), even if Eve left it out;
+//   tier 2  the rest of Eve's picks, in her order;
+//   tier 3  small money (subscriptions, receipts, statements, confirmations) with no date today.
+// Then rows about the same subject (the same unit or deal number) sit right under the best one, and the top list shows
+// each subject once. A reason that names a role the row does not (owner, manager…) is dropped, not shown.
+const HAZARD = /\b(leak\w*|flood\w*|no hot water|hot water|scald\w*|no cold water|too hot|no heat|heat(er|ing)? (is )?(out|not working|broken)|a\/?c (is )?(out|not working|down)|no a\/?c|lock(ed)? out|lock (is )?(broken|not working)|door lock|can.?t (get|go) in|unlock|gas|smoke|carbon monoxide|electric\w*|sparks?|outlet|breaker|power out|no power)\b/i
+const SMALL_MONEY = /\b(subscriptions?|renewal|renews|receipts?|statements?|payment (received|confirmation|confirmed|processed)|order confirm\w*|autopay|streaming|membership|your (card|bill) (was|has been) charged)\b/i
+const ROLES = ['owner', 'manager', 'guest', 'vendor', 'cleaner', 'tenant', 'attorney', 'lawyer', 'accountant', 'buyer', 'seller', 'contractor', 'supervisor']
+
+/** A hazard in a unit people may be in. On Jon's own list a hazard row is about a live problem unless it says the unit is
+ *  empty or the work waits for checkout ("Unit 1 hot water: plumber due" counts; "replace heater after checkout" does not). */
+export const isGuestHazard = (title: unknown) => HAZARD.test(str(title)) && !/\b(vacant|empty|after (check-?out|checkout)|between stays)\b/i.test(str(title))
+export const isSmallMoney = (title: unknown) => SMALL_MONEY.test(str(title))
+/** The subject a row is about: its first unit or deal number (3 or 4 digits, not a year or an amount). '' = none. */
+export function subjectOf(title: unknown): string {
+  for (const m of str(title).matchAll(/(?<![\d,.$#])\b(\d{3,4})\b(?![,.]\d)/g)) {
+    const n = m[1]
+    if (/^20(2\d|3\d)$/.test(n) || /^19\d\d$/.test(n)) continue
+    return n
+  }
+  return ''
+}
+/** A reason that names a role the row itself does not (the model called an owner "a manager") is dropped. */
+export function reasonFits(reason: string, title: unknown): boolean {
+  const r = reason.toLowerCase(), t = str(title).toLowerCase()
+  return !ROLES.some(w => new RegExp('\\b' + w + 's?\\b').test(r) && !new RegExp('\\b' + w + 's?\\b').test(t))
+}
+const dayDiff = (from: string, to: string) => Math.round((Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000)
+
+/** Eve's picks put through Jon's rules (above). Returns ranks 1..n over every row that should be ranked. */
+export function eveOrder(picks: EvePick[], rows: EveRow[], today: string): EvePick[] {
+  const byKey = new Map(rows.map(r => [r.key, r]))
+  const eveAt = new Map(picks.map((p, i) => [p.key, i]))
+  const dueIn = (r: EveRow) => (r.due && /^\d{4}-\d{2}-\d{2}$/.test(r.due) ? dayDiff(today, r.due) : null)
+  const soon = (r: EveRow) => { const d = dueIn(r); return d != null && d <= 1 }
+  // Small money is checked before the date: an overdue receipt is still small money (GM desk 12-30).
+  const tier = (r: EveRow) => isGuestHazard(r.title) ? 0 : isSmallMoney(r.title) ? 3 : soon(r) ? 1 : 2
+  const keys = new Set<string>(picks.map(p => p.key).filter(k => byKey.has(k)))
+  for (const r of rows) if (r.section !== 'old' && (tier(r) <= 1)) keys.add(r.key)
+  const list = Array.from(keys).map(k => byKey.get(k)!)
+  // Inside a tier: Eve's order; rows she left out come after hers, soonest due first.
+  const pos = (r: EveRow) => eveAt.has(r.key) ? eveAt.get(r.key)! : 1000 + (dueIn(r) ?? 999)
+  // Deadlines: due today, then due tomorrow, then already overdue (a date that is about to pass beats one that a row's
+  // own soft date has already passed); Eve's order inside each.
+  const when = (r: EveRow) => { if (tier(r) !== 1) return 0; const d = dueIn(r) as number; return d === 0 ? 0 : d === 1 ? 1 : 2 }
+  list.sort((a, b) => tier(a) - tier(b) || when(a) - when(b) || pos(a) - pos(b))
+  // Same subject: the others go right under the first (best) one.
+  const out: EveRow[] = [], placed = new Set<string>()
+  for (const r of list) {
+    if (placed.has(r.key)) continue
+    out.push(r); placed.add(r.key)
+    const subj = subjectOf(r.title)
+    if (!subj) continue
+    for (const o of list) if (!placed.has(o.key) && subjectOf(o.title) === subj) { out.push(o); placed.add(o.key) }
+  }
+  const reasons = new Map(picks.map(p => [p.key, p.reason]))
+  return out.slice(0, 40).map((r, i) => {
+    let reason = reasons.get(r.key) || ''
+    if (reason && !reasonFits(reason, r.title)) reason = ''
+    if (!reason) {
+      const d = dueIn(r)
+      reason = isGuestHazard(r.title) ? 'Guest safety: a guest is in the unit with this problem.' : d != null && d < 0 ? 'Overdue.' : d === 0 ? 'Due today.' : d === 1 ? 'Due tomorrow.' : ''
+    }
+    return { key: r.key, rank: i + 1, reason }
+  })
+}
 
 export const EVE_PROMPT = `You are Eve, chief of staff to Jon, who runs Stay Hospitality (vacation rentals and a hotel in Florida).
-Order Jon's open to-do rows by importance. Each input line is: key | section | due date or - | title.
-Order of importance: 1 guest safety; 2 money (payments, refunds, bills, payouts); 3 guests in a stay today; 4 due today or overdue; 5 an owner or guest waiting more than a day; 6 the rest by due date.
-Return ONLY a JSON array, most important first, of up to 40 objects: {"key": the key exactly as given, "reason": why it is at this place, one short plain sentence under 100 characters, no names of guests, no codes, no dollar amounts}.
+Order Jon's open to-do rows by importance. Each input line is: key | section | due date or - | title. The first line gives today's date.
+Order of importance:
+1. A guest in the unit with a safety or comfort failure: leak, no hot water or scalding water, heat or AC out, a lock or door they cannot use, gas, smoke, electrical. This holds even when the row is a task.
+2. A hard deadline: overdue, due today or due tomorrow (filings, taxes, budgets, closings, anything with a date that passes).
+3. Money Jon must approve, or money lost if it waits (a refund window, a late fee, a payout on hold). Subscriptions, card receipts, statements and payment confirmations are NOT this: put them with the rest unless something stops today.
+4. An owner or guest waiting on Jon more than a day.
+5. The rest, by due date.
+When several rows are about the same thing (the same unit, owner or deal), put the most important one first and the others right after it.
+Return ONLY a JSON array, most important first, of up to 40 objects: {"key": the key exactly as given, "reason": why it is at this place, one short plain sentence under 100 characters, using only words that appear in that row (never call someone an owner, manager, guest or vendor unless the row says so), no names of guests, no codes, no dollar amounts}.
 Leave out rows that do not matter today. Never invent a key.`
 
 export type EveRow = { key: string; section: string; due: string | null; title: string }
@@ -334,8 +412,17 @@ export function applyEve(meta: Meta, pick: EvePick | null, now: string): { ok: t
 }
 
 /** Eve's top rows for the head of the To-do: ranked, not waiting on others, best first. */
-export function eveTop<T extends { rank: number | null; section: string; kids?: unknown[] }>(rows: T[], n = EVE_TOP): T[] {
-  return rows.filter(r => r.rank != null && r.section !== 'waiting' && r.section !== 'old' && !r.kids).sort((a, b) => (a.rank as number) - (b.rank as number)).slice(0, n)
+export function eveTop<T extends { rank: number | null; section: string; kids?: unknown[]; title?: string }>(rows: T[], n = EVE_TOP): T[] {
+  // One row per subject in the top list (the same unit three times would crowd out everything else).
+  const seen = new Set<string>(), out: T[] = []
+  for (const r of rows.filter(r => r.rank != null && r.section !== 'waiting' && r.section !== 'old' && !r.kids).sort((a, b) => (a.rank as number) - (b.rank as number))) {
+    const subj = subjectOf(r.title)
+    if (subj && seen.has(subj)) continue
+    if (subj) seen.add(subj)
+    out.push(r)
+    if (out.length >= n) break
+  }
+  return out
 }
 
 /** Rows Eve may read: no desk row (or desk member joined to the row) that is private or on Jon's hand-marked legal list. */
