@@ -3,7 +3,8 @@
 // same pending work the Week plan shows), priced from Eric's DRR unit budgets only. Read-only.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
-import { liveListings } from './multical-data'
+import { rollupBuilding } from './optimize-score'
+import { marketOf } from './segments'
 import { pageRows } from './db-page'
 import { taskTabOf, isDoneStatus } from './task-tabs-rules'
 import { noCodes } from './briefs/field-recap'
@@ -15,16 +16,29 @@ import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, type EhCard, type EhDay } from './expected-hours-rules'
+import { isWorkListing, lockOffParents, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, type EhCard, type EhDay } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 
+/** Every listing a clean can sit on. NOT liveListings(): the calendar drops combined "Full" lock-off listings (Arya
+ *  1002 Full, Capri 109/110 …), but their departure cleans are real work (Hazel 12-30: Arya 1002 Full went missing). */
+async function workListings(): Promise<{ listingId: string; unit: string; building: string; market: string }[]> {
+  const db = supabaseAdmin()
+  const r = await pageRows<any>((a, b) => db.from('guesty_listings').select('id,nickname,title,building,unit,status,address_city').order('id').range(a, b), 3)
+  return (r.rows as any[]).filter(l => isWorkListing(l.status)).map(l => ({
+    listingId: str(l.id),
+    unit: str(l.nickname) || str(l.title) || str(l.unit),
+    building: rollupBuilding(str(l.building), str(l.nickname || l.title)) || 'Other',
+    market: String(marketOf(l.building, l.address_city, l.nickname || l.title) || ''),
+  }))
+}
+
 export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
-    liveListings(),
-    pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at')
+    workListings(),
+    pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,linked_reservation_id')
       .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
     db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
     getDrrKpi(),
@@ -40,7 +54,7 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
   const have = new Set(rows.map(t => str(t.id)))
   const pull = Object.values(staged).filter(e => e.op !== 'cancel' && !have.has(e.taskId) && e.after.date === date).map(e => e.taskId).slice(0, 200)
   if (pull.length) {
-    const { data } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at').in('id', pull).neq('status', 'deleted')
+    const { data } = await db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at,linked_reservation_id').in('id', pull).neq('status', 'deleted')
     for (const t of (data || []) as any[]) rows.push(t)
   }
   const roster: Record<number, string> = {}
@@ -75,13 +89,21 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
     if (e && e.op !== 'cancel') names = e.after.ids.map(id => roster[id] || 'Someone')
     const picks = !done ? schedBy.get(lid) : undefined
     if (picks && picks.length) names = picks
-    cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names })
+    cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names, linked: !!str(t.linked_reservation_id) })
   }
   const unitMin = (lid: string | null) => { const u = lid ? byL[lid] : null; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
-  const day = expectedDay(cards, unitMin, notField, allow)
+  const day = expectedDay(cards, unitMin, notField, allow, lockOffParents(units))
   // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
   // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
   const um: Record<string, number> = {}
   for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = drr.unitMin.get(unitKey(u.unit)); if (m != null) um[u.listingId] = m }
   return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: Array.from(new Set(cards.flatMap(c => c.assignees).filter(n => notField(n)))), rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
+}
+
+/** For the Field Run (ops_brief.show_expected_hours): the whole day (person chips, unit times, who isn't credited) and
+ *  the brief's own market days (the total line). Null when Eric's feed is not current, so the brief shows nothing. */
+export async function briefHours(date: string, market: string) {
+  const [all, ...days] = await Promise.all([expectedHours(date, 'All'), ...briefMarkets(market).map(m => expectedHours(date, m))])
+  if (!all.drrOk) return null
+  return { all, days, totals: briefTotals(days) }
 }

@@ -4,8 +4,9 @@
 //
 // Rules (Hazel, 12-30, /mnt/project-files/housekeeping/expected-hours/):
 //  1. Source: Eric's DRR kpi-scorecard units[].budgetMinutes only. A unit with no DRR number is MISSING; no fallback.
-//  2. Eric's budget is cleaning time with the allowance (meta.budgetAllow, 0.2) TAKEN OUT for driving and breaks.
-//     Expected = budget ÷ (1 − allowance), added back once. The allowance can be overridden in a setting.
+//  2. Eric's budget is the unit's labor dollars over the rate, LESS 20% (meta.budgetAllow, 0.2). Jon 12-30: the labor
+//     dollars already include travel. Expected = budget ÷ (1 − 0.2) = ÷ 0.8, which only undoes that cut; nothing is
+//     added on top. The allowance can be overridden in a setting (none is set).
 //  3. Departure and turnover cleans only. Inspections, maintenance and supervisor tasks don't count.
 //  4. A shared clean splits evenly over the field cleaners on it. Supervisors and people who work off Breezeway
 //     are shown on it but never credited.
@@ -22,6 +23,11 @@ export type ExpectedCfg = {
   rates: Record<string, number | null>
 }
 export const DEFAULT_RATES: Record<string, number | null> = { Miami: 21.23, Broward: 20.76, North: null }
+/** A listing a departure clean can be priced on: any status but inactive/disabled/archived/deleted. Combined "Full"
+ *  lock-off listings count (Hazel 12-30), unlike the calendar's live list. */
+export function isWorkListing(status: unknown): boolean {
+  return ['inactive', 'disabled', 'archived', 'deleted'].indexOf(String(status ?? '').toLowerCase()) < 0
+}
 export function readExpectedCfg(raw: any): ExpectedCfg {
   const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
   const a = Number(v.allow)
@@ -72,8 +78,8 @@ export function short(min: number): string {
   return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0')
 }
 
-export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[] }
-export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean }
+export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[]; linked?: boolean }
+export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean }
 export type EhPerson = { name: string; cleans: EhClean[]; cleanMin: number; expectedMin: number }
 export type EhDay = {
   allow: number
@@ -84,18 +90,76 @@ export type EhDay = {
   /** Every departure clean has a field cleaner. */
   complete: boolean
   total: { cleans: number; cleanMin: number; expectedMin: number }
+  /** Extra departure cleans on a unit that already has one that day (left out of every count; Bree 12-30). */
+  dups: { id: string; unit: string; listingId: string; keptId: string }[]
+}
+
+// ---- LOCK-OFFS (Hazel 12-30: Arya 1705 2BR departed and a stray clean on its part 1705/1 doubled the turn) ------------
+/** The name a combined unit and its parts share: "Arya 1705 - 2BR" and "Arya 1002 Full - 2BR" → "arya 1705" / "arya 1002". */
+const loBase = (name: string) => String(name || '').split(/\s*-\s+/)[0].replace(/\bfull\b/gi, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+/** A part's parent base: "Arya 1705/1 - Suite" or "Arya 1002-1 - Studio" → "arya 1705" / "arya 1002". Capri 109/110 is not a part. */
+const loPartOf = (name: string): string | null => { const m = loBase(name).match(/^(.*\d{2,})\s*[\/-]\s*(\d)$/); return m ? m[1].trim() : null }
+/** listingId of a lock-off part → listingId of its combined listing (only when exactly one combined listing has that base). */
+export function lockOffParents(units: { listingId: string; unit: string }[]): Record<string, string> {
+  const byBase = new Map<string, string[]>()
+  for (const u of units) { if (loPartOf(u.unit)) continue; const b = loBase(u.unit); byBase.set(b, [...(byBase.get(b) || []), u.listingId]) }
+  const out: Record<string, string> = {}
+  for (const u of units) { const p = loPartOf(u.unit); const c = p ? byBase.get(p) : undefined; if (c && c.length === 1 && c[0] !== u.listingId) out[u.listingId] = c[0] }
+  return out
+}
+/** When the combined listing departs that day, a departure clean on one of its parts with no booking of its own is the same
+ *  turn: it leaves the counts (shown as a possible duplicate) and its people join the combined clean, so the hours split. */
+export function foldLockOffs(cards: EhCard[], parentOf: Record<string, string>): { cards: EhCard[]; dups: { id: string; unit: string; listingId: string; keptId: string }[] } {
+  const parentCard = new Map<string, EhCard>()
+  for (const c of cards) if (c.kind === 'departures' && c.listingId && !parentOf[c.listingId] && !parentCard.has(c.listingId)) parentCard.set(c.listingId, c)
+  const extra = new Map<string, string[]>()
+  const keep: EhCard[] = [], dups: { id: string; unit: string; listingId: string; keptId: string }[] = []
+  for (const c of cards) {
+    const par = c.kind === 'departures' && c.listingId ? parentOf[c.listingId] : undefined
+    const pc = par ? parentCard.get(par) : undefined
+    if (pc && !c.linked) { dups.push({ id: c.id, unit: c.unit, listingId: c.listingId as string, keptId: pc.id }); extra.set(pc.id, [...(extra.get(pc.id) || []), ...c.assignees]); continue }
+    keep.push(c)
+  }
+  const out = keep.map(c => { const x = extra.get(c.id); if (!x) return c; const seen = new Set(c.assignees.map(a => a.trim().toLowerCase())); return { ...c, assignees: [...c.assignees, ...x.filter(a => a && !seen.has(a.trim().toLowerCase()) && (seen.add(a.trim().toLowerCase()), true))] } })
+  return { cards: out, dups }
+}
+
+/** One departure clean per unit per day (Bree 12-30, Rustic 5: two live cleans for one booking after an extension).
+ *  Keeps the one with someone on it, then the finished one, then the older task id; the rest are returned as extras. */
+export function dedupeDepartures(cards: EhCard[]): { keep: EhCard[]; dups: { id: string; unit: string; listingId: string; keptId: string }[] } {
+  const rank = (c: EhCard) => [c.assignees.some(a => String(a || '').trim()) ? 0 : 1, c.done ? 0 : 1, Number(c.id) || Infinity]
+  const best = new Map<string, EhCard>()
+  for (const c of cards) {
+    if (c.kind !== 'departures' || !c.listingId) continue
+    const b = best.get(c.listingId)
+    if (!b) { best.set(c.listingId, c); continue }
+    const x = rank(c), y = rank(b), i = x.findIndex((v, k) => v !== y[k])
+    if (i >= 0 && x[i] < y[i]) best.set(c.listingId, c)
+  }
+  const keep: EhCard[] = [], dups: { id: string; unit: string; listingId: string; keptId: string }[] = []
+  for (const c of cards) {
+    const b = c.kind === 'departures' && c.listingId ? best.get(c.listingId) : undefined
+    if (b && b !== c) dups.push({ id: c.id, unit: c.unit, listingId: c.listingId as string, keptId: b.id })
+    else keep.push(c)
+  }
+  return { keep, dups }
 }
 
 /**
  * The day per cleaner. `unitMin(listingId, unit)` = Eric's budget minutes for that unit, or null. `notField(name)` =
  * a supervisor, office person or off-Breezeway worker (shown on the task, never credited).
  */
-export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null, unit: string) => number | null, notField: (name: string) => boolean, allow: number): EhDay {
+export function expectedDay(cards0: EhCard[], unitMin: (listingId: string | null, unit: string) => number | null, notField: (name: string) => boolean, allow: number, parentOf: Record<string, string> = {}): EhDay {
+  const lo = foldLockOffs(cards0, parentOf)
+  const cards = lo.cards
   const by = new Map<string, EhPerson>()
   const un: EhClean[] = []
   const missing: { id: string; unit: string }[] = []
   let total = 0, n = 0
-  for (const c of cards) {
+  const dd = dedupeDepartures(cards)
+  const keep = dd.keep, dups = [...dd.dups, ...lo.dups]
+  const dupOf = new Set(dups.map(d => d.keptId))
+  for (const c of keep) {
     if (c.kind !== 'departures') continue
     n++
     const min = unitMin(c.listingId, c.unit)
@@ -103,11 +167,15 @@ export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null,
     const seen = new Set<string>()
     const field = c.assignees.map(a => String(a || '').trim()).filter(a => a && !notField(a) && !seen.has(a) && (seen.add(a), true))
     if (min != null) total += min
-    if (!field.length) { un.push({ id: c.id, unit: c.unit, min, share: 1, done: c.done }); continue }
+    // Hazel 12-30: a clean held only by a supervisor reads "on supervisor (name)", not open; one unit with two
+    // departure cleans on the day is counted once and flagged as a possible duplicate (Bree 12-30), so someone deletes the extra.
+    const held = c.assignees.map(a => String(a || '').trim()).filter(Boolean)[0]
+    const dup = dupOf.has(c.id)
+    if (!field.length) { un.push({ id: c.id, unit: c.unit, min, share: 1, done: c.done, ...(held ? { held } : {}), ...(dup ? { dup } : {}) }); continue }
     for (const p of field) {
       const r = by.get(p) || { name: p, cleans: [], cleanMin: 0, expectedMin: 0 }
       const share = 1 / field.length
-      r.cleans.push({ id: c.id, unit: c.unit, min, share, done: c.done })
+      r.cleans.push({ id: c.id, unit: c.unit, min, share, done: c.done, ...(dup ? { dup } : {}) })
       if (min != null) r.cleanMin += min * share
       by.set(p, r)
     }
@@ -119,6 +187,7 @@ export function expectedDay(cards: EhCard[], unitMin: (listingId: string | null,
     allow, people, missing, complete: un.length === 0,
     unassigned: { cleans: un, cleanMin: Math.round(unMin), expectedMin: round15(withAllow(unMin, allow)) },
     total: { cleans: n, cleanMin: Math.round(total), expectedMin: round15(withAllow(total, allow)) },
+    dups,
   }
 }
 
@@ -142,3 +211,37 @@ export function movedEnough(prev: Record<string, number>, d: EhDay, minMove = 30
   for (const k of keys) if (Math.abs((now[k] || 0) - (prev[k] || 0)) >= minMove) return true
   return false
 }
+
+// ---- FIELD RUN (Jon 12-30 "This is great, build it"; Bree's spec team-briefs/expected-hours/spec.md) ---------------
+// Time only in the brief: no dollars, no over/under, no red or amber. The brief names a cleaner by first name, so a chip
+// is shown only when exactly one credited person on the day has that first name.
+const firstTok = (n: string) => String(n || '').trim().split(/\s+/)[0].toLowerCase()
+/** Expected minutes for the brief's cleaner (first name), or null when no one or more than one person matches. */
+export function personMinFor(firstName: string, people: EhPerson[]): number | null {
+  const f = firstTok(firstName)
+  if (!f) return null
+  const hit = people.filter(p => firstTok(p.name) === f)
+  return hit.length === 1 ? hit[0].expectedMin : null
+}
+/** One clean row's expected minutes: Eric's unit minutes with the allowance, split over the field people on it (not rounded to 15). */
+export function rowMinFor(listingId: string, assignees: string[], unitMin: Record<string, number>, allow: number, notField: (n: string) => boolean): number | null {
+  const m = unitMin[listingId]
+  if (m == null) return null
+  const field = assignees.map(a => String(a || '').trim()).filter(a => a && !/UNASSIGNED/i.test(a) && !notField(a))
+  return Math.round(withAllow(m, allow) / Math.max(1, field.length))
+}
+/** The cleans nobody holds: "about X", rounded to 15. Units with no DRR time add nothing. */
+export function unassignedMinFor(listingIds: string[], unitMin: Record<string, number>, allow: number): number {
+  let t = 0
+  for (const l of listingIds) t += unitMin[l] ?? 0
+  return round15(withAllow(t, allow))
+}
+/** The brief's total line across its market days (Broward = Broward + North): expected time and credited housekeepers. */
+export function briefTotals(days: EhDay[]): { expectedMin: number; people: number; noTime: number } {
+  const names = new Set<string>()
+  let t = 0, noTime = 0
+  for (const d of days) { t += d.total.expectedMin; noTime += d.missing.length; for (const p of d.people) names.add(p.name.toLowerCase()) }
+  return { expectedMin: t, people: names.size, noTime }
+}
+/** Which expected-hours markets a Field Run covers. */
+export const briefMarkets = (market: string): string[] => (market === 'Broward' ? ['Broward', 'North'] : [market])

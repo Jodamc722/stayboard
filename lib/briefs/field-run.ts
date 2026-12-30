@@ -22,6 +22,9 @@ import { cleanText } from '@/lib/api-v1-text'
 import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type RecapRow } from './field-recap'
 import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames, hideInRows, guestFirstOnly } from './field-run-rules'
 import { getSetting } from '@/lib/app-settings'
+import { briefHours } from '@/lib/expected-hours'
+import { personMinFor, rowMinFor, unassignedMinFor, hm } from '@/lib/expected-hours-rules'
+import { nameMatches as samePerson } from '@/lib/person-name'
 import { marketOf } from '@/lib/segments'
 import { guestTags, isGuestToKnow, type GuestFlag } from './guests'
 import { ACCENTS, APP_URL, T, esc, masthead, headline, section, block, dayShape, footer, fit, pill, cleanTitle, unitShort, personName, crewNote, isOfficeLike, type Line, cleanOverview } from './ui'
@@ -38,7 +41,7 @@ const isDone = (s: any) => /complet|finish|close|approv|done|delet|cancel/i.test
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').trim().split(/\s+/).length
 const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
 
-export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en'): Promise<Built> {
+export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en', opts: { hours?: boolean } = {}): Promise<Built> {
   const { t, pick } = translator(lang)
   // FREE TEXT (Bree 2026-12-18): English lines written by agents or rules go through tx() and are translated in one call
   // at the end for a Spanish brief (lib/brief-free-text-rules). Day names follow the brief's language.
@@ -291,6 +294,18 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // then one block per cleaner — her name, her shift state, her count — and her run numbered in the
   // order to work it: same-day turns first (with the arrival time that sets the deadline), then the
   // rest. The row order IS the instruction. ------------------------------------------------------
+  // EXPECTED HOURS (Jon 12-30: "total hours allocated, and next to the housekeeper ... expected hours worked"; Bree's
+  // spec). Behind ops_brief.show_expected_hours (default off). Time only, from Eric's DRR minutes + the allowance.
+  const ehOn = opts.hours === true || await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
+  const eh = ehOn ? await briefHours(today, market).catch(() => null) : null
+  const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
+  const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
+  const ehRow = (c: Clean) => {
+    if (!eh) return ''
+    const m = rowMinFor(str(c.lid), c.assignee.split(','), eh.all.unitMin, eh.all.allow, ehNot)
+    // Bree 12-30: a unit with no DRR time says so; a second live departure clean on the unit is counted once and named.
+    return ` <span style="${T.muted};font-size:11.5px">· ${m == null ? pick('no time set', 'sin tiempo asignado') : hm(m)}${ehDup.has(str(c.lid)) ? ' · ' + pick('duplicate task', 'tarea duplicada') : ''}</span>`
+  }
   const stateOf = (c: Clean) => c.state === 'done' ? pill(t('done'), 'green') : c.state === 'running' ? pill(t('in progress'), 'amber') : `<span style="${T.faint}">${pick('scheduled', 'programada')}</span>`
   const ownerOf = (c: Clean) => /UNASSIGNED/.test(c.assignee) ? '' : personName(first(c.lead || c.assignee.split(',')[0].trim()))
   const othersOn = (c: Clean, me: string) => c.assignee.split(',').map(x => x.trim()).filter(x => x && !/UNASSIGNED/.test(x) && !nameMatches(x, me)).map(personName)
@@ -299,7 +314,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const extra = me ? othersOn(c, me) : []
     return `<tr>
       <td style="padding:5px 4px 5px 0;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;width:22px;text-align:center">${n != null ? `<span style="display:inline-block;min-width:18px;padding:1px 4px;border-radius:9px;color:${c.sameDayArrival ? '#B42318' : '#6D7480'};font-weight:700;font-size:11px">${n}</span>` : ''}</td>
-      <td style="padding:5px 6px;font-size:13px;border-top:1px solid #E6E1D6;vertical-align:top"><b>${esc(unitShort(c.unit))}</b>${extensionLids.has(str(c.lid)) ? ' ' + pill(pick('EXTENSION?', '¿EXTENSIÓN?'), 'amber') : ''}${stayUntil[str(c.lid)] ? ` <span style="${T.amber};font-size:11.5px">· ${inHouseNote(str(c.lid))}</span>` : ''}${extra.length ? ` <span style="${T.muted};font-size:11.5px">· ${pick('with', 'con')} ${esc(extra.join(', '))}</span>` : ''}</td>
+      <td style="padding:5px 6px;font-size:13px;border-top:1px solid #E6E1D6;vertical-align:top"><b>${esc(unitShort(c.unit))}</b>${ehRow(c)}${extensionLids.has(str(c.lid)) ? ' ' + pill(pick('EXTENSION?', '¿EXTENSIÓN?'), 'amber') : ''}${stayUntil[str(c.lid)] ? ` <span style="${T.amber};font-size:11.5px">· ${inHouseNote(str(c.lid))}</span>` : ''}${extra.length ? ` <span style="${T.muted};font-size:11.5px">· ${pick('with', 'con')} ${esc(extra.join(', '))}</span>` : ''}</td>
       <td style="padding:5px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;white-space:nowrap">${c.sameDayArrival ? pill(isDefaultCheckIn(timeOf(c.lid)) ? pick('lands today', 'llega hoy') : `${pick('lands', 'llega')} ${timeOf(c.lid)}`, 'red')  : `<span style="${T.faint}">—</span>`}</td>
       <td style="padding:5px 0 5px 6px;font-size:12px;border-top:1px solid #E6E1D6;vertical-align:top;text-align:right;white-space:nowrap">${stateOf(c)}</td>
     </tr>${note ? `<tr><td></td><td colspan="3" style="padding:0 0 6px 6px;font-size:11.5px;line-height:1.4;color:#0A175F">📝 ${esc(note)}</td></tr>` : ''}`
@@ -316,12 +331,13 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     const doneN = list.filter(c => c.state === 'done').length
     const hot = list.filter(c => c.sameDayArrival && c.state !== 'done').length
     const sched = onShift.size && !shiftOf(n) && !isTech(n) && !/superv|inspect/.test(dept(n)) && !isOffice(n) ? ` · <span style="${T.amber}">${pick('not on the schedule — confirm', 'no está en el horario — confirmar')}</span>` : ''
+    const ehMin = eh ? personMinFor(n, eh.all.people) : null
     // Navy strip, white name, the count on a sand chip (Mia's navy spec, 2026-12-11). A same-day count sits on a red chip.
     const chip = (bg: string, fg: string, x: string) => `<span style="display:inline-block;padding:1px 7px;border-radius:9px;background:${bg};color:${fg};font-size:11px;font-weight:700">${x}</span>`
-    return `<tr><td colspan="4" style="padding:10px 0 2px"><table width="100%" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0A175F" style="background:#0A175F;border-radius:6px;padding:7px 10px;font-size:13.5px;color:#fff"><b>${esc(n)}</b> ${chip('#F3EADB', '#142143', `${list.length} ${list.length === 1 ? t('clean') : t('cleans')}`)}${hot ? ' ' + chip('#FEE4E2', '#B42318', `${hot} ${pick('same-day', 'mismo día')}`) : ''}${doneN || sched ? `<span style="font-size:12px;color:#C9CFE6">${doneN ? ` · ${doneN} ${t('done')}` : ''}${sched.replace(/<span style="[^"]*">/, '<span style="color:#FEC84B;font-weight:700">')}</span>` : ''}</td></tr></table></td></tr>`
+    return `<tr><td colspan="4" style="padding:10px 0 2px"><table width="100%" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0A175F" style="background:#0A175F;border-radius:6px;padding:7px 10px;font-size:13.5px;color:#fff"><b>${esc(n)}</b> ${chip('#F3EADB', '#142143', `${list.length} ${list.length === 1 ? t('clean') : t('cleans')}`)}${hot ? ' ' + chip('#FEE4E2', '#B42318', `${hot} ${pick('same-day', 'mismo día')}`) : ''}${ehMin != null ? ' ' + chip('#F3EADB', '#142143', `${hm(ehMin)} ${pick('expected', 'esperadas')}`) : ''}${doneN || sched ? `<span style="font-size:12px;color:#C9CFE6">${doneN ? ` · ${doneN} ${t('done')}` : ''}${sched.replace(/<span style="[^"]*">/, '<span style="color:#FEC84B;font-weight:700">')}</span>` : ''}</td></tr></table></td></tr>`
   }
   const unassignedRows = toAssign.length
-    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${toAssign.length} — ${pick('nobody’s list; assign before 7:45 AM', 'sin dueño; asignar antes de las 7:45 AM')}</span></td></tr>` + toAssign.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
+    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${toAssign.length} — ${pick('nobody’s list; assign before 7:45 AM', 'sin dueño; asignar antes de las 7:45 AM')}${eh ? ` · ${pick('about', 'aprox.')} ${hm(unassignedMinFor(toAssign.map(c => str(c.lid)), eh.all.unitMin, eh.all.allow))}` : ''}</span></td></tr>` + toAssign.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
     : ''
   // A clean on a unit whose guest stays past today is its own group, so the headline and this table agree (review 2026-12-11).
   const confirmRows = toConfirm.length
@@ -329,8 +345,9 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
     : ''
   const personRows = personOrder.map(n => personHead(n, cleansByPerson[n]) + cleansByPerson[n].slice().sort(runOrder).map((c, i) => cleanRow(c, i + 1, n)).join('')).join('')
   const th = (x: string, right = false) => `<th style="padding:4px 6px 4px 0;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6D7480;text-align:${right ? 'right' : 'left'}">${x}</th>`
+  const ehTotal = eh && (eh.totals.expectedMin > 0 || eh.totals.noTime > 0) ? `<p style="margin:4px 0 6px;font-size:12.5px;color:#0A175F"><b>${pick('Total hours allocated', 'Horas asignadas')}: ${hm(eh.totals.expectedMin)}</b>${eh.totals.noTime ? ` + ${eh.totals.noTime} ${eh.totals.noTime === 1 ? pick('clean with no time', 'limpieza sin tiempo') : pick('cleans with no time', 'limpiezas sin tiempo')}` : ''} · ${eh.totals.people === 0 ? pick('nobody assigned yet', 'nadie asignado aún') : `${eh.totals.people} ${eh.totals.people === 1 ? pick('housekeeper', 'persona de limpieza') : pick('housekeepers', 'personas de limpieza')}`}</p>` : ''
   const cleansTable = cleans.length
-    ? `<table width="100%" cellspacing="0" cellpadding="0"><tr>${th('#')}${th(pick('Unit', 'Unidad'))}${th(pick('Guest lands', 'Llega'))}${th(pick('Status', 'Estado'), true)}</tr>${unassignedRows}${confirmRows}${personRows}</table>`
+    ? ehTotal + `<table width="100%" cellspacing="0" cellpadding="0"><tr>${th('#')}${th(pick('Unit', 'Unidad'))}${th(pick('Guest lands', 'Llega'))}${th(pick('Status', 'Estado'), true)}</tr>${unassignedRows}${confirmRows}${personRows}</table>`
     : `<p style="margin:6px 0 0;font-size:13px;color:#6D7480">${t('Nothing on the board today.')}</p>`
 
   // ---- ARRIVALS — every one, tagged ---------------------------------------------------------------
@@ -408,12 +425,15 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // issues (lib/glitch-market), today's-only inspection count in the headline, the 4 PM line to Karla (in the clock, which this layout leaves to the board), and the
   // yesterday recap. The agents' field_run_inputs are not shown in this layout.
   void steps; void arrivalsTable; void walkIns
+  const prioPart = { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) }
+  const cleansPart = { html: block(pick('Departure cleans — by cleaner, same-day turns first', 'Limpiezas de salida — por persona, primero los del mismo día'), cleansTable, A, cleans.length) }
   const parts = [
     { html: masthead(A, pick('Field Run', 'Ruta del día') + ' — ' + market, pick('Field coordinator', 'Coordinador de campo'), day(today)) },
     { html: headline(A, head, links) },
     { html: recapHtml, optional: true },
-    { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) },
-    { html: block(pick('Departure cleans — by cleaner, same-day turns first', 'Limpiezas de salida — por persona, primero los del mismo día'), cleansTable, A, cleans.length) },
+    // CLEANS FIRST (Jon 12-30, card "Yes, cleans first"): with expected hours on, the cleans and the total hours line open
+    // the body, above Top priorities. Switch off = today's order, unchanged.
+    ...(ehOn ? [cleansPart, prioPart] : [prioPart, cleansPart]),
     { html: inspLines.length ? section(pick('Check or inspect — today', 'Revisar o inspeccionar — hoy'), inspLines, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: inspAhead.length ? section(pick('Upcoming inspections — not today', 'Próximas inspecciones — no son hoy'), inspAhead, { cap: 6, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : '', optional: true },
     { html: otherBlocks.length ? block(pick('Supervisor tasks', 'Tareas de supervisión'), otherBlocks.join(''), A) : '', optional: true },
