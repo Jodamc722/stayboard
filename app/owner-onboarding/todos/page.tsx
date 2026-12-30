@@ -2,21 +2,27 @@
 // ONBOARDING TO-DOS (Jon, 2026-12-16: "its own separate page where I can see all owner onboarding, what needs to be done,
 // when it needs to be followed up, and where I can add details and you'll fill in details with AI to organize my thoughts
 // into concrete words, not just transcript … internal admin side, not owner facing").
-//   · One card per owner in onboarding, most urgent first: live date, progress, the next step and who holds it, when the
-//     next follow-up goes, what is still missing, the open to-dos and the latest note.
+// ORGANIZED AND STILL (Jon, 2026-12-30: "I don't like that it jumps when I click something done and there's an owner with
+// more stuff. Can you organize it a little bit better?").
+//   · Owners sit in fixed groups by live date (ownerGroup). Nothing about a tick changes the order. What you tick stays
+//     where it is, crossed out, until Refresh, so a slip can be undone.
+//   · One card per owner: the next step, what we wait on the owner for, our to-dos, then our set-up steps, folded.
+//   · Our set-up (business model, owner portal, channels…) is the onboarding board's own steps, so both pages agree. It is
+//     internal: the owner's page shows only its own big steps.
 //   · Add details: type or dictate rough notes; AI turns them into a clean note and to-dos (/api/owner-notes/organize);
 //     nothing is saved until Save. The person's own words are kept with the note.
-// Reads /api/owner-onboarding (the list with next steps, lib/owner-onboard-next) and /api/owner-notes. Never owner facing.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+// Reads /api/owner-onboarding (the list with next steps, lib/owner-onboard-next), /api/owner-notes and /api/owner-onboarding/board. Never owner facing.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Shell } from '@/components/Shell'
-import { Plus, RefreshCw, X, Square, CheckSquare, Sparkles, Loader2, ExternalLink, ChevronDown, Search } from 'lucide-react'
+import { Plus, RefreshCw, X, Square, CheckSquare, Sparkles, Loader2, ExternalLink, ChevronDown, Search, AlertTriangle, Check } from 'lucide-react'
 import { readRow, pendingOf, isComplete, shortDate, type Read, type NextRow } from '@/lib/owner-onboard-next'
+import { B_STEPS, OWNER_GROUPS, ownerGroup, sortOwners, sortTodos, progress, type BRow, type BState, type BStepKey, type OwnerGroup } from '@/lib/onboard-board-rules'
 
 type Note = { id: string; owner_name: string; oo_code: string | null; property: string | null; kind: string; title: string | null; body: string; raw: string | null; happened_on: string | null; source: string; created_at: string }
 type Todo = { id: string; owner_name: string; oo_code: string | null; property: string | null; note_id: string | null; title: string; detail: string | null; status: 'open' | 'done'; priority: 'high' | 'normal'; due_date: string | null; assignee: string | null; created_at: string; done_at: string | null }
 type Draft = { ownerCode: string | null; ownerName: string; property: string; kind: string; title: string; note: string; todos: { keep: boolean; title: string; due_date: string | null; assignee: string | null; priority: 'high' | 'normal' }[] }
-type Filter = 'attention' | 'all' | 'owner' | 'live'
-type Card = { key: string; name: string; home: string; read: Read | null; todos: Todo[]; notes: Note[]; urgency: number }
+type Filter = 'all' | 'todos' | 'due' | 'owner'
+type Card = { key: string; name: string; home: string; read: Read | null; todos: Todo[]; notes: Note[]; live: string; group: OwnerGroup; homes: BRow[] }
 
 const KIND_LABEL: Record<string, string> = { call: 'Call', meeting: 'Meeting', email: 'Email', text: 'Text', note: 'Note' }
 const inp = 'w-full rounded-lg border border-line bg-white px-2.5 py-2 text-[16px] sm:text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-brand-200'
@@ -42,7 +48,11 @@ export default function OnboardingTodosPage() {
   const [notes, setNotes] = useState<Note[]>([])
   const [todos, setTodos] = useState<Todo[]>([])
   const [err, setErr] = useState('')
-  const [filter, setFilter] = useState<Filter>('attention')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [rows, setRows] = useState<BRow[]>([])
+  const [setupErr, setSetupErr] = useState(false)
+  // Ticked since the page loaded: these keep their place, crossed out.
+  const [kept, setKept] = useState<Set<string>>(new Set())
   const [q, setQ] = useState('')
   const [capture, setCapture] = useState<{ owner: string } | null>(null)
   const today = todayET()
@@ -50,8 +60,9 @@ export default function OnboardingTodosPage() {
   const load = useCallback(async () => {
     setErr('')
     try {
-      const [a, b] = await Promise.all([api('/api/owner-onboarding', 'GET'), api('/api/owner-notes', 'GET')])
-      setLinks(a.links || []); setNotes(b.notes || []); setTodos(b.todos || [])
+      // The set-up steps come from another read; the to-dos still show if that one fails.
+      const [a, b, c] = await Promise.all([api('/api/owner-onboarding', 'GET'), api('/api/owner-notes', 'GET'), api('/api/owner-onboarding/board', 'GET').catch(() => null)])
+      setLinks(a.links || []); setNotes(b.notes || []); setTodos(b.todos || []); setKept(new Set()); setSetupErr(!c); if (c) setRows(c.rows || [])
     } catch (e: any) { setErr(e.message); setLinks(l => l || []) }
   }, [])
   useEffect(() => { load() }, [load])
@@ -64,41 +75,51 @@ export default function OnboardingTodosPage() {
     for (const l of links || []) {
       if (l.archived) continue
       const read = readRow(l as NextRow, today, now)
-      byKey.set(l.code, { key: l.code, name: l.ownerName || 'Owner', home: [l.property, l.unitLabel].filter(Boolean).join(' · '), read, todos: [], notes: [], urgency: 0 })
+      const live = String(l.liveSince || l.liveDate || '').slice(0, 10)
+      byKey.set(l.code, { key: l.code, name: l.ownerName || 'Owner', home: [l.property, l.unitLabel].filter(Boolean).join(' · '), read, todos: [], notes: [], live,
+        group: ownerGroup({ inOnboarding: true, live: read.status.key === 'live', liveDate: String(l.liveDate || '') }, today), homes: rows.filter(r => r.ref === l.ref) })
     }
     const keyOf = (x: { oo_code: string | null; owner_name: string }) => (x.oo_code && byKey.has(x.oo_code) ? x.oo_code : (owners.find(o => o.name.toLowerCase() === x.owner_name.trim().toLowerCase())?.code || 'name:' + x.owner_name.trim().toLowerCase()))
-    const get = (x: { oo_code: string | null; owner_name: string; property: string | null }) => { const k = keyOf(x); if (!byKey.has(k)) byKey.set(k, { key: k, name: x.owner_name, home: x.property || '', read: null, todos: [], notes: [], urgency: 0 }); return byKey.get(k)! }
-    for (const t of todos) if (t.status === 'open') get(t).todos.push(t)
+    const get = (x: { oo_code: string | null; owner_name: string; property: string | null }) => { const k = keyOf(x); if (!byKey.has(k)) byKey.set(k, { key: k, name: x.owner_name, home: x.property || '', read: null, todos: [], notes: [], live: '', group: 'other', homes: [] }); return byKey.get(k)! }
+    for (const t of todos) if (t.status === 'open' || kept.has(t.id)) get(t).todos.push(t)
     for (const n of notes) get(n).notes.push(n)
-    const out = Array.from(byKey.values())
-    for (const c of out) {
-      c.todos.sort((a, b) => (a.priority !== b.priority ? (a.priority === 'high' ? -1 : 1) : String(a.due_date || '9999').localeCompare(String(b.due_date || '9999'))))
-      const late = c.todos.filter(t => t.due_date && t.due_date < today).length
-      const soon = c.todos.filter(t => t.due_date && t.due_date >= today && dayDiff(today, t.due_date) <= 3).length
-      const st = c.read?.status.key
-      c.urgency = late * 100 + (st === 'late' ? 50 + Math.min(40, c.read?.status.daysLate || 0) : 0) + soon * 10 + (c.read?.next.who === 'us' ? 5 : 0) + c.todos.length
-    }
-    const live = (c: Card) => String(c.read?.row.liveDate || '9999')
-    return out.sort((a, b) => b.urgency - a.urgency || live(a).localeCompare(live(b)) || a.name.localeCompare(b.name))
-  }, [links, notes, todos, owners, today])
+    for (const c of Array.from(byKey.values())) c.todos = sortTodos(c.todos)
+    return sortOwners(Array.from(byKey.values()))
+  }, [links, notes, todos, owners, today, rows, kept])
 
+  // Ticked to-dos count here too, so a tick never drops a card out of the filter you are in.
   const shown = cards.filter(c => {
     if (c.read && isComplete(c.read) && !c.todos.length) return false
     if (q.trim() && !(c.name + ' ' + c.home).toLowerCase().includes(q.trim().toLowerCase())) return false
-    if (filter === 'all') return true
+    if (filter === 'all') return !!c.read || c.todos.length > 0
     if (filter === 'owner') return c.read?.next.who === 'owner'
-    if (filter === 'live') return c.read?.status.key === 'live'
-    return c.todos.length > 0 || c.read?.status.key === 'late' || c.read?.next.who === 'us'
+    if (filter === 'due') return c.todos.some(t => !!t.due_date && t.due_date <= today)
+    return c.todos.length > 0
   })
+  const groups = OWNER_GROUPS.map(g => ({ ...g, cards: shown.filter(c => c.group === g.key) })).filter(g => g.cards.length)
   const openTodos = todos.filter(t => t.status === 'open')
   const lateTodos = openTodos.filter(t => t.due_date && t.due_date < today).length
   const dueToday = openTodos.filter(t => t.due_date === today).length
 
   const tick = async (t: Todo) => {
     const next = t.status === 'done' ? 'open' : 'done'
+    setKept(k => new Set(k).add(t.id))
     setTodos(l => l.map(x => (x.id === t.id ? { ...x, status: next } : x)))
     try { const j = await api('/api/owner-notes', 'PATCH', { type: 'todo', id: t.id, status: next }); setTodos(l => l.map(x => (x.id === t.id ? j.todo : x))) }
     catch (e: any) { setErr(e.message); setTodos(l => l.map(x => (x.id === t.id ? t : x))) }
+  }
+  // One set-up step, ticked or put back to what Lighthouse reads. Shown at once; the server's answer follows.
+  const seq = useRef(0)
+  const markStep = async (home: BRow, step: BStepKey, done: boolean) => {
+    const mine = ++seq.current
+    const was = home.cells[step]
+    const show = (c: BRow['cells'][BStepKey]) => setRows(rs => rs.map(r => (r.key === home.key ? { ...r, cells: { ...r.cells, [step]: c } } : r)))
+    if (done) show({ ...was, state: 'done', mark: { s: 'done', by: '', at: new Date().toISOString() } })
+    try {
+      await api('/api/owner-onboarding/board', 'POST', { row: home.key, step, state: done ? 'done' : null })
+      const j = await api('/api/owner-onboarding/board', 'GET')
+      if (mine === seq.current) setRows(j.rows || [])
+    } catch (e: any) { setErr(e.message); show(was) }
   }
   const addTodo = async (c: Card, title: string, due: string) => {
     const code = c.read ? c.key : null
@@ -106,7 +127,7 @@ export default function OnboardingTodosPage() {
     catch (e: any) { setErr(e.message) }
   }
 
-  const FILTERS: { key: Filter; label: string }[] = [{ key: 'attention', label: 'Needs attention' }, { key: 'owner', label: 'Waiting on owner' }, { key: 'live', label: 'Live, finishing up' }, { key: 'all', label: 'All' }]
+  const FILTERS: { key: Filter; label: string }[] = [{ key: 'all', label: 'All owners' }, { key: 'todos', label: 'With to-dos' }, { key: 'due', label: 'Due or late' }, { key: 'owner', label: 'Waiting on the owner' }]
   return (
     <Shell>
       <div className="max-w-[920px] mx-auto">
@@ -116,6 +137,7 @@ export default function OnboardingTodosPage() {
             <p className="text-[13px] text-muted mt-1.5">{links ? [openTodos.length + ' open', lateTodos ? lateTodos + ' late' : '', dueToday ? dueToday + ' due today' : ''].filter(Boolean).join(' · ') : 'Loading…'} · internal only</p>
           </div>
           <button onClick={() => setCapture({ owner: '' })} className={btnP}><Sparkles size={14} /> Add details</button>
+          <a href="/owner-onboarding/board" className={btn}>Board</a>
           <a href="/owner-onboarding" className={btn}>All onboardings</a>
           <button onClick={() => { setLinks(null); load() }} aria-label="Reload" title="Reload" className={btn + ' px-2'}><RefreshCw size={14} /></button>
         </header>
@@ -125,62 +147,67 @@ export default function OnboardingTodosPage() {
         {capture ? <Capture owners={owners} owner={capture.owner} onClose={() => setCapture(null)} onErr={setErr}
           onSaved={(n, ts) => { setNotes(l => [n, ...l]); setTodos(l => [...ts, ...l]); setCapture(null) }} /> : null}
 
-        <div className="flex flex-wrap items-center gap-1.5 mb-3">
+        {setupErr ? <p className="mb-3 text-[12.5px] text-amber-800">The set-up steps could not be read just now. The to-dos below are up to date.</p> : null}
+
+        <div className="flex flex-wrap items-center gap-1.5 mb-4">
           {FILTERS.map(f => <button key={f.key} onClick={() => setFilter(f.key)} aria-pressed={filter === f.key} className={'rounded-full border px-3 py-1 text-[12.5px] ' + (filter === f.key ? 'bg-ink text-white border-ink font-semibold' : 'bg-white text-ink border-line')}>{f.label}</button>)}
           <label className="ml-auto flex items-center gap-2 rounded-lg border border-line bg-white px-2.5 py-1.5 w-full sm:w-56"><Search size={13} className="text-muted" /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Find an owner" className="w-full bg-transparent text-[16px] sm:text-[13px] outline-none" /></label>
         </div>
 
         {!links ? <p className="py-12 text-center text-muted"><Loader2 size={16} className="inline animate-spin" /></p>
-          : !shown.length ? <p className="rounded-2xl border border-line bg-white px-4 py-8 text-center text-[13px] text-muted">{filter === 'attention' ? 'Nothing needs attention right now.' : 'No owners here.'}</p>
-          : <div className="space-y-3">{shown.map(c => <OwnerCard key={c.key} c={c} today={today} onTick={tick} onAdd={(t, d) => addTodo(c, t, d)} onDetails={() => { setCapture({ owner: c.read ? c.key : c.name }); try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* fine */ } }} />)}</div>}
+          : !shown.length ? <p className="rounded-2xl border border-line bg-white px-4 py-8 text-center text-[13px] text-muted">No owners here.</p>
+          : <div className="space-y-7">{groups.map(g => <section key={g.key}>
+            <h2 className={'mb-2 text-[13px] font-semibold ' + (g.key === 'late' ? 'text-rose-700' : 'text-ink')}>{g.title} <span className="font-normal text-muted">{g.cards.length}</span></h2>
+            <div className="space-y-3">{g.cards.map(c => <OwnerCard key={c.key} c={c} today={today} onStep={markStep} onTick={tick} onAdd={(t, d) => addTodo(c, t, d)} onDetails={() => { setCapture({ owner: c.read ? c.key : c.name }); try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* fine */ } }} />)}</div>
+          </section>)}</div>}
       </div>
     </Shell>
   )
 }
 
-function OwnerCard({ c, today, onTick, onAdd, onDetails }: { c: Card; today: string; onTick: (t: Todo) => void; onAdd: (title: string, due: string) => void; onDetails: () => void }) {
+// What only the owner can give us, from pendingOf's labels, in the words the card uses.
+const FROM_OWNER: Record<string, string> = { Agreement: 'signed agreement', 'Signed in to the portal': 'portal sign-in', 'Home details': 'home details', 'Inventory (supplies check)': 'supplies check', 'W-9': 'W-9', 'ACH (bank details)': 'bank details' }
+
+function OwnerCard({ c, today, onTick, onStep, onAdd, onDetails }: { c: Card; today: string; onTick: (t: Todo) => void; onStep: (home: BRow, step: BStepKey, done: boolean) => void; onAdd: (title: string, due: string) => void; onDetails: () => void }) {
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
   const [due, setDue] = useState('')
   const [showNotes, setShowNotes] = useState(false)
   const r = c.read
   const p = r ? pendingOf(r.row, Date.now()) : null
+  const owed = (p?.open || []).map(o => FROM_OWNER[o.label]).filter(Boolean)
   const live = r?.row.liveSince ? { text: 'Live since ' + shortDate(r.row.liveSince), tone: 'text-emerald-700' }
-    : r?.row.liveDate ? (() => { const d = dayDiff(today, r.row.liveDate!); return { text: 'Live ' + shortDate(r.row.liveDate!) + (d < 0 ? ' · ' + -d + ' days late' : d === 0 ? ' · today' : ' · in ' + d + ' days'), tone: d < 0 ? 'text-red-700 font-semibold' : d <= 7 ? 'text-amber-800' : 'text-muted' } })()
+    : r?.status.key === 'live' ? { text: 'Live' + (r.row.liveDate ? ' since ' + shortDate(r.row.liveDate) : ''), tone: 'text-emerald-700' }
+    : r?.row.liveDate ? (() => { const d = dayDiff(today, r.row.liveDate!); return { text: 'Live date ' + shortDate(r.row.liveDate!) + (d < 0 ? ', ' + -d + (d === -1 ? ' day' : ' days') + ' ago' : d === 0 ? ', today' : ', in ' + d + (d === 1 ? ' day' : ' days')), tone: d < 0 ? 'text-rose-700 font-semibold' : d <= 7 ? 'text-amber-800 font-semibold' : 'text-muted' } })()
     : r ? { text: 'No live date', tone: 'text-muted' } : null
   const last = c.notes[0]
   return (
-    <section className="rounded-2xl border border-line bg-white p-4">
+    <section aria-label={c.name} className="rounded-2xl border border-line bg-white p-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="text-[16px] font-semibold text-ink">{c.name}</h2>
+        <h3 className="text-[16px] font-semibold text-ink">{c.name}</h3>
         {c.home ? <span className="text-[12.5px] text-muted">{c.home}</span> : null}
-        {live ? <span className={'ml-auto text-[12.5px] ' + live.tone}>{live.text}</span> : null}
+        {live ? <span className={'sm:ml-auto text-[12.5px] ' + live.tone}>{live.text}</span> : null}
       </div>
       {r ? (
-        <div className="mt-2 space-y-1.5">
-          <div className="flex items-center gap-2" title={r.progress.tip}>
-            <span className="inline-block h-1.5 w-24 overflow-hidden rounded-full bg-line"><i className="block h-full bg-emerald-600" style={{ width: Math.round(100 * r.progress.done / r.progress.total) + '%' }} /></span>
-            <span className="text-[11.5px] text-muted">{r.progress.label} steps</span>
-          </div>
-          <p className="text-[13.5px]"><span className={'mr-1.5 rounded px-1.5 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide ' + (r.next.who === 'us' ? 'bg-ink text-white' : r.next.who === 'owner' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-600')}>{r.next.who === 'us' ? 'Us' : r.next.who === 'owner' ? 'Owner' : 'Next'}</span>{r.next.text}</p>
-          {p?.reminder ? <p className="text-[12.5px] text-muted">Follow-up: {p.reminder}</p> : null}
-          {p && p.open.length ? <p className="text-[12.5px] text-muted">Still missing: {p.open.map(o => o.label).join(', ')}</p> : null}
+        <div className="mt-1.5 space-y-1 text-[13px]">
+          {r.next.who === 'us' || (r.next.who === 'owner' && !owed.length) ? <p className="text-ink"><b>Next, {r.next.who === 'us' ? 'with us' : 'with the owner'}:</b> {r.next.text}</p> : null}
+          {owed.length ? <p className="text-muted"><b className="text-ink">Waiting on the owner for:</b> {owed.join(', ')}{p?.reminder ? '. ' + p.reminder : ''}</p> : null}
         </div>
-      ) : <p className="mt-1 text-[12px] text-muted">Not in onboarding</p>}
+      ) : null}
 
-      <ul className="mt-3 space-y-1">
+      {c.todos.length ? <ul aria-label="To-dos" className="mt-2">
         {c.todos.map(t => {
-          const late = !!t.due_date && t.due_date < today
+          const done = t.status === 'done', late = !done && !!t.due_date && t.due_date < today
           return (
-            <li key={t.id} className="flex items-start gap-2">
-              <button onClick={() => onTick(t)} aria-label="Mark done" className="mt-0.5 shrink-0 text-muted hover:text-ink">{t.status === 'done' ? <CheckSquare size={17} className="text-emerald-600" /> : <Square size={17} />}</button>
-              <span className="min-w-0 flex-1 text-[13.5px] text-ink">{t.title}{t.assignee ? <span className="text-muted"> · {t.assignee}</span> : null}</span>
-              {t.due_date ? <span className={'shrink-0 text-[12px] ' + (late ? 'font-semibold text-red-700' : t.due_date === today ? 'font-semibold text-amber-800' : 'text-muted')}>{dueWords(t.due_date, today)}</span> : null}
-              {t.priority === 'high' && !late ? <span className="shrink-0 rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-900">high</span> : null}
+            <li key={t.id} className="flex items-start gap-1">
+              <button onClick={() => onTick(t)} aria-label={(done ? 'Reopen: ' : 'Mark done: ') + t.title} className="-ml-2 flex h-9 w-9 shrink-0 items-center justify-center text-ink">{done ? <CheckSquare size={17} className="text-emerald-700" /> : <Square size={17} />}</button>
+              <span className={'min-w-0 flex-1 py-2 text-[13.5px] ' + (done ? 'text-muted line-through' : 'text-ink')}>{t.title}{t.assignee ? <span className="text-muted"> · {t.assignee}</span> : null}</span>
+              {t.priority === 'high' && !done ? <span className="mt-2 shrink-0 rounded bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-900">High</span> : null}
+              {t.due_date ? <span className={'mt-2 shrink-0 text-[12px] ' + (late ? 'font-semibold text-rose-700' : !done && t.due_date === today ? 'font-semibold text-amber-800' : 'text-muted')}>{dueWords(t.due_date, today)}</span> : null}
             </li>
           )
         })}
-      </ul>
+      </ul> : null}
       {adding ? (
         <form onSubmit={e => { e.preventDefault(); if (title.trim()) { onAdd(title.trim(), due); setTitle(''); setDue(''); setAdding(false) } }} className="mt-2 flex flex-wrap gap-2">
           <input autoFocus value={title} onChange={e => setTitle(e.target.value)} placeholder="What needs doing" className={inp + ' flex-1 min-w-[12rem]'} />
@@ -189,9 +216,11 @@ function OwnerCard({ c, today, onTick, onAdd, onDetails }: { c: Card; today: str
         </form>
       ) : null}
 
+      {c.homes.length ? <Setup homes={c.homes} onStep={onStep} /> : null}
+
       {last ? (
         <div className="mt-3 border-t border-line pt-2">
-          <button onClick={() => setShowNotes(s => !s)} className="flex w-full items-center gap-2 text-left text-[12.5px] text-muted">
+          <button onClick={() => setShowNotes(s => !s)} aria-expanded={showNotes} className="flex w-full items-center gap-2 text-left text-[12.5px] text-muted">
             <span className="min-w-0 flex-1 truncate"><span className="font-semibold text-ink">{last.title || KIND_LABEL[last.kind] || 'Note'}</span> · {shortDate((last.happened_on || last.created_at).slice(0, 10))}{c.notes.length > 1 ? ' · ' + c.notes.length + ' notes' : ''}</span>
             <ChevronDown size={14} className={showNotes ? 'rotate-180' : ''} />
           </button>
@@ -210,6 +239,41 @@ function OwnerCard({ c, today, onTick, onAdd, onDetails }: { c: Card; today: str
         {r ? <a href={'/owner-onboarding/' + c.key} className={btn + ' ml-auto'}><ExternalLink size={13} /> Open</a> : null}
       </div>
     </section>
+  )
+}
+
+const STEP_TONE: Record<BState, string> = { done: 'text-emerald-700', doing: 'text-amber-700', issue: 'text-rose-700', todo: 'text-ink', na: 'text-muted' }
+/** Our own set-up steps for one owner, folded to one line. Steps keep the board's order whether or not they are done. */
+function Setup({ homes, onStep }: { homes: BRow[]; onStep: (home: BRow, step: BStepKey, done: boolean) => void }) {
+  const [open, setOpen] = useState(false)
+  const [at, setAt] = useState(homes[0].key)
+  const home = homes.find(h => h.key === at) || homes[0]
+  const sum = homes.map(progress).reduce((a, p) => ({ done: a.done + p.done, total: a.total + p.total }), { done: 0, total: 0 })
+  const left = B_STEPS.filter(s => homes.some(h => !['done', 'na'].includes(h.cells[s.key].state)))
+  const steps = B_STEPS.filter(s => home.cells[s.key].state !== 'na')
+  return (
+    <div className="mt-3 border-t border-line pt-2">
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex min-h-[32px] w-full items-center gap-2 text-left text-[12.5px] text-muted">
+        <span className="min-w-0 flex-1"><b className="text-ink">Our set-up, {sum.done} of {sum.total} done</b>{!open && left.length ? '. Left: ' + left.slice(0, 4).map(s => s.label).join(', ') + (left.length > 4 ? ' and ' + (left.length - 4) + ' more' : '') : ''}</span>
+        <ChevronDown size={14} className={'shrink-0 ' + (open ? 'rotate-180' : '')} />
+      </button>
+      {open ? <div className="mt-1">
+        {homes.length > 1 ? <div role="group" aria-label="Home" className="mb-1 flex flex-wrap gap-1.5">{homes.map(h => { const p = progress(h); return <button key={h.key} type="button" aria-pressed={h.key === home.key} onClick={() => setAt(h.key)} className={'min-h-[32px] rounded-full border px-3 text-[12px] ' + (h.key === home.key ? 'border-ink bg-ink font-semibold text-white' : 'border-line bg-white text-ink')}>{h.name} · {p.done} of {p.total}</button> })}</div> : null}
+        <ul className="grid gap-x-6 sm:grid-cols-2">{steps.map(s => {
+          const c = home.cells[s.key], done = c.state === 'done', own = c.mark?.s === 'done'
+          const box = 'flex h-9 w-9 shrink-0 items-center justify-center -ml-2 '
+          return (
+            <li key={s.key} className="flex items-start gap-1">
+              {done && !own ? <span className={box + 'text-emerald-700'} title="Lighthouse reads this one itself"><Check size={16} aria-label="Done" /></span>
+                : <button type="button" onClick={() => onStep(home, s.key, !done)} aria-label={(done ? 'Undo: ' : 'Mark done: ') + s.label} className={box + 'text-ink'}>{done ? <CheckSquare size={17} className="text-emerald-700" /> : <Square size={17} />}</button>}
+              <span className="min-w-0 flex-1 py-2 text-[13px]"><span className={done ? 'text-muted' : 'font-semibold ' + STEP_TONE[c.state]}>{c.state === 'issue' ? <AlertTriangle size={12} className="mr-1 inline" aria-label="Problem" /> : null}{s.label}</span>
+                <span className="block text-[12px] text-muted">{own ? 'Marked done by hand.' : done ? c.detail : c.mark?.note || c.detail}</span></span>
+            </li>
+          )
+        })}</ul>
+        <p className="mt-1 text-[12px] text-muted">Only our team sees these. The owner sees their own steps.</p>
+      </div> : null}
+    </div>
   )
 }
 

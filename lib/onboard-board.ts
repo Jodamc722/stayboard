@@ -13,6 +13,7 @@ import { unitsOf, bareUnit, trackOf, type OORecord } from './owner-onboard'
 import { unitListing } from './owner-onboard-listings'
 import { priceLabsMarks, setPriceLabsMark } from './pricelabs-setup'
 import { approvalText, approvalBlocks } from './channel-health'
+import { portalList, currentOwners, stepsFor, type GPOwner, type GPListing } from './guesty-portal-weekly-rules'
 import { readLive, isGone } from './channel-live'
 import { readSteps, withMark, homeName, forBrowser, sortRows, common, isMark, isStep, B_STEPS, type BRow, type BTask, type BMark, type BChannel, type BState, type BStepKey, type BFacts } from './onboard-board-rules'
 
@@ -50,6 +51,9 @@ async function homeOf(key: string): Promise<Home | null> {
   return (await openRecords()).flatMap(homesOf).find(h => handle(h.rec.code, h.unit) === key) || null
 }
 
+/** The owner's own handle, so the to-dos page can match its cards to these rows without a code in the answer. */
+export const ownerRef = (code: string) => handle(code, 'owner')
+
 type Row = BRow & { code: string }
 export async function readBoard(withTasks: boolean): Promise<{ rows: BRow[]; tasks: BTask[] | null; syncedAt: string }> {
   const [b, t] = await Promise.all([boardRows(), withTasks ? supabaseAdmin().from('owner_todos').select('id,owner_name,oo_code,property,title,status,due_date,assignee').is('deleted_at', null).eq('status', 'open').order('created_at', { ascending: false }).limit(1000) : null]) // deliberate cap: open tasks only, about 25 today
@@ -77,11 +81,12 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
   const homes = (await openRecords()).flatMap(homesOf)
   const ids = Array.from(new Set(homes.map(h => h.listingId).filter(Boolean)))
   const some = ids.length ? ids : ['none']
-  const [ls, slim, bz, pl, pacer, mk, live] = await Promise.all([
-    db.from('guesty_listings').select('id,nickname,building,bedrooms,address_city,last_optimized,pictures,synced_at,active:raw->>active,owners:raw->owners,prices:raw->prices,taxes:raw->taxes,uat:raw->>useAccountTaxes,acct:raw->accountTaxes,integrations:raw->integrations').in('id', some),
-    db.from('guesty_listings').select('id,building,bedrooms,address_city,listed:raw->>isListed,uat:raw->>useAccountTaxes,fee:raw->prices->>cleaningFee').limit(1000), // deliberate cap: about 340 listings in all, and it only feeds the same-building comparison
+  const [ls, slim, bz, pl, pacer, mk, live, gOwners] = await Promise.all([
+    db.from('guesty_listings').select('id,nickname,building,bedrooms,address_city,last_optimized,pictures,synced_at,active:raw->>active,owners:raw->owners,prices:raw->prices,taxes:raw->taxes,model:raw->businessModel,uat:raw->>useAccountTaxes,acct:raw->accountTaxes,integrations:raw->integrations').in('id', some),
+    db.from('guesty_listings').select('id,nickname,active:raw->>active,building,bedrooms,address_city,listed:raw->>isListed,uat:raw->>useAccountTaxes,fee:raw->prices->>cleaningFee').limit(1000), // deliberate cap: about 340 listings in all, and it only feeds the same-building comparison
     db.from('breezeway_properties').select('reference_property_id').in('reference_property_id', some),
     priceLabsMarks(), getSettingFresh<any>('pacer_new_units', null), marks(), readLive(),
+    db.from('guesty_owners').select('id,full_name,email,listing_ids,synced_at,active:raw->>active').limit(1000), // deliberate cap: about 60 owners
   ])
   if (ls.error) throw new Error(ls.error.message)
   const L = new Map(((ls.data || []) as any[]).map(l => [String(l.id), l]))
@@ -95,6 +100,17 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
     const others = all.filter(x => x.address_city === c && !ids.includes(String(x.id)))
     const rates = own.filter(x => x.address_city === c).map(x => taxSum(x.taxes)).filter((x): x is number => x !== null)
     cityTax.set(c, rates.length * 2 > others.length ? common(rates) : null)
+  }
+  if (gOwners.error) throw new Error(gOwners.error.message)
+  // Portal access is judged by the same rules as Friday's "add to the Guesty portal" email, so the two agree.
+  const owners: GPOwner[] = ((gOwners.data || []) as any[]).map(o => ({ id: String(o.id), name: String(o.full_name || ''), email: String(o.email || ''), active: o.active === 'true', listingIds: (o.listing_ids || []).map(String), syncedAt: String(o.synced_at || '') }))
+  // The listing's own copy can lag the owner list, so an owner on either one counts.
+  const held = new Set(currentOwners(owners).flatMap(o => o.listingIds))
+  const gl: GPListing[] = ((slim.data || []) as any[]).map(x => ({ id: String(x.id), name: String(x.nickname || ''), active: x.active === 'true' }))
+  const portalGap = (h: Home, active: boolean): string | null => {
+    if (!active) return 'The Guesty listing is switched off'
+    const [row] = portalList([{ code: 'x', name: '', home: '', emails: (h.rec.owners || []).map(o => String(o.email || '')).concat(h.rec.custom?.ownerEmail || '').filter(Boolean), listingIds: [h.listingId], createdAt: '', liveDate: '' }], owners, gl, Date.now())
+    return row ? stepsFor(row) : null
   }
   const inBz = new Set(((bz.data || []) as any[]).map(x => String(x.reference_property_id)))
 
@@ -114,11 +130,11 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
       return { ...c, state: st === 'COMPLETED' || (c.key === 'expedia' && e.externalUrl) ? 'live' : st === 'FAILED' || st === 'DISCONNECTED' ? 'failed' : 'pending' }
     }) : []
     const f: BFacts = {
-      agreement: !!r.agreement, w9: t.w9, ach: t.ach, paperworkOnly: !!r.custom?.paperworkOnly,
+      dealFee: r.deal?.fee ?? null, agreement: !!r.agreement, w9: t.w9, ach: t.ach, paperworkOnly: !!r.custom?.paperworkOnly,
       walkDone: r.walk?.doneAt || '', suppliesDone: step('supplies') === 'done', photosStep: step('photos'),
       callAt: r.call?.at || '', callDone: step('call') === 'done', now: Date.now(),
       listing: l ? {
-        ownerLinked: Array.isArray(l.owners) && l.owners.length > 0, photos: Array.isArray(l.pictures) ? l.pictures.length : 0, optimizedAt: l.last_optimized || '',
+        ownerLinked: held.has(h.listingId) || (Array.isArray(l.owners) && l.owners.length > 0), model: String(l.model?.name || '').trim(), portal: portalGap(h, l.active !== 'false'), photos: Array.isArray(l.pictures) ? l.pictures.length : 0, optimizedAt: l.last_optimized || '',
         fee: num(l.prices?.cleaningFee), feeLikeUnits: common(like), city: String(l.address_city || ''), cityTax: cityTax.get(String(l.address_city || '')) ?? null,
         taxOwn: l.uat === 'true' ? null : taxSum(l.taxes), taxAccount: l.uat === 'true' ? taxSum(l.acct) : null, channels,
       } : null,
@@ -131,7 +147,7 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
       if (s.key === 'pricelabs' && m?.s === 'done' && !f.pricelabs) m = undefined
       cells[s.key] = withMark(auto[s.key], m)
     }
-    return [{ key: handle(r.code, h.unit), code: r.code, name: rowName(h, l?.nickname), owner: r.custom?.ownerName || '', listingId: h.listingId, liveDate: r.deal?.liveDate || '', live: step('live') === 'done', units: h.units, cells }]
+    return [{ key: handle(r.code, h.unit), ref: ownerRef(r.code), code: r.code, name: rowName(h, l?.nickname), owner: r.custom?.ownerName || '', listingId: h.listingId, liveDate: r.deal?.liveDate || '', live: step('live') === 'done', units: h.units, cells }]
   })
   return { rows: sortRows(rows), syncedAt: ((ls.data || []) as any[]).map(x => String(x.synced_at || '')).sort().pop() || '' }
 }

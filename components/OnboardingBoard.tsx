@@ -126,8 +126,8 @@ export function OnboardingBoard() {
               <table className="w-full border-collapse text-left">
                 <thead><tr className="border-b border-line text-[11px] font-semibold text-muted">
                   <th scope="col" className="sticky left-0 z-10 bg-white px-3 py-2">Home</th>
-                  {B_STEPS.map(s => <th key={s.key} scope="col" title={s.label} className="px-1 py-2 text-center font-semibold whitespace-nowrap">{s.short}</th>)}
-                  <th scope="col" className="px-3 py-2 text-center">Tasks</th>
+                  {B_STEPS.map(s => <th key={s.key} scope="col" title={s.label} className="px-[3px] py-2 text-center font-semibold whitespace-nowrap">{s.short}</th>)}
+                  <th scope="col" className="px-2 py-2 text-center">Tasks</th>
                 </tr></thead>
                 <tbody>{g.rows.map(r => {
                   const p = progress(r), n = tasksOf.get(r.key)?.length || 0
@@ -138,8 +138,8 @@ export function OnboardingBoard() {
                         <span className="block whitespace-nowrap text-[11.5px] text-muted"><span className={lateRow(r) ? 'font-semibold text-rose-700' : ''}>{when(r)}</span> · {p.done} of {p.total}</span>
                       </button>
                     </th>
-                    {B_STEPS.map(s => <td key={s.key} className="px-1 py-2 text-center"><Pill c={r.cells[s.key]} label={s.label} onClick={() => setOpen({ key: r.key, step: s.key })} /></td>)}
-                    <td className="px-3 py-2 text-center"><button type="button" onClick={() => setOpen({ key: r.key })} className={'text-[12.5px] tabular-nums ' + (n ? 'font-semibold text-ink' : 'text-muted')}>{n || '–'}</button></td>
+                    {B_STEPS.map(s => <td key={s.key} className="px-0.5 py-2 text-center"><Pill c={r.cells[s.key]} label={s.label} onClick={() => setOpen({ key: r.key, step: s.key })} /></td>)}
+                    <td className="px-2 py-2 text-center"><button type="button" onClick={() => setOpen({ key: r.key })} className={'text-[12.5px] tabular-nums ' + (n ? 'font-semibold text-ink' : 'text-muted')}>{n || '–'}</button></td>
                   </tr>
                 })}</tbody>
               </table>
