@@ -7,6 +7,7 @@ import { supabaseAdmin } from '../supabase-admin'
 import { pageRows } from '../db-page'
 import { getSettingFresh } from '../app-settings'
 import { codeKey } from './calendar-link'
+import { cbByCode } from './port-match'
 
 const LIVE = ['confirmed', 'not_confirmed', 'checked_in', 'checked_out']
 const todayET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
@@ -37,10 +38,16 @@ export async function cloudbedsHealth() {
   }
 
   // Guesty Botanica bookings still to come, and how many Cloudbeds holds under the same channel code.
-  const cbCodes = new Set(cb.rows.filter(r => !/cancel/i.test(String(r.status))).map(r => codeKey(r.thirdPartyIdentifier)).filter(k => k.length >= 5))
+  // A code Cloudbeds holds only as canceled is "check the channel" (Guesty no longer syncs Botanica cancellations), not missing.
+  const byCode = cbByCode(cb.rows.map(r => ({ id: String(r.id), status: String(r.status || ''), code: String(r.thirdPartyIdentifier || '') })), k => { const c = codeKey(k); return c.length >= 5 ? c : '' })
   const gyLive = gy.rows.filter(r => !/cancel|declin|expired|inquiry/i.test(String(r.status)) && codeKey(r.confirmation_code).length >= 5)
-  const missing = gyLive.filter(r => !cbCodes.has(codeKey(r.confirmation_code)))
-  const match = { guestyBookings: gyLive.length, inCloudbeds: gyLive.length - missing.length, pct: gyLive.length ? Math.round(100 * (gyLive.length - missing.length) / gyLive.length) : null, missing: missing.slice(0, 30).map(r => ({ code: r.confirmation_code, from: String(r.check_in).slice(0, 10), to: String(r.check_out).slice(0, 10) })) }
+  const notLive = gyLive.filter(r => !byCode.live[codeKey(r.confirmation_code)])
+  const checkChannel = notLive.filter(r => byCode.canceled[codeKey(r.confirmation_code)])
+  const missing = notLive.filter(r => !byCode.canceled[codeKey(r.confirmation_code)])
+  const row = (r: any) => ({ code: r.confirmation_code, from: String(r.check_in).slice(0, 10), to: String(r.check_out).slice(0, 10) })
+  const counted = gyLive.length - checkChannel.length
+  const match = { guestyBookings: gyLive.length, inCloudbeds: counted - missing.length, pct: counted ? Math.round(100 * (counted - missing.length) / counted) : null, missing: missing.slice(0, 30).map(row),
+    checkChannel: checkChannel.slice(0, 30).map(r => ({ ...row(r), cloudbedsId: byCode.canceled[codeKey(r.confirmation_code)], label: 'check the channel' })) }
 
   // Active stays with no room revenue yet (the totals feed fills these).
   const active = cb.rows.filter(r => LIVE.includes(String(r.status)))
@@ -54,6 +61,6 @@ export async function cloudbedsHealth() {
     port, match, revenue,
     calendarAudit: audit ? { at: audit.at, nightsByKind: audit.counts, healthy: audit.ok } : null,
     partial: gy.truncated || cb.truncated,
-    meaning: { same_guest: 'the same booking in both systems (codes match), not a double', match: 'Guesty Botanica bookings from today on that Cloudbeds holds under the same channel code', noRoomRevenue: 'stays whose room revenue the totals feed has not filled yet' },
+    meaning: { same_guest: 'the same booking in both systems (codes match), not a double', match: 'Guesty Botanica bookings from today on that Cloudbeds holds under the same channel code', checkChannel: 'Cloudbeds has it canceled but Guesty still says confirmed (Guesty no longer syncs Botanica cancellations): check the channel, never re-port; not counted as missing', noRoomRevenue: 'stays whose room revenue the totals feed has not filled yet' },
   }
 }
