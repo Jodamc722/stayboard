@@ -10,7 +10,7 @@ import { hm, short, withAllow, dollars } from '@/lib/expected-hours-rules'
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480'
 const MARKETS = ['Miami', 'Broward', 'North']
 const mkLabel = (m: string) => (m === 'North' ? 'Palm Beach' : m)
-type Clean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean }
+type Clean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean; est?: boolean }
 type Day = { ok: boolean; error?: string; date: string; market: string; allow: number; people: { name: string; cleans: Clean[]; cleanMin: number; expectedMin: number }[]; unassigned: { cleans: Clean[]; cleanMin: number; expectedMin: number }; missing: { id: string; unit: string }[]; complete: boolean; total: { cleans: number; cleanMin: number; expectedMin: number }; drrSyncedAt: string | null; drrOk: boolean; rate: number | null }
 const tomorrowET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(Date.now() + 86400000))
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -79,7 +79,7 @@ function Row({ c, allow, rate }: { c: Clean; allow: number; rate: number | null 
   const usd = exp == null ? null : dollars(exp, rate)
   return (
     <li className="flex items-center justify-between py-1.5 text-[13px]">
-      <span className="text-ink">{c.unit}{c.share < 1 ? <span className="text-muted"> · shared, 1/{Math.round(1 / c.share)}</span> : null}{c.done ? <span className="text-muted"> · done</span> : null}{c.held ? <span className="text-muted"> · on supervisor ({c.held.split(/\s+/)[0]})</span> : null}{c.dup ? <span className="font-semibold" style={{ color: NAVY }}> · possible duplicate</span> : null}</span>
+      <span className="text-ink">{c.unit}{c.share < 1 ? <span className="text-muted"> · shared, 1/{Math.round(1 / c.share)}</span> : null}{c.done ? <span className="text-muted"> · done</span> : null}{c.held ? <span className="text-muted"> · on supervisor ({c.held.split(/\s+/)[0]})</span> : null}{c.dup ? <span className="font-semibold" style={{ color: NAVY }}> · possible duplicate</span> : null}{c.est ? <span className="text-muted"> · est. (sides added)</span> : null}</span>
       <span className="tabular-nums text-muted">{c.min == null || exp == null ? 'no time' : `${short(c.min * c.share)} cleaning · ${short(exp)} on the clock${usd != null ? ` · $${usd} est.` : ''}`}</span>
     </li>
   )
