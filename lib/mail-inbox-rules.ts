@@ -2,10 +2,11 @@
 // Gmail stays the source of truth: nothing here stores a body. This file turns Gmail's thread JSON into what the
 // MailInbox component shows, and decides which mailbox a signed-in person may open. No AI, no actions in step 1.
 // Pure, so node tests run it.
+import { RECEIPTS_QUERY, ownerOn, ownerTag, receiptKind, type OwnerBook } from './mail-assist-rules'
 
-export type MailFolder = 'needs' | 'inbox' | 'starred' | 'snoozed' | 'drafts' | 'sent' | 'archive' | 'quiet' | 'search'
+export type MailFolder = 'needs' | 'inbox' | 'owners' | 'receipts' | 'starred' | 'snoozed' | 'drafts' | 'sent' | 'archive' | 'quiet' | 'search'
 export const MAIL_FOLDERS: { key: Exclude<MailFolder, 'search'>; label: string }[] = [
-  { key: 'needs', label: 'Needs you' }, { key: 'inbox', label: 'Inbox' }, { key: 'starred', label: 'Starred' }, { key: 'snoozed', label: 'Snoozed' },
+  { key: 'needs', label: 'Needs you' }, { key: 'inbox', label: 'Inbox' }, { key: 'owners', label: 'Owners' }, { key: 'receipts', label: 'Receipts' }, { key: 'starred', label: 'Starred' }, { key: 'snoozed', label: 'Snoozed' },
   { key: 'drafts', label: 'Drafts' }, { key: 'sent', label: 'Sent' }, { key: 'archive', label: 'Archive' },
   { key: 'quiet', label: 'Quiet mail' },
 ]
@@ -22,6 +23,10 @@ export function folderQuery(folder: string, q: string): string {
     needs: '',
     needs_older: '',
     inbox: 'in:inbox -category:promotions -category:social -category:forums',
+    // Owners: the owner book's addresses, filled in by the server (lib/mail-inbox). Receipts and invoices: a saved
+    // view of the inbox (mail is never moved by it).
+    owners: '',
+    receipts: RECEIPTS_QUERY,
     starred: 'is:starred',
     snoozed: 'in:snoozed',
     drafts: 'in:drafts',
@@ -55,10 +60,11 @@ export function displayName(from: string): string {
   return (m && m[1].trim()) || s.replace(/[<>]/g, '')
 }
 
-export type MailListItem = { id: string; subject: string; from: string; date: string; snippet: string; count: number; unread: boolean; starred: boolean; attachments: boolean; labels: string[] }
+export type MailListItem = { id: string; subject: string; from: string; date: string; snippet: string; count: number; unread: boolean; starred: boolean; attachments: boolean; labels: string[]; owner?: string; kind?: '' | 'Invoice' | 'Receipt' }
 
-/** One list row from a thread read with format=metadata. */
-export function listItem(t: any): MailListItem {
+/** One list row from a thread read with format=metadata. With the owner book: the "Owner, unit" tag on an exact
+ *  address match (From, To or Cc of any message), and the Receipt or Invoice tag from the subject. */
+export function listItem(t: any, book?: OwnerBook): MailListItem {
   const msgs: any[] = Array.isArray(t?.messages) ? t.messages : []
   const first = msgs[0], last = msgs[msgs.length - 1]
   const labels = Array.from(new Set(msgs.flatMap(m => (Array.isArray(m?.labelIds) ? m.labelIds : []).map(String))))
@@ -77,6 +83,8 @@ export function listItem(t: any): MailListItem {
     starred: labels.includes('STARRED'),
     attachments: msgs.some(m => hasAttachment(m?.payload)),
     labels,
+    owner: book ? ownerTag(ownerOn(msgs.flatMap(m => ['From', 'To', 'Cc'].map(n => H(m?.payload?.headers, n))), book)) : '',
+    kind: receiptKind(H(first?.payload?.headers, 'Subject')),
   }
 }
 
