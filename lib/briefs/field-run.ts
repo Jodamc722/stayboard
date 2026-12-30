@@ -41,7 +41,7 @@ const isDone = (s: any) => /complet|finish|close|approv|done|delet|cancel/i.test
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').trim().split(/\s+/).length
 const money0 = (n: number) => '$' + Math.round(n).toLocaleString('en-US')
 
-export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en'): Promise<Built> {
+export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en', opts: { hours?: boolean } = {}): Promise<Built> {
   const { t, pick } = translator(lang)
   // FREE TEXT (Bree 2026-12-18): English lines written by agents or rules go through tx() and are translated in one call
   // at the end for a Spanish brief (lib/brief-free-text-rules). Day names follow the brief's language.
@@ -296,7 +296,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en')
   // rest. The row order IS the instruction. ------------------------------------------------------
   // EXPECTED HOURS (Jon 12-30: "total hours allocated, and next to the housekeeper ... expected hours worked"; Bree's
   // spec). Behind ops_brief.show_expected_hours (default off). Time only, from Eric's DRR minutes + the allowance.
-  const ehOn = await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
+  const ehOn = opts.hours === true || await getSetting<any>('ops_brief', {}).then(v => v?.show_expected_hours === true).catch(() => false)
   const eh = ehOn ? await briefHours(today, market).catch(() => null) : null
   const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
   const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
