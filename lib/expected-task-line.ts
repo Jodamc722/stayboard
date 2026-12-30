@@ -51,7 +51,7 @@ export async function taskLineCtx(force = false) {
   return { allow, blockFor }
 }
 
-/** The evening pass for one day. dry = the plan only (task, before tail, after block), nothing written. */
+/** The evening pass for one day. dry = the plan only (task id, changed, our block; never the task's own text), nothing written. */
 export async function stampDay(date: string, opts: { dry: boolean; max?: number }) {
   const day = await expectedHours(date, 'All')
   if (!day.drrOk) return { ok: false, error: "Eric's DRR feed is not current; nothing written" }
@@ -69,6 +69,10 @@ export async function stampDay(date: string, opts: { dry: boolean; max?: number 
       const next = withExpectedBlock(before, block).slice(0, 3500)
       if (next === before.trim()) { out.push({ id, changed: false }); continue }
       if (opts.dry) { out.push({ id, changed: true, block }); continue }
+      // Vic 12-30: re-read right before the write; if anyone changed the text outside our envelope since, skip it.
+      const again = await retrieveBreezewayTask(id)
+      const t2: any = again && (again as any).data
+      if (!again.ok || !t2?.id || withExpectedBlock(str(t2.description), null) !== withExpectedBlock(before, null)) { out.push({ id, changed: false, error: 'edited meanwhile; skipped' }); continue }
       const r = await updateBreezewayTask(id, { description: next })
       out.push(r.ok ? { id, changed: true } : { id, changed: false, error: 'Breezeway ' + r.status })
     } catch (e: any) { out.push({ id, changed: false, error: String(e?.message || e).slice(0, 120) }) }
