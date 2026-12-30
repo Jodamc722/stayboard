@@ -108,6 +108,9 @@ export async function inactivityPass(now = Date.now()): Promise<{ ok: boolean; r
   const { draft } = await import('./slack-queue')
   const { quietSettings, stashDm } = await import('./jon-digest')
   const quietDm = (await quietSettings().catch(() => ({ dm: false }))).dm
+  // ONE ALERT, NOT TWO (Nico's time alerts, Jon 12-30): while app_settings hk_time_alerts is in calibration or live,
+  // the flags are still claimed in the log (so Hazel sees them) but no DM is queued. Turning it off brings them back.
+  const htaOn = await import('./hk-time-alerts').then(x => x.timeAlertsOn()).catch(() => false)
   let sent = 0
   const why: string[] = []
   for (const f of fresh) {
@@ -121,6 +124,7 @@ export async function inactivityPass(now = Date.now()): Promise<{ ok: boolean; r
       if (String((ce as any).code) === '23505') { why.push('already sent'); continue }
       return { ok: false, reason: 'log claim failed, run stopped: ' + String(ce.message || ce).slice(0, 120), sent, flags: flags.length }
     }
+    if (htaOn) { why.push('held: time alerts on'); continue }
     // JON'S QUIET PLAN (Jon 12-14): Jon's copy waits for his 1 PM / 5 PM digest; a supervisor (live mode) still gets it now.
     let others = to
     if (quietDm && s.jon && to.includes(s.jon)) {
