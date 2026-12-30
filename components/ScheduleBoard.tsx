@@ -1828,7 +1828,7 @@ function WorkingRail({ dragging = false, onDropClean, head, date, dayLabel, docs
                         return null
                       })()}
                       {lp ? <span className="text-[10.5px] tabular-nums shrink-0 order-2 text-ink font-semibold" title={lp.cleans + ' clean' + (lp.cleans === 1 ? '' : 's') + ': the hours they should take on the KPI'}>{fmtH(lp.hours)} <span className="text-muted font-normal">KPI · {lp.cleans}</span></span> : null}
-                      {lp && lp.expMin != null && lp.expMin > 0 ? <a href={'/schedule/expected-hours?date=' + date + '&market=' + mk} className="text-[10.5px] tabular-nums shrink-0 order-2 font-semibold" style={{ color: '#0A175F' }} title="Expected hours on the clock: Eric's unit times with the allowance for driving and breaks added back, rounded to 15 minutes">{hm(lp.expMin)} expected</a> : null}
+                      {lp && lp.expMin != null && lp.expMin > 0 ? <a href={'/schedule/expected-hours?date=' + date + '&market=' + mk} className="text-[10.5px] tabular-nums shrink-0 order-2 font-semibold" style={{ color: '#0A175F' }} title="Expected hours: Eric's unit times divided by 0.8, which undoes the 20% his scorecard takes off. Travel is already inside; nothing else is added. Rounded to 15 minutes">{hm(lp.expMin)} expected</a> : null}
                       {/* Blank means "whatever Homebase says" — the placeholder shows what that is, so
                           an untouched cell still reads as a real answer rather than a dash. */}
                       <select value={r.val} onChange={e => onSet(mk, r.mem, date, e.target.value)} style={{ order: 1, marginLeft: 'auto', maxWidth: 108 }}
