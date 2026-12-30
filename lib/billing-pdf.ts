@@ -28,7 +28,7 @@ export function pdfText(v: any): string {
     .replace(/[^\u0020-\u007E\u00A0-\u00FF]/g, '')
     .replace(/\s+/g, ' ').trim()
 }
-export const usd = (n: number) => '$' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const usd = (n: number) => { const v = Math.round((Number(n) || 0) * 100) / 100; return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
 const num2 = (v: any) => v === '' || v == null ? '' : (Math.round(Number(v) * 100) / 100).toFixed(2)
 
 type Col = { h: string; w: number; right?: boolean; wrap?: boolean }
