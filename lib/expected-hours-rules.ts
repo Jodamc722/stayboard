@@ -218,10 +218,10 @@ const ET_RE = /\s*\[EXPECTED TIME\][\s\S]*?\[\/EXPECTED TIME\]\s*/g
 /** The block for one clean: Eric's unit minutes `min`, the allowance, and how many field people share it. */
 export function expectedTaskBlock(min: number, allow: number, people: number): string {
   const n = Math.max(1, Math.min(3, Math.round(people) || 1))
-  const exp = Math.round(withAllow(min, allow)), clean = Math.round(min), extra = Math.max(0, exp - clean)
+  // One number only (Jon 12-30): Eric's time ÷ 0.8 already includes travel, so no "cleaning + travel" split is shown.
+  const exp = Math.round(withAllow(min, allow))
   const lines = [
     `Expected time / Tiempo esperado: ${hm(exp)}`,
-    `Cleaning ${hm(clean)} + travel and breaks ${hm(extra)} / Limpieza ${hm(clean)} + traslado y descansos ${hm(extra)}`,
     ...(n > 1 ? [`Shared by ${n}: ${hm(exp / n)} each / Compartida entre ${n}: ${hm(exp / n)} cada una`] : []),
     'Start the task when you arrive and finish it when you leave. / Inicie la tarea al llegar y termínela al salir.',
   ]
