@@ -10,17 +10,20 @@ import { noCodes } from './briefs/field-recap'
 import { unitLabel } from './segments'
 import { getDrrKpi } from './drr-kpi'
 import { unitKey } from './drr-kpi-rules'
-import { getSetting, getSettingFresh } from './app-settings'
+import { getSetting, getSettingFresh, getOpsPresets } from './app-settings'
+import { vendorRegex } from './ops-presets'
+import { getShifts } from './homebase'
+import { getCrew } from './crew'
 import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, type EhCard, type EhDay } from './expected-hours-rules'
+import { EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 
-export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
+export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean } = {}): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     liveListings(),
@@ -46,6 +49,8 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
   const roster: Record<number, string> = {}
   if (Object.keys(staged).length) { try { for (const p of await listBreezewayPeople()) roster[Number((p as any).id)] = str((p as any).name) } catch { /* names fall back */ } }
   const cfg = readExpectedCfg(cfgRaw)
+  // Vendor buildings (Amrit) are cleaned by the vendor's crew, not ours: left out of the staffing line (Hazel 12-30).
+  const vendorRe = opts.skipVendor ? vendorRegex((await getOpsPresets().catch(() => ({} as any)))?.vendorBuildings, date) : null
   const allow = allowOf(cfg, drr.meta && typeof drr.meta === 'object' ? (drr.meta as any) : null)
   const byL: Record<string, { label: string; raw: string; market: string }> = {}
   for (const u of units) byL[u.listingId] = { label: unitLabel(u.unit, u.building), raw: u.unit, market: u.market }
@@ -64,6 +69,7 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
     const lid = str(t.reference_property_id) || byHome[String(t.home_id)]?.lid || ''
     const place = byL[lid]
     if (!place || (market !== 'All' && place.market !== market)) continue
+    if (vendorRe && (vendorRe.test(place.label) || vendorRe.test(place.raw))) continue
     const kind = taskTabOf(str(t.name), t.type_department)
     if (kind !== 'departures') continue
     const done = isDoneStatus(t.status, t.finished_at)
@@ -89,7 +95,50 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
 /** For the Field Run (ops_brief.show_expected_hours): the whole day (person chips, unit times, who isn't credited) and
  *  the brief's own market days (the total line). Null when Eric's feed is not current, so the brief shows nothing. */
 export async function briefHours(date: string, market: string) {
-  const [all, ...days] = await Promise.all([expectedHours(date, 'All'), ...briefMarkets(market).map(m => expectedHours(date, m))])
+  const [all, st, ...days] = await Promise.all([expectedHours(date, 'All'), turnsStaffing(date).catch(() => null), ...briefMarkets(market).map(m => expectedHours(date, m))])
   if (!all.drrOk) return null
-  return { all, days, totals: briefTotals(days) }
+  return { all, days, totals: briefTotals(days), staffing: st ? combinedLine(st, briefMarkets(market)) : null }
+}
+
+/** CLEANS FIRST (Jon 12-30; Hazel's rules): one staffing line per market for a day. Expected = that market's departure
+ *  cleans and same-day turns from this calc, vendor buildings out. On shift = scheduled Homebase hours of field cleaners
+ *  only (crew = housekeeping, never a supervisor, an off-Breezeway name or an excluded account). Null when Eric's feed is
+ *  not current. Read-only; no names leave this function. */
+export const STAFF_MARKETS = ['Miami', 'Broward', 'North'] as const
+export async function turnsStaffing(date: string, label?: { en: string; es: string }): Promise<{ date: string; markets: Record<string, StaffingLine & { expectedMin: number; shiftMin: number }> } | null> {
+  const [days, shifts, crew, auto, kpiCfg] = await Promise.all([
+    Promise.all(STAFF_MARKETS.map(m => expectedHours(date, m, { skipVendor: true }))),
+    getShifts(date).catch(() => [] as Awaited<ReturnType<typeof getShifts>>),
+    getCrew().catch(() => null),
+    getTaskAutomation().catch(() => null),
+    getSetting<any>('hk_kpi_alerts', null).catch(() => null),
+  ])
+  if (days.some(d => !d.drrOk)) return null
+  const list = (x: any): string[] => (Array.isArray(x) ? x.map(str).filter(Boolean).slice(0, 50) : [])
+  const notField = notFieldOf({ sup: Object.values(auto?.supervisors || {}).map(str).filter(Boolean), list: [...list(kpiCfg?.outsideBreezeway), ...list(kpiCfg?.excludeStaff)] }, nameMatches)
+  const shiftMin: Record<string, number> = { Miami: 0, Broward: 0, North: 0 }
+  for (const s of shifts) {
+    if (s.open || !s.name) continue
+    if (notField(s.name)) continue
+    if (crew && crew.deptOf(s.name, s.role) !== 'housekeeping') continue
+    if (!crew && !/clean|housekeep/i.test(str(s.role))) continue
+    const cleansIn: Record<string, number> = {}
+    STAFF_MARKETS.forEach((m, i) => { const p = days[i].people.find(x => nameMatches(x.name, s.name)); if (p) cleansIn[m] = p.cleans.length })
+    const staff = crew ? Object.values(crew.staff).find(r => nameMatches(r.name, s.name)) : undefined
+    const mk = shiftMarket(cleansIn, staff?.area || s.department || s.role)
+    if (mk && mk in shiftMin) shiftMin[mk] += shiftMinutes(s.startAt, s.endAt)
+  }
+  const markets: Record<string, StaffingLine & { expectedMin: number; shiftMin: number }> = {}
+  STAFF_MARKETS.forEach((m, i) => {
+    const d = days[i]
+    markets[m] = { ...staffingLine({ expectedMin: d.total.expectedMin, shiftMin: shiftMin[m], noTime: d.missing.length }, label), expectedMin: d.total.expectedMin, shiftMin: shiftMin[m] }
+  })
+  return { date, markets }
+}
+
+/** The same line for a brief's markets together (the Broward Field Run covers Broward + North). */
+export function combinedLine(st: NonNullable<Awaited<ReturnType<typeof turnsStaffing>>>, markets: string[], label?: { en: string; es: string }): StaffingLine {
+  let e = 0, sh = 0, nt = 0
+  for (const m of markets) { const x = st.markets[m]; if (x) { e += x.expectedMin; sh += x.shiftMin; nt += x.noTime } }
+  return staffingLine({ expectedMin: e, shiftMin: sh, noTime: nt }, label)
 }

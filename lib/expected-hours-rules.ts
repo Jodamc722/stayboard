@@ -21,6 +21,8 @@ export type ExpectedCfg = {
   send: boolean
   /** The "Expected time" block in each departure clean's Breezeway description. Off until Jon has seen the sample. */
   taskLine: boolean
+  /** Cleans first (Jon 12-30, Hazel's rules): the Scheduler's staffing line + same-day turns first. Off until Jon OKs it. */
+  cleansFirst: boolean
   /** County pay per hour for the "est." dollars (Hazel 12-30, from the P&L table). null = not confirmed, no dollars shown. */
   rates: Record<string, number | null>
 }
@@ -31,7 +33,7 @@ export function readExpectedCfg(raw: any): ExpectedCfg {
   const rates: Record<string, number | null> = { ...DEFAULT_RATES }
   const vr = v.rates && typeof v.rates === 'object' ? v.rates : {}
   for (const m of Object.keys(DEFAULT_RATES)) if (m in vr) { const n = Number(vr[m]); rates[m] = vr[m] != null && Number.isFinite(n) && n > 0 && n < 100 ? n : null }
-  return { allow: v.allow != null && Number.isFinite(a) && a >= 0 && a <= 0.5 ? a : null, send: v.send === true, taskLine: v.taskLine === true, rates }
+  return { allow: v.allow != null && Number.isFinite(a) && a >= 0 && a <= 0.5 ? a : null, send: v.send === true, taskLine: v.taskLine === true, cleansFirst: v.cleansFirst === true, rates }
 }
 /** Estimated labor dollars for expected minutes at a county rate; null when the rate isn't set. Whole dollars. */
 export const dollars = (expectedMin: number, rate: number | null | undefined) => (rate != null && rate > 0 ? Math.round((expectedMin / 60) * rate) : null)
@@ -238,4 +240,60 @@ export function taskPlan(d: EhDay): Record<string, { min: number; people: number
   for (const p of d.people) for (const c of p.cleans) if (!c.done && c.min != null) out[c.id] = { min: c.min, people: Math.round(1 / (c.share || 1)) }
   for (const c of d.unassigned.cleans) if (!c.done && c.min != null) out[c.id] = { min: c.min, people: 1 }
   return out
+}
+
+// ---- CLEANS FIRST (Jon 12-30: turns are the number one priority every morning; rules Hazel 12-30) ------------------
+// One staffing line per market: the day's departure cleans and same-day turns (this same calc, vendor buildings left
+// out) against the scheduled Homebase hours of field cleaners only. Time only: no names, no dollars, never "over".
+
+/** Minutes between a shift's start and end (0 when either is missing or the order is wrong). */
+export function shiftMinutes(startAt: string | null | undefined, endAt: string | null | undefined): number {
+  const a = Date.parse(String(startAt || '')), b = Date.parse(String(endAt || ''))
+  return Number.isFinite(a) && Number.isFinite(b) && b > a ? Math.round((b - a) / 60000) : 0
+}
+
+/** Which market a shift person works: where most of their departure cleans that day are, else their roster area. */
+export function shiftMarket(cleansIn: Record<string, number>, area: string | null | undefined): string | null {
+  const best = Object.entries(cleansIn).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1])
+  if (best.length && (best.length === 1 || best[0][1] > best[1][1])) return best[0][0]
+  const s = String(area || '').toLowerCase()
+  if (/miami/.test(s)) return 'Miami'
+  if (/north|palm|boynton|capri|lucerne|emirates/.test(s)) return 'North'
+  if (/broward|lauderdale|hollywood|pompano|dania|hallandale/.test(s)) return 'Broward'
+  return best.length ? best[0][0] : null
+}
+
+export type StaffingLine = { expectedH: number; shiftH: number; gapH: number; short: boolean; heads: number; noTime: number; en: string; es: string }
+const half = (min: number) => Math.round(min / 30) / 2
+const hh = (h: number) => (Number.isInteger(h) ? String(h) : h.toFixed(1)) + ' h'
+/** Hazel's line. Round each side to 0.5 h; short when the gap is 1 h or more, counting 8 h per cleaner. */
+export function staffingLine(x: { expectedMin: number; shiftMin: number; noTime: number }, label: { en: string; es: string } = { en: 'Turns today', es: 'Limpiezas hoy' }, perHeadH = 8): StaffingLine {
+  const expectedH = half(x.expectedMin), shiftH = half(x.shiftMin)
+  const gapH = Math.max(0, expectedH - shiftH)
+  const short = gapH >= 1
+  const heads = short ? Math.ceil(gapH / perHeadH) : 0
+  const miss = x.noTime > 0 ? x.noTime : 0
+  const en = `${label.en}: ${hh(expectedH)} expected · ${hh(shiftH)} on shift · ${short ? `short about ${hh(gapH)} (${heads} more ${heads === 1 ? 'cleaner' : 'cleaners'})` : 'covered'}${miss ? ` · ${miss} ${miss === 1 ? 'clean' : 'cleans'} missing time` : ''}`
+  const es = `${label.es}: ${hh(expectedH)} esperadas · ${hh(shiftH)} en turno · ${short ? `faltan unas ${hh(gapH)} (${heads} ${heads === 1 ? 'persona más' : 'personas más'})` : 'cubierto'}${miss ? ` · ${miss} ${miss === 1 ? 'limpieza sin tiempo' : 'limpiezas sin tiempo'}` : ''}`
+  return { expectedH, shiftH, gapH, short, heads, noTime: miss, en, es }
+}
+
+/** Board order (Hazel 12-30): (a) same-day turns, earliest next check-in first; (b) other departure cleans. Unassigned
+ *  lead inside each group, cleans moved off the day trail. Stable: ties keep the order they came in. */
+export function turnsFirst<T>(list: T[], f: { turn: (x: T) => boolean; checkIn: (x: T) => string | null | undefined; unassigned: (x: T) => boolean; moved: (x: T) => boolean }): T[] {
+  const ci = (x: T) => (/^\d{1,2}:\d{2}/.test(String(f.checkIn(x) || '')) ? String(f.checkIn(x)).padStart(5, '0') : '16:00')
+  const key = (x: T): [number, number, string, number] => [f.moved(x) ? 1 : 0, f.turn(x) ? 0 : 1, f.turn(x) ? ci(x) : '', f.unassigned(x) ? 0 : 1]
+  return list.map((x, i) => ({ x, i, k: key(x) })).sort((a, b) => {
+    for (let j = 0; j < 4; j++) { const p = a.k[j], q = b.k[j]; if (p !== q) return p < q ? -1 : 1 }
+    return a.i - b.i
+  }).map(r => r.x)
+}
+
+/** Mixed task lists (Hazel 12-30): urgent/safety keep their own flag on top, then (a) same-day turns, (b) other
+ *  departures, (c) Ready Checks / inspections for today's arrivals, (d) everything else. Lower = sooner. */
+export function cleansFirstRank(t: { urgent?: boolean; kind: string; sameDayTurn?: boolean; arrivalToday?: boolean }): number {
+  if (t.urgent) return 0
+  if (t.kind === 'departures') return t.sameDayTurn ? 1 : 2
+  if (t.kind === 'inspections' && t.arrivalToday) return 3
+  return 4
 }
