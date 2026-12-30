@@ -17,6 +17,8 @@ import { portalList, currentOwners, stepsFor, type GPOwner, type GPListing } fro
 import { readLive, isGone } from './channel-live'
 import { launchListings } from './onboarding-launch-server'
 import { detectLaunch } from './onboarding-launch'
+import { cleanText } from './api-v1-text'
+import { noCodes } from './briefs/field-recap'
 import { readSteps, withMark, homeName, forBrowser, sortRows, common, isMark, isStep, progress, cleanWay, stepOfTodo, B_STEPS, type LaunchKey, type BWay, type BRow, type BTask, type BMark, type BChannel, type BState, type BStepKey, type BFacts } from './onboard-board-rules'
 
 const PREFIX = 'onbmark:', WAY = 'onbway:'
@@ -36,7 +38,10 @@ async function settingsUnder<T>(prefix: string, read: (v: any) => T | null): Pro
 }
 const nameOf = (by: unknown) => String(by || '').split('@')[0]
 const marks = () => settingsUnder<BMark>(PREFIX, m => (m && isMark(m.s) ? { ...m, by: nameOf(m.by) } : null))
-const ways = () => settingsUnder<BWay>(WAY, w => cleanWay(w, nameOf(w?.by), String(w?.at || '')))
+/** People type gate and lockbox codes into free text, so the line is masked on the way in and on the way out. */
+const mask = (v: unknown) => noCodes(cleanText(String(v || '')) || '')
+const safeWay = (w: any, by: string, at: string) => cleanWay({ text: mask(w?.text), who: mask(w?.who), follow: w?.follow }, by, at)
+const ways = () => settingsUnder<BWay>(WAY, w => safeWay(w, nameOf(w?.by), String(w?.at || '')))
 
 type Home = { rec: OORecord; unit: string; name: string; listingId: string; units: number }
 /** The homes on one record: its units, then any Guesty listing made for it that is not one of them (a combo). */
@@ -112,7 +117,7 @@ async function closeRepeats(home: Home, homes: Home[], step: BStepKey, by: strin
 export async function setWay(row: string, w: { text: string; who: string; follow: string }, by: string): Promise<{ ok: boolean; error?: string }> {
   const home = await homeOf(row)
   if (!home) return { ok: false, error: 'That home is no longer on the board.' }
-  const key = WAY + home.rec.code + ':' + home.unit, way = cleanWay(w, by, new Date().toISOString())
+  const key = WAY + home.rec.code + ':' + home.unit, way = safeWay(w, by, new Date().toISOString())
   if (!way) { const { error } = await supabaseAdmin().from('app_settings').delete().eq('key', key); return dbDone(error) }
   const r = await setSetting(key, way, by)
   return dbDone(r.ok ? null : { message: r.error || '' })
