@@ -6,7 +6,8 @@
 // Every write leaves a logAdmin receipt (who, day, market, how many cleans, never names of guests).
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel, isSuperadmin } from '@/lib/access'
-import { getSettingFresh, setSetting } from '@/lib/app-settings'
+import { getSettingFresh } from '@/lib/app-settings'
+import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logAdmin } from '@/lib/activity'
 import { MARKET_HEADS_KEY, cleanHeads, marketsFor } from '@/lib/market-heads-rules'
 import { CLEAN_ORDER_KEY, MARKETS, readStore, setEntry, entryKey, okCleaner, okIds } from '@/lib/clean-order-rules'
@@ -27,6 +28,31 @@ function sameOrigin(req: NextRequest): boolean {
   if (!o) return false
   try { return new URL(o).host === req.headers.get('host') } catch { return false }
 }
+// One app_settings row holds every day and market, so a write is a compare-and-swap on its updated_at (Vic, PR 691,
+// same as the billing credits in PR 669): a read error refuses the write instead of saving over the store, and two
+// heads saving at the same moment can't drop each other's order. The loser is told to try again.
+async function readRow(): Promise<{ value: unknown; stamp: string | null }> {
+  const { data, error } = await supabaseAdmin().from('app_settings').select('value, updated_at').eq('key', CLEAN_ORDER_KEY).limit(1)
+  if (error) throw new Error('read')
+  const row = Array.isArray(data) ? data[0] : null
+  if (!row) return { value: null, stamp: null }
+  let v: any = row.value
+  if (typeof v === 'string') { try { v = JSON.parse(v) } catch { throw new Error('read') } }
+  return { value: v, stamp: row.updated_at || null }
+}
+const BUSY = 'Someone else just saved an order. Try again.'
+async function writeRow(value: unknown, stamp: string | null, by: string): Promise<{ ok: boolean; busy?: boolean }> {
+  const row = { value: JSON.stringify(value), updated_by: by || null, updated_at: new Date().toISOString() }
+  const db = supabaseAdmin().from('app_settings')
+  if (stamp == null) {
+    const { error } = await db.insert({ key: CLEAN_ORDER_KEY, ...row })
+    return error ? { ok: false, busy: true } : { ok: true }
+  }
+  const { data, error } = await db.update(row).eq('key', CLEAN_ORDER_KEY).eq('updated_at', stamp).select('key')
+  if (error) return { ok: false }
+  return Array.isArray(data) && data.length ? { ok: true } : { ok: false, busy: true }
+}
+
 async function gate() {
   const g = await requireLevel('schedule', 'edit').catch(() => null)
   if (!g || !g.ok) return null
@@ -58,10 +84,11 @@ export async function POST(req: NextRequest) {
   if (!okCleaner(b?.cleaner)) return NextResponse.json({ ok: false, error: 'cleaner name not valid' }, { status: 400 })
   const ids = b?.ids === null ? null : okIds(b?.ids) ? (b.ids as string[]) : undefined
   if (ids === undefined) return NextResponse.json({ ok: false, error: 'order not valid' }, { status: 400 })
-  const store = readStore(await getSettingFresh<any>(CLEAN_ORDER_KEY, null).catch(() => null))
-  const next = setEntry(store, date, entryKey(b.market, b.cleaner), ids, g.email, new Date().toISOString(), addDays(todayET(), -2))
-  const r = await setSetting(CLEAN_ORDER_KEY, next, g.email)
-  if (!r.ok) return NextResponse.json({ ok: false, error: 'could not save' }, { status: 500 })
+  const cur = await readRow().catch(() => null)
+  if (!cur) return NextResponse.json({ ok: false, error: 'Could not read the order, try again.' }, { status: 503 })
+  const next = setEntry(readStore(cur.value), date, entryKey(b.market, b.cleaner), ids, g.email, new Date().toISOString(), addDays(todayET(), -2))
+  const r = await writeRow(next, cur.stamp, g.email)
+  if (!r.ok) return NextResponse.json({ ok: false, error: r.busy ? BUSY : 'could not save' }, { status: r.busy ? 409 : 500 })
   await logAdmin({ email: g.email, area: 'clean-order', action: ids ? 'set' : 'off', target: date, detail: { market: b.market, cleans: ids ? ids.length : 0 }, req })
   return NextResponse.json({ ok: true, date, key: entryKey(b.market, b.cleaner), ids })
 }
