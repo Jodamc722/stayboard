@@ -296,7 +296,9 @@ export const isGuestHazard = (title: unknown) => HAZARD.test(str(title)) && !/\b
 export const isSmallMoney = (title: unknown) => SMALL_MONEY.test(str(title))
 /** The subject a row is about: its first unit or deal number (3 or 4 digits, not a year or an amount). '' = none. */
 export function subjectOf(title: unknown): string {
-  for (const m of str(title).matchAll(/(?<![\d,.$#])\b(\d{3,4})\b(?![,.]\d)/g)) {
+  const re = /(?<![\d,.$#])\b(\d{3,4})\b(?![,.]\d)/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(str(title)))) {
     const n = m[1]
     if (/^20(2\d|3\d)$/.test(n) || /^19\d\d$/.test(n)) continue
     return n
