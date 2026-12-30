@@ -103,6 +103,29 @@ export const TASK_CREATORS: TaskCreatorDef[] = [
     note: 'Each program has its own pause button on the Property programs tab. The receipt counts creates + moves + updates together.',
   },
   {
+    // EVERY NEW LISTING'S ONBOARDING TASKS (lib/onboarding-auto; Jon, 2026-12-21 and 12-29).
+    key: 'onboarding-cleans', group: 'Programs', label: 'Onboarding tasks for a new listing', kind: 'auto',
+    makes: 'On each new Guesty listing, as soon as it is in Breezeway: one “Onboarding clean” (two days before the live date), one “Onboarding walkthrough”, and one “Onboarding check” per open problem on its owner onboarding record (a leak, something broken). Not done → the same task moves to today, or to the checkout day when a guest is in the unit.',
+    schedule: 'Four times a day, with the property programs', runName: 'site-programs', countIsMade: false,
+    configKey: TASK_CREATORS_KEY, enabledPath: 'onboardingCleans', toggle: true,
+    cap: () => 'One clean and one walkthrough per listing, ever; one check per to-do · 20 a run',
+    who: () => 'Unassigned: the office picks. Each one says to wait for access to be confirmed',
+    guard: 'Any onboarding clean or walkthrough already on the home, open or finished, made by anybody, counts as the one.',
+    noService: 'Made everywhere except Botanica and the Garden (bookings outside Guesty).',
+    note: 'Cleans start with listings that go live from Dec 22, 2026; walkthroughs and checks with listings made from Dec 29. An unlisted one needs an owner onboarding record. Moving unfinished ones stays on when this is off.',
+  },
+  {
+    key: 'onboarding-charge', group: 'Programs', label: 'Owner charge on a finished onboarding clean', kind: 'auto',
+    makes: 'No task: puts the listing’s own cleaning fee on its finished onboarding clean, in Billable Hours.',
+    schedule: 'Four times a day, with the property programs', runName: 'site-programs', countIsMade: false,
+    configKey: TASK_CREATORS_KEY, enabledPath: 'onboardingCharge', toggle: true,
+    cap: () => 'One per listing',
+    who: () => 'Nobody: it is a price, not a task',
+    guard: 'A charge already on it (a Breezeway line, or a price or approval in Billable Hours) is never added to.',
+    noService: 'Not an inspection: a price on a finished clean.',
+    note: 'OFF until it is turned on here. No cleaning fee in Guesty → it waits for the fee. 17 West is not billed.',
+  },
+  {
     key: 'walk-fix', group: 'Programs', label: 'Fix tasks from a finished walk', kind: 'auto',
     makes: 'One maintenance task per failed line of a program walk that has an owner report, with the photo and note.',
     schedule: 'When such a walk is finished in Breezeway (checked three times a day)', runName: 'walk-reports', countIsMade: false,
@@ -473,7 +496,7 @@ function switchOf(def: TaskCreatorDef, c: Ctx): boolean | null {
   if (def.configKey === TASK_AUTOMATION_KEY) return readPath(c.ta, def.enabledPath) === true
   if (def.configKey === CADENCE_KEY) return readPath(c.cad, def.enabledPath) === true
   if (def.configKey === GUEST_ORDERS_KEY) return c.ordersOn
-  // Default ON, fail-open: only an explicit false is off (lib/task-creators).
+  // Resolved by lib/task-creators: default ON, fail-open (onboardingCharge alone defaults off).
   if (def.configKey === TASK_CREATORS_KEY) return readPath(c.creators, def.enabledPath) !== false
   return null
 }
