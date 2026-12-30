@@ -129,8 +129,8 @@ export function hoursCheck(p: { name: string; outside?: boolean; clockedMin: num
   const inputs = { clockedMin: Math.round(p.clockedMin || 0), allottedMin: 0, leftMin: 0, projectedMin: 0 }
   const no = (reason: string): HoursCheck => ({ fire: false, reason, inputs })
   if (p.outside) return no('works mostly off Breezeway')
-  if (p.clockedMin == null) return no('no Homebase hours')
   if (!p.cleans.length) return no('no departure cleans')
+  if (p.clockedMin == null) return no('no Homebase hours')
   if (p.cleans.some(c => c.min == null)) return no('a clean has no time in Eric\'s app')
   if (p.cleans.some(c => c.est)) return no('a clean has an estimated time (sides added)')
   if (p.cleans.some(c => !(c.share > 0 && c.share <= 1))) return no('a shared clean is not split')

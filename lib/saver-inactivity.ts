@@ -14,7 +14,7 @@ import { marketOf } from './segments'
 import { cleanText } from './api-v1-text'
 import { noCodes } from './briefs/field-recap'
 import { JON_SLACK_ID } from './slack-rules'
-import { nameMatches } from './person-name'
+import { nameMatches, nameMatchesRoster } from './person-name'
 import { settingsFrom, flagsFor, crewRollup, mediansOf, toSend, claimKey, recipientsFor, inHours, type PIn, type PTask, type Flag, type Settings } from './saver-inactivity-rules'
 
 export const SAVER_INACTIVITY_KEY = 'saver_inactivity'
@@ -30,7 +30,10 @@ export async function inactivitySettings(): Promise<Settings> {
 
 /** Everyone with Breezeway tasks today, with their Homebase clock-in and shift. Agency crews share Breezeway
  *  accounts, so their tasks can't be pinned on one person and they are left out. */
-export async function peopleToday(now = Date.now()): Promise<{ people: PIn[]; medians: Record<string, number>; homebaseOk: boolean }> {
+/** opts (the housekeeping time alerts, Nico 12-30): keepAgency keeps named agency people (only shared logins are left
+ *  out, and those are on hk_kpi_alerts.excludeStaff); rosterMatch also matches a Breezeway name to a Homebase card when
+ *  only the first names are close and unique (lib/person-name nameMatchesRoster). The inactivity check-ins use neither. */
+export async function peopleToday(now = Date.now(), opts: { keepAgency?: boolean; rosterMatch?: boolean } = {}): Promise<{ people: PIn[]; medians: Record<string, number>; homebaseOk: boolean }> {
   const sb: any = supabaseAdmin()
   const today = etDay()
   const [tasksR, histR, staffR, hkR] = await Promise.all([
@@ -66,14 +69,16 @@ export async function peopleToday(now = Date.now()): Promise<{ people: PIn[]; me
   const by: Record<string, { name: string; tasks: PTask[]; markets: string[] }> = {}
   for (const t of tasks) for (const p of (Array.isArray(t.assignees) ? t.assignees : [])) {
     const name = String(p?.name || '').trim()
-    if (!name || agency.some(a => a && same(a, name))) continue
+    if (!name || (!opts.keepAgency && agency.some(a => a && same(a, name)))) continue
     const l = L[String(t.reference_property_id)]
     const r = (by[name.toLowerCase()] ||= { name, tasks: [], markets: [] })
     r.tasks.push({ id: String(t.id), kind: kindOfTask(t), size: l?.size || '?', unit: l?.name || 'a unit', name: noCodes(String(cleanText(String(t.name || 'a task').slice(0, 60)) || 'a task')), started_at: t.started_at || null, finished_at: t.finished_at || null, status: t.status })
     if (l?.market) r.markets.push(l.market)
   }
   const people: PIn[] = Object.values(by).map(r => {
-    const mine = cards.filter(c => same(c.name, r.name)).sort((a, b) => String(a.clockIn || '').localeCompare(String(b.clockIn || '')))
+    let mine0 = cards.filter(c => same(c.name, r.name))
+    if (!mine0.length && opts.rosterMatch) { const hit = nameMatchesRoster(r.name, Array.from(new Set(cards.map(c => c.name)))); if (hit) mine0 = cards.filter(c => c.name === hit) }
+    const mine = mine0.sort((a, b) => String(a.clockIn || '').localeCompare(String(b.clockIn || '')))
     const last = mine[mine.length - 1]
     const sh = shifts.filter(s => same(s.name, r.name)).map(s => s.startAt).filter(Boolean).sort()[0] || null
     const counts: Record<string, number> = {}; for (const m of r.markets) counts[m] = (counts[m] || 0) + 1
