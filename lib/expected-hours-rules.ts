@@ -146,3 +146,37 @@ export function movedEnough(prev: Record<string, number>, d: EhDay, minMove = 30
   for (const k of keys) if (Math.abs((now[k] || 0) - (prev[k] || 0)) >= minMove) return true
   return false
 }
+
+// ---- FIELD RUN (Jon 12-30 "This is great, build it"; Bree's spec team-briefs/expected-hours/spec.md) ---------------
+// Time only in the brief: no dollars, no over/under, no red or amber. The brief names a cleaner by first name, so a chip
+// is shown only when exactly one credited person on the day has that first name.
+const firstTok = (n: string) => String(n || '').trim().split(/\s+/)[0].toLowerCase()
+/** Expected minutes for the brief's cleaner (first name), or null when no one or more than one person matches. */
+export function personMinFor(firstName: string, people: EhPerson[]): number | null {
+  const f = firstTok(firstName)
+  if (!f) return null
+  const hit = people.filter(p => firstTok(p.name) === f)
+  return hit.length === 1 ? hit[0].expectedMin : null
+}
+/** One clean row's expected minutes: Eric's unit minutes with the allowance, split over the field people on it (not rounded to 15). */
+export function rowMinFor(listingId: string, assignees: string[], unitMin: Record<string, number>, allow: number, notField: (n: string) => boolean): number | null {
+  const m = unitMin[listingId]
+  if (m == null) return null
+  const field = assignees.map(a => String(a || '').trim()).filter(a => a && !/UNASSIGNED/i.test(a) && !notField(a))
+  return Math.round(withAllow(m, allow) / Math.max(1, field.length))
+}
+/** The cleans nobody holds: "about X", rounded to 15. Units with no DRR time add nothing. */
+export function unassignedMinFor(listingIds: string[], unitMin: Record<string, number>, allow: number): number {
+  let t = 0
+  for (const l of listingIds) t += unitMin[l] ?? 0
+  return round15(withAllow(t, allow))
+}
+/** The brief's total line across its market days (Broward = Broward + North): expected time and credited housekeepers. */
+export function briefTotals(days: EhDay[]): { expectedMin: number; people: number } {
+  const names = new Set<string>()
+  let t = 0
+  for (const d of days) { t += d.total.expectedMin; for (const p of d.people) names.add(p.name.toLowerCase()) }
+  return { expectedMin: t, people: names.size }
+}
+/** Which expected-hours markets a Field Run covers. */
+export const briefMarkets = (market: string): string[] => (market === 'Broward' ? ['Broward', 'North'] : [market])
