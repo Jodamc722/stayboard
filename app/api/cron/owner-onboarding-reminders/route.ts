@@ -12,7 +12,6 @@ import { requireCron } from '@/lib/cron-auth'
 import { runReminders } from '@/lib/owner-onboard-remind-run'
 import { siteOrigin } from '@/lib/site-origin'
 import { runAutoLive } from '@/lib/owner-onboard-autolive-run'
-import { ensureLaunch } from '@/lib/onboarding-launch-server'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -26,9 +25,7 @@ export async function GET(req: NextRequest) {
   const rightTime = et.getDay() >= 1 && et.getDay() <= 5 && et.getHours() === 10
   // the scheduler (both UTC hours, every day; idempotent), a preview (dry), or an admin's forced run
   const autoLive = gate.viaSecret || preview || force ? await runAutoLive({ dry: preview }).catch((e: any) => ({ ok: false, error: String(e?.message || e).slice(0, 300) })) : null
-  // THE LAUNCH CHECKLIST (2026-12-30): new owners get their seven rows and Guesty ticks what it shows, every scheduled run.
-  const launch = gate.viaSecret && !preview ? await ensureLaunch({ force: true }).catch((e: any) => ({ error: String(e?.message || e).slice(0, 200) })) : null
-  if (!preview && !force && !rightTime) return NextResponse.json({ ok: true, autoLive, launch, skipped: 'Reminders go out at 10am Eastern on weekdays.' })
+  if (!preview && !force && !rightTime) return NextResponse.json({ ok: true, autoLive, skipped: 'Reminders go out at 10am Eastern on weekdays.' })
   try {
     // New-owner notes are no longer swept here: they go out once a day in the digest (/api/cron/new-owner-digest).
     return NextResponse.json({ ok: true, autoLive, ...(await runReminders({ origin: siteOrigin(req.nextUrl.origin), preview })) })

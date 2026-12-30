@@ -1,5 +1,3 @@
-// THE ONBOARDING BOARD: every home being set up, every step, and the tasks (components/OnboardingBoard).
-import { Shell } from '@/components/Shell'
-import { OnboardingBoard } from '@/components/OnboardingBoard'
-export const dynamic = 'force-dynamic'
-export default function OnboardingBoardPage() { return <Shell><OnboardingBoard /></Shell> }
+// The onboarding board is now Homes on the one onboarding page (Jon, 2026-12-30). Old links still land there.
+import { redirect } from 'next/navigation'
+export default function OnboardingBoardPage() { redirect('/owner-onboarding') }
