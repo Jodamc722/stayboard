@@ -1,6 +1,7 @@
 // One Cloudbeds or Guesty reservation as a SegStay (lib/garden/segments): pure, so the plain-node tests load it.
 // The channel rule, the cutover and the matching are lib/garden/botanica-rule.
 import { isBotanicaSource, guestyUntil, heldInCloudbeds, codeKey, nameKey, rateMissing } from './botanica-rule'
+import { bookedInCloudbeds, bookedInGuesty } from './booking-window'
 import type { SegStay, StayPart, Segment } from './segments'
 
 const s = (v: any) => (v == null ? '' : String(v))
@@ -35,7 +36,7 @@ export function fromCb(r: any, _botanica?: Set<string>): SegStay | null {
     const ln = lines.map((e: any) => Math.round((Date.parse(e.b) - Date.parse(e.a)) / 86400000)), sum = ln.reduce((a: number, b: number) => a + b, 0) || 1
     parts = lines.map((e: any, i: number) => ({ room: e.room, segment: seg, total: total * ln[i] / sum, rent: rent * ln[i] / sum, fees: fees * ln[i] / sum, other: other * ln[i] / sum, ...(e.a !== ci || e.b !== co ? { from: e.a, to: e.b } : {}) }))
   }
-  return { id: s(r.id), origin: 'cloudbeds', status: s(r.status), guest: r.guest_name || null, checkIn: ci, checkOut: co, nights: nightsOf(ci, co, r.nights), source: r.source || null, bookedAt: r.booked_at || null, balance: r.balance != null ? num(r.balance) : null, total, rent, fees, other, parts, basis: net != null ? 'room' : 'gross', ...(missing ? { rateMissing: true } : {}) }
+  return { id: s(r.id), origin: 'cloudbeds', status: s(r.status), guest: r.guest_name || null, checkIn: ci, checkOut: co, nights: nightsOf(ci, co, r.nights), source: r.source || null, bookedAt: r.booked_at || null, booked: bookedInCloudbeds(r, r.guesty), balance: r.balance != null ? num(r.balance) : null, total, rent, fees, other, parts, basis: net != null ? 'room' : 'gross', ...(missing ? { rateMissing: true } : {}) }
 }
 /** What Cloudbeds holds, for matching Guesty stays against it: channel codes and guest + check-in keys. */
 export type CbHeld = { codes: Set<string>; names: Set<string> }
@@ -64,8 +65,8 @@ export function fromGy(r: any, listingRoom: Record<string, string>, held: CbHeld
     const k = Math.max(0, Math.min(nights, Math.round((Date.parse(until) - Date.parse(ci)) / 86400000))) / nights
     const sh = (x: number) => Math.round(x * k * 100) / 100
     const T = sh(total), R = sh(rent), F = sh(fees), O = sh(other)
-    return { id: 'gy:' + s(r.id), origin: 'guesty', status, guest: r.guest_name || null, checkIn: ci, checkOut: until, nights: Math.max(1, Math.round(nights * k)), source: r.source || null, bookedAt: r.created_at || null, balance: r.balance != null ? num(r.balance) : null, total: T, rent: R, fees: F, other: O, basis: 'room', parts: [{ room: listingRoom[s(r.listing_id)] || '', segment: 'botanica', total: T, rent: R, fees: F, other: O }] }
+    return { id: 'gy:' + s(r.id), origin: 'guesty', status, guest: r.guest_name || null, checkIn: ci, checkOut: until, nights: Math.max(1, Math.round(nights * k)), source: r.source || null, bookedAt: r.created_at || null, booked: bookedInGuesty(r), balance: r.balance != null ? num(r.balance) : null, total: T, rent: R, fees: F, other: O, basis: 'room', parts: [{ room: listingRoom[s(r.listing_id)] || '', segment: 'botanica', total: T, rent: R, fees: F, other: O }] }
   }
-  return { id: 'gy:' + s(r.id), origin: 'guesty', status, guest: r.guest_name || null, checkIn: ci, checkOut: co, nights, source: r.source || null, bookedAt: r.created_at || null, balance: r.balance != null ? num(r.balance) : null, total, rent, fees, other, basis: 'room', parts: [{ room: listingRoom[s(r.listing_id)] || '', segment: 'botanica', total, rent, fees, other }] }
+  return { id: 'gy:' + s(r.id), origin: 'guesty', status, guest: r.guest_name || null, checkIn: ci, checkOut: co, nights, source: r.source || null, bookedAt: r.created_at || null, booked: bookedInGuesty(r), balance: r.balance != null ? num(r.balance) : null, total, rent, fees, other, basis: 'room', parts: [{ room: listingRoom[s(r.listing_id)] || '', segment: 'botanica', total, rent, fees, other }] }
 }
 

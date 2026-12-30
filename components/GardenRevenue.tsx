@@ -12,6 +12,7 @@ import { LeanEmpty, Tag } from '@/components/lean'
 import { ResDrawer } from '@/components/GardenResDetail'
 import { GardenDepth, GardenSplit } from '@/components/GardenDepth'
 import { GardenViews } from '@/components/GardenViews'
+import { BookingWindowStat, BookingWindowView, useBookingWindow } from '@/components/GardenBookingWindow'
 
 const money = (n: number | null | undefined) => n == null ? '—' : '$' + Math.round(n).toLocaleString('en-US')
 const moneyK = (n: number) => n >= 10000 ? '$' + (Math.round(n / 100) / 10).toLocaleString('en-US') + 'k' : money(n)
@@ -112,6 +113,8 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
   const [refreshing, setRefreshing] = useState('')
   const [showFilters, setShowFilters] = useState(false)
   const [share, setShare] = useState<any | null>(null)
+  const [windowOpen, setWindowOpen] = useState(false)
+  const [tick, setTick] = useState(0)
   const [copied, setCopied] = useState('')
   // REVENUE = RENT + CLEANING, or rent alone; parking is its own line (Jon and the revenue team, 2026-11-23). Travels with the filters.
   const [rentOnly, setRentOnlyState] = useState(false)
@@ -137,12 +140,15 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
     if (!r?.needsPassword) setDd(r)
   }, [range, scope, fq, api])
   useEffect(() => { loadDepth() }, [loadDepth])
+  const bw = useBookingWindow(api, range[0], range[1], fq, 'arrival', true, tick)
+  const closeWindow = useCallback(() => setWindowOpen(false), [])
   const pickTab = (k: Tab) => { setTab(k); try { const u = new URL(location.href); u.searchParams.set('view', k); history.replaceState(null, '', u.toString()) } catch {} }
   // REFRESH: read Cloudbeds now, then add the period up again.
   const refresh = async () => {
     setRefreshing('Reading Cloudbeds…')
     const r = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh: true }) }).then(x => x.json()).catch(e => ({ ok: false, error: String(e) }))
     if (r?.needsPassword && onLocked) { onLocked(String(r.error || '')); setRefreshing(''); return }
+    setTick(n => n + 1)
     await Promise.all([load(), loadDepth()])
     setRefreshing(r?.ok ? (r.fresh ? 'Already up to date' : 'Updated') : 'Cloudbeds did not answer — showing the last sync')
     setTimeout(() => setRefreshing(''), 4000)
@@ -295,7 +301,9 @@ export function GardenRevenue({ api = '/api/garden/revenue', shared = false, can
         <Kpi label="RevPAR" value={money(b.revpar)} sub={`${d.rooms} rooms`}>{prevCovered ? <Delta cur={b.revpar} prev={p.revpar} unit="pct" /> : null}</Kpi>
         <Kpi label="Stays" value={b.bookings.toLocaleString()} sub={(() => { const c = dd?.ok ? dd.split?.find((x: any) => x.scope === scope) : null; return (c?.avgStay != null ? `avg stay ${c.avgStay} nights · ` : '') + `${b.cancelled} cancelled` })()}>{prevCovered ? <Delta cur={b.bookings} prev={p.bookings} unit="pct" /> : null}</Kpi>
         <Kpi label={future ? 'Booked so far' : 'Booked in period'} value={past || !future ? String(d.booked.bookings) : '—'} sub={past || !future ? `${money(d.booked.revenue)}${d.booked.cancelled ? ` · ${d.booked.cancelled} since cancelled` : ''}` : 'not started yet'} />
+        <BookingWindowStat data={bw} onOpen={() => setWindowOpen(true)} />
       </div>
+      {windowOpen ? <BookingWindowView api={api} from={range[0]} to={range[1]} fq={fq} filterN={filterN} onClose={closeWindow} /> : null}
       {/* One quiet line; how it is counted sits behind a click. */}
       <div className="text-[11.5px] text-muted mt-1.5 flex items-baseline gap-x-3 gap-y-0.5 flex-wrap">
         {prevCovered ? <span>Arrows compare with {dayLabel(p.from)} – {dayLabel(p.to)}</span> : <span>No earlier period loaded to compare with</span>}
