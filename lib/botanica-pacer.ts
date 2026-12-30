@@ -71,7 +71,7 @@ export async function runBotanicaPacer(site: string, opts: { preview?: boolean; 
 
   // On the books, the same counting as the Botanica report: one hotel, sellable rooms, Botanica = Airbnb.
   const P = periods(today), end = P[P.length - 1].toExcl
-  const { rooms, stays, partial } = await loadStays(today, end)
+  const { rooms, stays, partial } = await loadStays(today, end, { payout: true })
   const sellable = sellableRooms(rooms)
   const all: BookStay[] = stays.map(st => inScope(st, 'all')).filter(Boolean).map(st => ({ status: st!.status, checkIn: st!.checkIn, checkOut: st!.checkOut, nights: st!.nights, rent: st!.rent, rateMissing: st!.rateMissing, parts: st!.parts }))
   const otb = P.map(p => ({ label: p.label, ...onTheBooks(all, sellable, p.from, p.toExcl) }))
