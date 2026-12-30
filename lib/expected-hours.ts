@@ -20,7 +20,7 @@ import { EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 
-export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: { sup: string[]; list: string[] }; rate: number | null }> {
+export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     liveListings(),
@@ -79,8 +79,9 @@ export async function expectedHours(date: string, market: string): Promise<EhDay
   }
   const unitMin = (lid: string | null) => { const u = lid ? byL[lid] : null; if (!u) return null; const m = drr.unitMin.get(unitKey(u.raw)); return m == null ? null : m }
   const day = expectedDay(cards, unitMin, notField, allow)
-  // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and who is never credited.
+  // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
+  // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
   const um: Record<string, number> = {}
   for (const u of units) { if (market !== 'All' && u.market !== market) continue; const m = drr.unitMin.get(unitKey(u.unit)); if (m != null) um[u.listingId] = m }
-  return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: not, rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
+  return { ...day, date, market, drrSyncedAt: drr.syncedAt, drrOk: drr.ok, unitMin: um, skip: Array.from(new Set(cards.flatMap(c => c.assignees).filter(n => notField(n)))), rate: market === 'All' ? null : (cfg.rates[market] ?? null) }
 }

@@ -31,7 +31,7 @@ import { nextForUnassigned } from '@/lib/schedule-next'
 // The capacity plan opens only on a click of the crew pill: loaded then, not with the board.
 const CapacityPanel = dynamic(() => import('./OpsV2').then(m => m.CapacityPanel), { ssr: false })
 import { nameMatches } from '@/lib/person-name'
-import { withAllow, round15, hm, notFieldOf } from '@/lib/expected-hours-rules'
+import { withAllow, round15, hm } from '@/lib/expected-hours-rules'
 
 // Order cleans by LOCATION: group by city, then nearest-neighbour within each city (lat/lng).
 function schedDist2(a: Clean, b: Clean) { const dx = Number(a.lat) - Number(b.lat); const dy = Number(a.lng) - Number(b.lng); return dx * dx + dy * dy }
@@ -92,7 +92,7 @@ type MarketLine = { market: string; cleans: number; kpiH: number; cost: number; 
 type Staffing = { lines: MarketLine[]; cleans: number; kpiH: number; cost: number; projCleans: number; projH: number; hours: number; bufferH: number; targetH: number; working: number; onCall: number; schedH: number; need: number }
 type CleanerLoad = { people: { name: string; hours: number; cleans: number; expMin?: number | null }[]; unassigned: { hours: number; cleans: number; expMin?: number | null }; expDate?: string }
 // EXPECTED HOURS (Jon 12-30): Eric's DRR unit minutes per listing + the allowance, from /api/expected-hours.
-type ExpSrc = { date: string; allow: number; unitMin: Record<string, number>; skip: { sup: string[]; list: string[] } }
+type ExpSrc = { date: string; allow: number; unitMin: Record<string, number>; skip: string[] }
 // Homebase departments that are not cleaning capacity. Somebody put on the rota by hand, or set
 // Working by hand for the day, is counted whatever their department says.
 const NOT_CLEANER_DEPT = /^(maintenance|ccs|inspection|supervision)$/
@@ -579,9 +579,10 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   useEffect(() => {
     if (view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
     let dead = false
-    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number(j.allow) || 0.2, unitMin: j.unitMin || {}, skip: { sup: Array.isArray(j.skip?.sup) ? j.skip.sup : [], list: Array.isArray(j.skip?.list) ? j.skip.list : [] } }) }).catch(() => { /* the label just stays off */ })
+    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number(j.allow) || 0.2, unitMin: j.unitMin || {}, skip: Array.isArray(j.skip) ? j.skip.map(String) : [] }) }).catch(() => { /* the label just stays off */ })
     return () => { dead = true }
-  }, [view, boardDate])
+  // Re-read when picks change, so a newly picked supervisor is still left out (the server says who, by name).
+  }, [view, boardDate, Object.keys(overrides).length, Object.keys(helpers).length])
   // Non-admins receive the rates already in hours (payPerHour = 1 there), so dollars only for admins.
   const PAY = (cleanRates && rateDollars && cleanRates.payPerHour) || 20
   const SHIFT_H = (fc && fc.shiftHours) || 8
@@ -753,7 +754,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     const by: Record<string, { name: string; hours: number; cleans: number; exp: number }> = {}
     let unH = 0, unN = 0, unExp = 0
     const ex = expSrc && expSrc.date === boardDate && view === 'day' ? expSrc : null
-    const skip = ex ? notFieldOf(ex.skip, nameMatches) : () => false
+    const skip = (n: string) => !!ex && ex.skip.some(x => x === n || nameMatches(n, x) && n.trim().split(/\s+/).length > 1 && x.trim().split(/\s+/).length > 1)
     for (const c of activeCleans) {
       if (c.vendor) continue
       const k = keyOf(c)
