@@ -47,7 +47,7 @@ export default function OwnerNotesPage() {
   const today = todayET()
 
   const load = useCallback(async () => {
-    try { setErr(''); const j = await call('GET'); setNotes(j.notes || []); setTodos(j.todos || []); setOwners(j.owners || []) }
+    try { setErr(''); const j = await call('GET'); setNotes(j.notes || []); setTodos((j.todos || []).filter((t: any) => !t.checklist_key)) /* the launch checklist lives on Onboarding to-dos */; setOwners(j.owners || []) }
     catch (e: any) { setErr(e.message || 'Could not load the list.') } finally { setLoading(false) }
   }, [])
   useEffect(() => { load() }, [load])

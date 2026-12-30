@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { requireLevel } from '@/lib/access'
 import { listRecords } from '@/lib/owner-onboard-server'
+import { ensureLaunch } from '@/lib/onboarding-launch-server'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,8 @@ export async function GET(req: NextRequest) {
   const gate = await requireLevel('owner-notes', 'view')
   if (!gate.ok) return gate.res
   try {
+    // THE LAUNCH CHECKLIST (2026-12-30): every owner in onboarding has its seven rows before the list is read.
+    await ensureLaunch().catch(() => null)
     const db = supabaseAdmin()
     const owner = str(req.nextUrl.searchParams.get('owner'), 160)
     let nq = db.from('owner_notes').select('*').is('deleted_at', null).order('happened_on', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).limit(1000)
@@ -84,7 +87,7 @@ export async function PATCH(req: NextRequest) {
     if ('due_date' in b) p.due_date = dateOrNull(b.due_date)
     if ('assignee' in b) p.assignee = str(b.assignee, 120) || null
     if ('priority' in b) p.priority = b.priority === 'high' ? 'high' : 'normal'
-    if ('status' in b) { p.status = b.status === 'done' ? 'done' : 'open'; p.done_at = p.status === 'done' ? now : null; p.done_by = p.status === 'done' ? by : null }
+    if ('status' in b) { p.status = b.status === 'done' ? 'done' : 'open'; p.done_at = p.status === 'done' ? now : null; p.done_by = p.status === 'done' ? by : null; p.status_by_hand = true }
     const { data, error } = await db.from('owner_todos').update(p).eq('id', id).is('deleted_at', null).select('*').single()
     if (error) return bad(error.message, 500)
     return NextResponse.json({ ok: true, todo: data })

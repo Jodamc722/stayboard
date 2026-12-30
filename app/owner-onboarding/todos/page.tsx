@@ -6,7 +6,8 @@
 // more stuff. Can you organize it a little bit better?").
 //   · Owners sit in fixed groups by live date (ownerGroup). Nothing about a tick changes the order. What you tick stays
 //     where it is, crossed out, until Refresh, so a slip can be undone.
-//   · One card per owner: the next step, what we wait on the owner for, our to-dos, then our set-up steps, folded.
+//   · One card per owner: the next step, what we wait on the owner for, our to-dos, the launch
+//     checklist, then our set-up steps, folded.
 //   · Our set-up (business model, owner portal, channels…) is the onboarding board's own steps, so both pages agree. It is
 //     internal: the owner's page shows only its own big steps.
 //   · Add details: type or dictate rough notes; AI turns them into a clean note and to-dos (/api/owner-notes/organize);
@@ -17,12 +18,13 @@ import { Shell } from '@/components/Shell'
 import { Plus, RefreshCw, X, Square, CheckSquare, Sparkles, Loader2, ExternalLink, ChevronDown, Search, AlertTriangle, Check } from 'lucide-react'
 import { readRow, pendingOf, isComplete, shortDate, type Read, type NextRow } from '@/lib/owner-onboard-next'
 import { B_STEPS, OWNER_GROUPS, ownerGroup, sortOwners, sortTodos, progress, type BRow, type BState, type BStepKey, type OwnerGroup } from '@/lib/onboard-board-rules'
+import { LAUNCH_ORDER } from '@/lib/onboarding-launch'
 
 type Note = { id: string; owner_name: string; oo_code: string | null; property: string | null; kind: string; title: string | null; body: string; raw: string | null; happened_on: string | null; source: string; created_at: string }
-type Todo = { id: string; owner_name: string; oo_code: string | null; property: string | null; note_id: string | null; title: string; detail: string | null; status: 'open' | 'done'; priority: 'high' | 'normal'; due_date: string | null; assignee: string | null; created_at: string; done_at: string | null }
+type Todo = { id: string; owner_name: string; oo_code: string | null; property: string | null; note_id: string | null; title: string; detail: string | null; status: 'open' | 'done'; priority: 'high' | 'normal'; due_date: string | null; assignee: string | null; created_at: string; done_at: string | null; checklist_key?: string | null }
 type Draft = { ownerCode: string | null; ownerName: string; property: string; kind: string; title: string; note: string; todos: { keep: boolean; title: string; due_date: string | null; assignee: string | null; priority: 'high' | 'normal' }[] }
 type Filter = 'all' | 'todos' | 'due' | 'owner'
-type Card = { key: string; name: string; home: string; read: Read | null; todos: Todo[]; notes: Note[]; live: string; group: OwnerGroup; homes: BRow[] }
+type Card = { key: string; name: string; home: string; read: Read | null; todos: Todo[]; launch: Todo[]; notes: Note[]; live: string; group: OwnerGroup; homes: BRow[] }
 
 const KIND_LABEL: Record<string, string> = { call: 'Call', meeting: 'Meeting', email: 'Email', text: 'Text', note: 'Note' }
 const inp = 'w-full rounded-lg border border-line bg-white px-2.5 py-2 text-[16px] sm:text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-brand-200'
@@ -76,14 +78,14 @@ export default function OnboardingTodosPage() {
       if (l.archived) continue
       const read = readRow(l as NextRow, today, now)
       const live = String(l.liveSince || l.liveDate || '').slice(0, 10)
-      byKey.set(l.code, { key: l.code, name: l.ownerName || 'Owner', home: [l.property, l.unitLabel].filter(Boolean).join(' · '), read, todos: [], notes: [], live,
+      byKey.set(l.code, { key: l.code, name: l.ownerName || 'Owner', home: [l.property, l.unitLabel].filter(Boolean).join(' · '), read, todos: [], launch: [], notes: [], live,
         group: ownerGroup({ inOnboarding: true, live: read.status.key === 'live', liveDate: String(l.liveDate || '') }, today), homes: rows.filter(r => r.ref === l.ref) })
     }
     const keyOf = (x: { oo_code: string | null; owner_name: string }) => (x.oo_code && byKey.has(x.oo_code) ? x.oo_code : (owners.find(o => o.name.toLowerCase() === x.owner_name.trim().toLowerCase())?.code || 'name:' + x.owner_name.trim().toLowerCase()))
-    const get = (x: { oo_code: string | null; owner_name: string; property: string | null }) => { const k = keyOf(x); if (!byKey.has(k)) byKey.set(k, { key: k, name: x.owner_name, home: x.property || '', read: null, todos: [], notes: [], live: '', group: 'other', homes: [] }); return byKey.get(k)! }
-    for (const t of todos) if (t.status === 'open' || kept.has(t.id)) get(t).todos.push(t)
+    const get = (x: { oo_code: string | null; owner_name: string; property: string | null }) => { const k = keyOf(x); if (!byKey.has(k)) byKey.set(k, { key: k, name: x.owner_name, home: x.property || '', read: null, todos: [], launch: [], notes: [], live: '', group: 'other', homes: [] }); return byKey.get(k)! }
+    for (const t of todos) { if (t.checklist_key) { if (byKey.has(keyOf(t))) get(t).launch.push(t) } else if (t.status === 'open' || kept.has(t.id)) get(t).todos.push(t) }
     for (const n of notes) get(n).notes.push(n)
-    for (const c of Array.from(byKey.values())) c.todos = sortTodos(c.todos)
+    for (const c of Array.from(byKey.values())) { c.todos = sortTodos(c.todos); c.launch.sort((a, b) => (LAUNCH_ORDER[a.checklist_key || ''] ?? 9) - (LAUNCH_ORDER[b.checklist_key || ''] ?? 9)) }
     return sortOwners(Array.from(byKey.values()))
   }, [links, notes, todos, owners, today, rows, kept])
 
@@ -97,7 +99,7 @@ export default function OnboardingTodosPage() {
     return c.todos.length > 0
   })
   const groups = OWNER_GROUPS.map(g => ({ ...g, cards: shown.filter(c => c.group === g.key) })).filter(g => g.cards.length)
-  const openTodos = todos.filter(t => t.status === 'open')
+  const openTodos = todos.filter(t => t.status === 'open' && !t.checklist_key)
   const lateTodos = openTodos.filter(t => t.due_date && t.due_date < today).length
   const dueToday = openTodos.filter(t => t.due_date === today).length
 
@@ -216,7 +218,21 @@ function OwnerCard({ c, today, onTick, onStep, onAdd, onDetails }: { c: Card; to
         </form>
       ) : null}
 
-      {c.homes.length ? <Setup homes={c.homes} onStep={onStep} /> : null}
+      {c.launch.length ? (
+        <div className="mt-3 border-t border-line pt-2">
+          <p className="text-[12.5px] font-semibold text-ink">Launch checklist, {c.launch.filter(t => t.status === 'done').length} of {c.launch.length} done</p>
+          <ul aria-label="Launch checklist" className="mt-1 grid gap-x-6 sm:grid-cols-2">
+            {c.launch.map(t => (
+              <li key={t.id} className="flex items-start gap-1">
+                <button onClick={() => onTick(t)} aria-label={(t.status === 'done' ? 'Mark not done: ' : 'Mark done: ') + t.title} className="-ml-2 flex h-9 w-9 shrink-0 items-center justify-center text-ink">{t.status === 'done' ? <CheckSquare size={17} className="text-emerald-700" /> : <Square size={17} />}</button>
+                <span className={'min-w-0 flex-1 py-2 text-[13px] ' + (t.status === 'done' ? 'text-muted' : 'font-semibold text-ink')}>{t.title}{t.detail ? <span className="block text-[12px] font-normal text-muted">{t.detail}</span> : null}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {c.homes.length ? <Setup homes={c.homes} skip={c.launch.some(t => t.checklist_key === 'automations')} onStep={onStep} /> : null}
 
       {last ? (
         <div className="mt-3 border-t border-line pt-2">
@@ -244,13 +260,15 @@ function OwnerCard({ c, today, onTick, onStep, onAdd, onDetails }: { c: Card; to
 
 const STEP_TONE: Record<BState, string> = { done: 'text-emerald-700', doing: 'text-amber-700', issue: 'text-rose-700', todo: 'text-ink', na: 'text-muted' }
 /** Our own set-up steps for one owner, folded to one line. Steps keep the board's order whether or not they are done. */
-function Setup({ homes, onStep }: { homes: BRow[]; onStep: (home: BRow, step: BStepKey, done: boolean) => void }) {
+function Setup({ homes, skip, onStep }: { homes: BRow[]; /** automations are already on the launch checklist above */ skip: boolean; onStep: (home: BRow, step: BStepKey, done: boolean) => void }) {
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState(homes[0].key)
   const home = homes.find(h => h.key === at) || homes[0]
-  const sum = homes.map(progress).reduce((a, p) => ({ done: a.done + p.done, total: a.total + p.total }), { done: 0, total: 0 })
-  const left = B_STEPS.filter(s => homes.some(h => !['done', 'na'].includes(h.cells[s.key].state)))
-  const steps = B_STEPS.filter(s => home.cells[s.key].state !== 'na')
+  const list = B_STEPS.filter(s => !(skip && s.key === 'automations'))
+  const count = (h: BRow) => progress(h, list)
+  const sum = homes.map(count).reduce((a, p) => ({ done: a.done + p.done, total: a.total + p.total }), { done: 0, total: 0 })
+  const left = list.filter(s => homes.some(h => !['done', 'na'].includes(h.cells[s.key].state)))
+  const steps = list.filter(s => home.cells[s.key].state !== 'na')
   return (
     <div className="mt-3 border-t border-line pt-2">
       <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="flex min-h-[32px] w-full items-center gap-2 text-left text-[12.5px] text-muted">
@@ -258,7 +276,7 @@ function Setup({ homes, onStep }: { homes: BRow[]; onStep: (home: BRow, step: BS
         <ChevronDown size={14} className={'shrink-0 ' + (open ? 'rotate-180' : '')} />
       </button>
       {open ? <div className="mt-1">
-        {homes.length > 1 ? <div role="group" aria-label="Home" className="mb-1 flex flex-wrap gap-1.5">{homes.map(h => { const p = progress(h); return <button key={h.key} type="button" aria-pressed={h.key === home.key} onClick={() => setAt(h.key)} className={'min-h-[32px] rounded-full border px-3 text-[12px] ' + (h.key === home.key ? 'border-ink bg-ink font-semibold text-white' : 'border-line bg-white text-ink')}>{h.name} · {p.done} of {p.total}</button> })}</div> : null}
+        {homes.length > 1 ? <div role="group" aria-label="Home" className="mb-1 flex flex-wrap gap-1.5">{homes.map(h => { const p = count(h); return <button key={h.key} type="button" aria-pressed={h.key === home.key} onClick={() => setAt(h.key)} className={'min-h-[32px] rounded-full border px-3 text-[12px] ' + (h.key === home.key ? 'border-ink bg-ink font-semibold text-white' : 'border-line bg-white text-ink')}>{h.name} · {p.done} of {p.total}</button> })}</div> : null}
         <ul className="grid gap-x-6 sm:grid-cols-2">{steps.map(s => {
           const c = home.cells[s.key], done = c.state === 'done', own = c.mark?.s === 'done'
           const box = 'flex h-9 w-9 shrink-0 items-center justify-center -ml-2 '

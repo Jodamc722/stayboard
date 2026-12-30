@@ -24,6 +24,7 @@ import { botanicaListings } from './guesty-bridge'
 import { hotelKeptRooms } from './botanica-active'
 import { codeKey, nameKey } from './botanica-rule'
 import { fromCb, fromGy, holdCb, emptyHeld, type CbHeld } from './segment-stays'
+import { maybePorted, type Booked } from './booking-window'
 export { fromCb, fromGy, holdCb, emptyHeld, type CbHeld }
 
 export type Segment = 'garden' | 'botanica'
@@ -53,6 +54,8 @@ export function partNights(x: Dated, p: StayPart, lo: number, hi: number): numbe
 export type SegStay = {
   id: string; origin: 'cloudbeds' | 'guesty'; status: string; guest: string | null; checkIn: string; checkOut: string; nights: number
   source: string | null; bookedAt: string | null; balance: number | null; total: number; rent: number; fees: number; other: number; parts: StayPart[]
+  /** When it was really booked, New York time, and how far ahead (lib/garden/booking-window): `bookedAt` is each system's raw stamp. */
+  booked: Booked
   /** What `total` is: 'room' = room revenue before taxes and fees, 'gross' = Cloudbeds' reservation total (taxes and fees in it). */
   basis: 'room' | 'gross'
   /** A Cloudbeds stay with about $0 room revenue (lib/garden/botanica-rule rateMissing): its nights count, its $0 is never averaged into ADR. */
@@ -77,7 +80,8 @@ export function parseFilter(sp: { get(k: string): string | null }): StayFilter {
   if (sp.get('rev') === 'rent') f.rentOnly = true
   return f
 }
-export const leadDays = (st: { checkIn: string; bookedAt: string | null }): number | null => { if (!st.bookedAt) return null; const d = Math.round((Date.parse(st.checkIn + 'T00:00:00Z') - Date.parse(String(st.bookedAt).slice(0, 10) + 'T00:00:00Z')) / 86400000); return Number.isFinite(d) && d >= 0 ? d : null }
+/** Days between the booking and the arrival, the one figure every report uses (lib/garden/booking-window). */
+export const leadDays = (st: { booked: Booked }): number | null => st.booked.lead
 const s = (v: any) => (v == null ? '' : String(v))
 const num = (v: any) => { const n = Number(v); return Number.isFinite(n) ? n : 0 }
 export const roomNumber = (name: string) => (s(name).match(/\b(\d{3,4})\b/) || [])[1] || ''
@@ -134,6 +138,20 @@ async function holdCodes(held: CbHeld, codes: unknown[]): Promise<boolean> {
   return ok
 }
 
+/** Bookings moved over from Guesty carry the move's date in Cloudbeds: put Guesty's own record on them (`r.guesty`).
+ *  false when the read failed (those bookings then keep the date Cloudbeds has, and the caller marks the numbers partial). */
+async function addGuestyDates(rows: any[]): Promise<boolean> {
+  const want = rows.filter(r => maybePorted(r) && codeKey(r.tpi)), codes = Array.from(new Set(want.map(r => s(r.tpi).trim())))
+  let ok = true
+  for (let i = 0; i < codes.length; i += 150) {
+    const { data, error } = await supabaseAdmin().from('guesty_reservations').select('confirmation_code,created_at,check_in').in('confirmation_code', codes.slice(i, i + 150)).limit(1000)
+    if (error) { ok = false; continue }
+    const by = new Map(((data || []) as any[]).map(g => [codeKey(g.confirmation_code), g]))
+    for (const r of want) { const g = by.get(codeKey(r.tpi)); if (g) r.guesty = g }
+  }
+  return ok
+}
+
 export async function loadStays(from: string, to: string): Promise<{ rooms: SegRoom[]; stays: SegStay[]; partial: boolean }> {
   const db = supabaseAdmin()
   const { rooms, botanica, listingRoom } = await segmentRooms()
@@ -147,6 +165,7 @@ export async function loadStays(from: string, to: string): Promise<{ rooms: SegR
       .select(GY_COLS)
       .in('listing_id', ids).lte('check_in', to < BEFORE_CUTOVER ? to : BEFORE_CUTOVER).gt('check_out', from).order('id').range(a, b), 20) : Promise.resolve({ rows: [] as any[], truncated: false }),
   ])
+  const dated = await addGuestyDates(cb.rows as any[])
   const held = emptyHeld()
   const stays: SegStay[] = []
   for (const r of (cb.rows as any[])) { const st = fromCb(r, botanica); if (st) { holdCb(held, r); stays.push(st) } }
@@ -154,7 +173,7 @@ export async function loadStays(from: string, to: string): Promise<{ rooms: SegR
   const matched = await holdCodes(held, (gy.rows as any[]).map(r => r.confirmation_code))
   for (const r of (gy.rows as any[])) { const st = fromGy(r, listingRoom, held); if (st) stays.push(st) }
   // partial = a read stopped early (an error or the page ceiling) or the code match failed: say so.
-  return { rooms, stays, partial: !!(cb as any).truncated || !!(gy as any).truncated || !matched }
+  return { rooms, stays, partial: !!(cb as any).truncated || !!(gy as any).truncated || !matched || !dated }
 }
 
 /** Bookings MADE in [from, to], for any stay date (Cloudbeds by its created date, Guesty Botanica by
@@ -170,7 +189,7 @@ export async function loadBooked(from: string, to: string): Promise<{ stays: Seg
     ids.length ? pageRows<any>((a, b) => db.from('guesty_reservations').select(GY_COLS).in('listing_id', ids).lte('check_in', BEFORE_CUTOVER).gte('created_at', from).lt('created_at', end).order('id').range(a, b), 20) : Promise.resolve({ rows: [] as any[], truncated: false }),
   ])
   const held = emptyHeld(), stays: SegStay[] = []
-  let matchFailed = false
+  let matchFailed = !(await addGuestyDates(cb.rows as any[]))
   for (const r of (cb.rows as any[])) { const st = fromCb(r, botanica); if (st) { holdCb(held, r); stays.push(st) } }
   // A Guesty stay Cloudbeds holds may have been created outside this window there: check by code, then guest + arrival.
   const gyRows = gy.rows as any[]

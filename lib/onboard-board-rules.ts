@@ -47,7 +47,7 @@ export type BFacts = {
     ownerLinked: boolean; model: string; portal: string | null; photos: number; optimizedAt: string; fee: number | null; feeLikeUnits: number | null
     taxOwn: number | null; taxAccount: number | null; city: string; cityTax: number | null; channels: BChannel[]
   }
-  breezeway: boolean; pacerSent: string; pricelabs: { by: string; at: string } | null
+  automationsTicked: boolean; breezeway: boolean; pacerSent: string; pricelabs: { by: string; at: string } | null
 }
 const MIN_PHOTOS = 5
 const MAIN = ['airbnb2', 'homeaway2', 'bookingCom']
@@ -85,7 +85,8 @@ export function readSteps(f: BFacts): Record<BStepKey, BCell> {
   out.taxes = !l ? noListing : tax === null ? { state: 'todo', detail: 'No taxes on the listing.' }
     : l.taxOwn === null && l.cityTax !== null && Math.abs(l.cityTax - tax) > 0.001 ? { state: 'issue', value: pct(tax), detail: 'Uses the account default of ' + pct(tax) + '. Our other ' + l.city + ' homes charge ' + pct(l.cityTax) + '.' }
     : { state: 'done', value: pct(tax), detail: pct(tax) + (l.taxOwn === null ? ' from the Guesty account default.' : ' set on the listing.') }
-  out.automations = { state: 'todo', detail: 'Lighthouse cannot see Guesty automations, so mark it here once they are on.' }
+  // The to-dos page's launch checklist has the same item, ticked by a person, so a tick there counts here.
+  out.automations = f.automationsTicked ? { state: 'done', detail: 'Ticked on the launch checklist.' } : { state: 'todo', detail: 'Lighthouse cannot see Guesty automations. Tick it on the launch checklist, or mark it here.' }
   out.pricelabs = f.pricelabs ? { state: 'done', detail: 'Marked set up in PriceLabs ' + day(f.pricelabs.at) + '.' }
     : f.pacerSent ? { state: 'doing', value: 'Sent', detail: 'Sent to Pacer ' + day(f.pacerSent) + '. Mark it done once the rates are in PriceLabs.' }
     : { state: 'todo', detail: 'Not sent to Pacer yet, and nobody has marked it set up.' }
@@ -118,8 +119,8 @@ export function withMark(auto: BCell, m: BMark | undefined): BCell {
 
 /** What the page gets. `key` is an opaque handle: the onboarding code opens the owner's own page, so it stays on the server. */
 export type BRow = { key: string; /** the owner's own handle, shared by all their homes */ ref: string; name: string; owner: string; listingId: string; liveDate: string; live: boolean; units: number; cells: Record<BStepKey, BCell> }
-export function progress(r: Pick<BRow, 'cells'>): { done: number; total: number } {
-  const xs = B_STEPS.map(s => r.cells[s.key]).filter(c => c.state !== 'na')
+export function progress(r: Pick<BRow, 'cells'>, steps: { key: BStepKey }[] = B_STEPS): { done: number; total: number } {
+  const xs = steps.map(s => r.cells[s.key]).filter(c => c.state !== 'na')
   return { done: xs.filter(c => c.state === 'done').length, total: xs.length }
 }
 /** Not live first, soonest live date first, no date after the dated ones; then live homes with steps still open. */

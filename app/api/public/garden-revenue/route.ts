@@ -1,5 +1,5 @@
 // THE REVENUE REPORT BY LINK — the data behind /report/garden-revenue (lib/garden/revenue-share).
-//   GET  ?from=&to=&ahead=&scope=&ch=&rt=&wing=&los=&lead=&origin=   (&depth=1 → the in-depth report and the views data)
+//   GET  ?from=&to=&ahead=&scope=&ch=&rt=&wing=&los=&lead=&origin=   (&depth=1 → the in-depth report and the views data; &window=1 → the booking window rows)
 //   POST { refresh: true }   read Cloudbeds now (at most once every three minutes)
 // Opens on the link's own passcode (or a Lighthouse login). No guest names leave this route.
 import { NextRequest, NextResponse } from 'next/server'
@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
   const filter = parseFilter(sp)
   try {
     if (sp.get('nightly')) { const { gardenNightly } = await import('@/lib/garden/nightly'); return NextResponse.json({ ok: true, shared: true, ...(await gardenNightly()) }) }
+    if (sp.get('window') && from && to) { const { gardenBookingWindow } = await import('@/lib/garden/booking-window-data'); return NextResponse.json({ ok: true, shared: true, ...(await gardenBookingWindow(from, to >= from ? to : from, sp.get('by') === 'booked' ? 'booked' : 'arrival', filter)) }) }
     if (sp.get('depth') && from && to) { const { gardenDepth } = await import('@/lib/garden/report-depth'); return NextResponse.json(forLink({ ok: true, ...(await gardenDepth(from, to >= from ? to : from, scope, filter)) })) }
     return NextResponse.json(forLink({ ok: true, ...(await gardenRevenue({ from, to, ahead: Number(sp.get('ahead')) || undefined, scope, filter })) }))
   } catch (e: any) { return NextResponse.json({ ok: false, error: String(e?.message || e).slice(0, 300) }) }

@@ -11,7 +11,7 @@
 import 'server-only'
 import { supabaseAdmin } from '../supabase-admin'
 import { cbGet, cloudbedsConfigured } from './cloudbeds'
-import { loadStays, loadBooked, narrow, filterActive, type Scope, type StayFilter, roomNights, roomsOn, sellableRooms } from './segments'
+import { loadStays, loadBooked, narrow, filterActive, leadDays, type Scope, type StayFilter, roomNights, roomsOn, sellableRooms } from './segments'
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 const addDays = (s: string, n: number) => ymd(new Date(Date.parse(s + 'T12:00:00Z') + n * 86400000))
@@ -91,7 +91,7 @@ export async function gardenRevenue(opts: { from?: string; to?: string; ahead?: 
   const N = narrow(seg, scope, filter, channelName)
   const scoped = N.stays as any[]
   void prevQ
-  const asRow = (x: any) => ({ id: x.id, status: x.status, check_in: x.checkIn, check_out: x.checkOut, nights: x.nights, total: x.total, balance: x.balance, source: x.source, room_ids: x.parts.map((p: any) => p.room), parts: x.parts, room_names: x.rooms, guest_name: x.guest, booked_at: x.bookedAt, origin: x.origin, basis: x.basis, rent: x.rent, fees: x.fees, other: x.other })
+  const asRow = (x: any) => ({ id: x.id, status: x.status, check_in: x.checkIn, check_out: x.checkOut, nights: x.nights, total: x.total, balance: x.balance, source: x.source, room_ids: x.parts.map((p: any) => p.room), parts: x.parts, room_names: x.rooms, guest_name: x.guest, booked_at: x.bookedAt, booked_on: x.booked.d, lead: leadDays(x), origin: x.origin, basis: x.basis, rent: x.rent, fees: x.fees, other: x.other })
   // Sellable rooms per type: the physical (non-virtual) rooms Cloudbeds lists under it. The
   // calendar carries what is left per night, not the type's size, so the size comes from here.
   const RM = ((roomsQ.data || []) as any[]).filter(r => r.virtual !== true && r.virtual !== 'true')
@@ -119,7 +119,7 @@ export async function gardenRevenue(opts: { from?: string; to?: string; ahead?: 
     const perNight = num(r.total) / (stayN * units)
     const c = ch[channelName(r.source)] = ch[channelName(r.source)] || { channel: channelName(r.source), bookings: 0, nights: 0, revenue: 0, leadSum: 0, leadN: 0, losSum: 0, cancelled: 0 }
     c.bookings++; c.losSum += stayN
-    if (r.booked_at) { const lead = Math.round((Date.parse(r.check_in) - Date.parse(String(r.booked_at).slice(0, 10))) / 86400000); if (lead >= 0) { c.leadSum += lead; c.leadN++ } }
+    if (r.lead != null) { c.leadSum += r.lead; c.leadN++ }
     // Nights and revenue counted only inside the window, night by night (a stay crossing the edge is split).
     for (let d = Date.parse(r.check_in + 'T00:00:00Z'); d < Date.parse(r.check_out + 'T00:00:00Z'); d += 86400000) {
       if (d < lo || d >= hi) continue
@@ -206,7 +206,7 @@ export async function gardenRevenue(opts: { from?: string; to?: string; ahead?: 
     guesty: { units: 0, bookings: R.filter(r => r.origin === 'guesty' && r.status !== 'canceled').length, revenue: Math.round(R.filter(r => r.origin === 'guesty' && r.status !== 'canceled').reduce((a, r) => a + num(r.total), 0)) },
     bookings: live.slice().sort((a, b) => String(a.check_in).localeCompare(String(b.check_in))).slice(0, 1500).map(r => ({
       id: r.id, guest: r.guest_name || null, rooms: r.room_names || null, checkIn: r.check_in, checkOut: r.check_out, nights: num(r.nights) || null,
-      channel: channelName(r.source), total: Math.round(num(r.total)), balance: r.balance != null ? Math.round(num(r.balance)) : null, status: r.status, bookedAt: r.booked_at || null, origin: r.origin,
+      channel: channelName(r.source), total: Math.round(num(r.total)), balance: r.balance != null ? Math.round(num(r.balance)) : null, status: r.status, bookedAt: r.booked_on || null, origin: r.origin,
     })),
     bookingsTotal: live.length,
   }

@@ -9,6 +9,7 @@
 // Two things are added: a switch for which side the report is for, and the three sides next to each
 // other for the same period. The Botanica link Margaux opens is untouched.
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { BookingWindowView } from '@/components/GardenBookingWindow'
 
 type Day = { date: string; dow: string; inv: number; rns: number; rev: number; cleaning: number; arr?: number; arrNights?: number; arrLead?: number; arrLeadCnt?: number; unpriced?: number }
 type Scope = 'all' | 'garden' | 'botanica'
@@ -101,6 +102,8 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
   const [scope, setScope] = useState<Scope>('all')
   // Margaux 12-15: click a date in the daily table and the Hotel/Botanica comparison shows that one day; click again (or "Whole range") to go back.
   const [pickDay, setPickDay] = useState<string | null>(null)
+  const [windowOpen, setWindowOpen] = useState(false)
+  const closeWindow = useCallback(() => setWindowOpen(false), [])
 
   const load = useCallback(async () => {
     try {
@@ -160,6 +163,7 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
 
   return (
     <div id="gnightly" className="print:bg-white" style={{ fontFamily: 'var(--font-ui)' }}>
+      {windowOpen ? <BookingWindowView api={api} from={range.from} to={range.to} onClose={closeWindow} /> : null}
       <style dangerouslySetInnerHTML={{ __html: '@media print { body * { visibility: hidden } #gnightly, #gnightly * { visibility: visible } #gnightly { position: absolute; left: 0; top: 0; width: 100%; padding: 12px } }' }} />
       <div className="relative rounded-2xl bg-neutral-900 shadow-lg overflow-hidden" style={{ printColorAdjust: 'exact', WebkitPrintColorAdjust: 'exact' }}>
         <div className="absolute inset-0 bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-800" aria-hidden="true" />
@@ -215,7 +219,7 @@ export function GardenNightly({ api = '/api/garden/revenue', onLocked }: { api?:
         <Tile label="RevPAR" value={total.inv > 0 ? money(total.rev / total.inv) : '—'} sub="per available night" />
         <Tile label="Cleaning revenue" value={money0(total.cleaning)} sub={'of ' + money0(total.rev) + ' total'} />
         <Tile label="Avg length of stay" value={total.arr > 0 ? total.los.toFixed(1) + ' nights' : '—'} sub={total.arr + ' arrivals in range'} />
-        <Tile label="Booking window" value={total.arr > 0 ? Math.round(total.bookWin) + ' days' : '—'} sub="avg lead time to check-in" />
+        <button type="button" onClick={() => setWindowOpen(true)} className="text-left rounded-2xl hover:ring-2 hover:ring-amber-300 print:pointer-events-none" title="See when the bookings were made"><Tile label="Booking window" value={total.arr > 0 ? (Math.round(total.bookWin * 10) / 10) + ' days' : '—'} sub="avg lead time · tap to see when" /></button>
       </div>
 
       {/* THE THREE SIDES, the same period — the one thing the Botanica link does not have. */}

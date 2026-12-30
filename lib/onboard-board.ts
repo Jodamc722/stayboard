@@ -56,7 +56,7 @@ export const ownerRef = (code: string) => handle(code, 'owner')
 
 type Row = BRow & { code: string }
 export async function readBoard(withTasks: boolean): Promise<{ rows: BRow[]; tasks: BTask[] | null; syncedAt: string }> {
-  const [b, t] = await Promise.all([boardRows(), withTasks ? supabaseAdmin().from('owner_todos').select('id,owner_name,oo_code,property,title,status,due_date,assignee').is('deleted_at', null).eq('status', 'open').order('created_at', { ascending: false }).limit(1000) : null]) // deliberate cap: open tasks only, about 25 today
+  const [b, t] = await Promise.all([boardRows(), withTasks ? supabaseAdmin().from('owner_todos').select('id,owner_name,oo_code,property,title,status,due_date,assignee').is('deleted_at', null).is('checklist_key', null).eq('status', 'open').order('created_at', { ascending: false }).limit(1000) : null]) // deliberate cap: open tasks only, about 25 today
   if (t?.error) throw new Error(t.error.message)
   return { ...forBrowser(b.rows, t ? ((t.data || []) as any[]) : null), syncedAt: b.syncedAt }
 }
@@ -81,12 +81,13 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
   const homes = (await openRecords()).flatMap(homesOf)
   const ids = Array.from(new Set(homes.map(h => h.listingId).filter(Boolean)))
   const some = ids.length ? ids : ['none']
-  const [ls, slim, bz, pl, pacer, mk, live, gOwners] = await Promise.all([
+  const [ls, slim, bz, pl, pacer, mk, live, gOwners, ticked] = await Promise.all([
     db.from('guesty_listings').select('id,nickname,building,bedrooms,address_city,last_optimized,pictures,synced_at,active:raw->>active,owners:raw->owners,prices:raw->prices,taxes:raw->taxes,model:raw->businessModel,uat:raw->>useAccountTaxes,acct:raw->accountTaxes,integrations:raw->integrations').in('id', some),
     db.from('guesty_listings').select('id,nickname,active:raw->>active,building,bedrooms,address_city,listed:raw->>isListed,uat:raw->>useAccountTaxes,fee:raw->prices->>cleaningFee').limit(1000), // deliberate cap: about 340 listings in all, and it only feeds the same-building comparison
     db.from('breezeway_properties').select('reference_property_id').in('reference_property_id', some),
     priceLabsMarks(), getSettingFresh<any>('pacer_new_units', null), marks(), readLive(),
     db.from('guesty_owners').select('id,full_name,email,listing_ids,synced_at,active:raw->>active').limit(1000), // deliberate cap: about 60 owners
+    db.from('owner_todos').select('oo_code').eq('checklist_key', 'automations').eq('status', 'done').is('deleted_at', null).limit(1000), // deliberate cap: one row per owner
   ])
   if (ls.error) throw new Error(ls.error.message)
   const L = new Map(((ls.data || []) as any[]).map(l => [String(l.id), l]))
@@ -101,6 +102,8 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
     const rates = own.filter(x => x.address_city === c).map(x => taxSum(x.taxes)).filter((x): x is number => x !== null)
     cityTax.set(c, rates.length * 2 > others.length ? common(rates) : null)
   }
+  if (ticked.error) throw new Error(ticked.error.message)
+  const autoTicked = new Set(((ticked.data || []) as any[]).map(x => String(x.oo_code)))
   if (gOwners.error) throw new Error(gOwners.error.message)
   // Portal access is judged by the same rules as Friday's "add to the Guesty portal" email, so the two agree.
   const owners: GPOwner[] = ((gOwners.data || []) as any[]).map(o => ({ id: String(o.id), name: String(o.full_name || ''), email: String(o.email || ''), active: o.active === 'true', listingIds: (o.listing_ids || []).map(String), syncedAt: String(o.synced_at || '') }))
@@ -138,7 +141,7 @@ async function boardRows(): Promise<{ rows: Row[]; syncedAt: string }> {
         fee: num(l.prices?.cleaningFee), feeLikeUnits: common(like), city: String(l.address_city || ''), cityTax: cityTax.get(String(l.address_city || '')) ?? null,
         taxOwn: l.uat === 'true' ? null : taxSum(l.taxes), taxAccount: l.uat === 'true' ? taxSum(l.acct) : null, channels,
       } : null,
-      breezeway: inBz.has(h.listingId), pacerSent: String(pacer?.sent?.[h.listingId] || ''), pricelabs: (h.listingId && pl[h.listingId]) || null,
+      automationsTicked: autoTicked.has(r.code), breezeway: inBz.has(h.listingId), pacerSent: String(pacer?.sent?.[h.listingId] || ''), pricelabs: (h.listingId && pl[h.listingId]) || null,
     }
     const auto = readSteps(f), cells = {} as BRow['cells']
     for (const s of B_STEPS) {
