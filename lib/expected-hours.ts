@@ -3,7 +3,8 @@
 // same pending work the Week plan shows), priced from Eric's DRR unit budgets only. Read-only.
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
-import { liveListings } from './multical-data'
+import { rollupBuilding } from './optimize-score'
+import { marketOf } from './segments'
 import { pageRows } from './db-page'
 import { taskTabOf, isDoneStatus } from './task-tabs-rules'
 import { noCodes } from './briefs/field-recap'
@@ -15,15 +16,28 @@ import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, type EhCard, type EhDay } from './expected-hours-rules'
+import { isWorkListing, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, type EhCard, type EhDay } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
 
+/** Every listing a clean can sit on. NOT liveListings(): the calendar drops combined "Full" lock-off listings (Arya
+ *  1002 Full, Capri 109/110 …), but their departure cleans are real work (Hazel 12-30: Arya 1002 Full went missing). */
+async function workListings(): Promise<{ listingId: string; unit: string; building: string; market: string }[]> {
+  const db = supabaseAdmin()
+  const r = await pageRows<any>((a, b) => db.from('guesty_listings').select('id,nickname,title,building,unit,status,address_city').order('id').range(a, b), 3)
+  return (r.rows as any[]).filter(l => isWorkListing(l.status)).map(l => ({
+    listingId: str(l.id),
+    unit: str(l.nickname) || str(l.title) || str(l.unit),
+    building: rollupBuilding(str(l.building), str(l.nickname || l.title)) || 'Other',
+    market: String(marketOf(l.building, l.address_city, l.nickname || l.title) || ''),
+  }))
+}
+
 export async function expectedHours(date: string, market: string): Promise<EhDay & { date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
-    liveListings(),
+    workListings(),
     pageRows<any>((a, b) => db.from('breezeway_tasks_sync').select('id,name,type_department,status,scheduled_date,reference_property_id,home_id,assignees,assignee_name,finished_at')
       .eq('scheduled_date', date).neq('status', 'deleted').order('id').range(a, b), 10),
     db.from('breezeway_properties').select('home_id,reference_property_id,name').limit(3000),
