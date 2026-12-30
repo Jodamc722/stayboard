@@ -201,3 +201,15 @@ export const underCap = (sentToday: number, L: HtaLimits = HTA_LIMITS) => sentTo
 /** The message body: test line (calibration), English, blank line, Spanish. The "Jon's AI assistant (Nico…)" label
  *  is added by lib/slack-label from the event key. */
 export const bodyOf = (s: HtaSettings, managerName: string, t: { en: string; es: string }) => `${testLine(s, managerName)}${t.en}\n\n${t.es}`
+
+// MATCHED BY FIRST NAME ONLY (Vic, PR 692): a close-first-name roster match can pin one person's clock on someone else.
+// In calibration Jon sees the alert with a plain label; in live it is held, never sent to a manager.
+export type FuzzyAction = 'send' | 'label' | 'hold'
+export const fuzzyAction = (mode: HtaMode, fuzzy: boolean): FuzzyAction => (!fuzzy ? 'send' : mode === 'live' ? 'hold' : 'label')
+export const FUZZY_REASON = 'matched by first name only'
+export function withFuzzyNote(t: { en: string; es: string }, names: string[]): { en: string; es: string } {
+  const n = names.map(first).filter(Boolean)
+  if (!n.length) return t
+  const list = n.join(', ')
+  return { en: `${t.en}\nMatched by first name: ${list}. Check before acting.`, es: `${t.es}\nCoincidencia solo por nombre: ${list}. Verificar antes de actuar.` }
+}

@@ -77,13 +77,14 @@ export async function peopleToday(now = Date.now(), opts: { keepAgency?: boolean
   }
   const people: PIn[] = Object.values(by).map(r => {
     let mine0 = cards.filter(c => same(c.name, r.name))
-    if (!mine0.length && opts.rosterMatch) { const hit = nameMatchesRoster(r.name, Array.from(new Set(cards.map(c => c.name)))); if (hit) mine0 = cards.filter(c => c.name === hit) }
+    let fuzzy = false
+    if (!mine0.length && opts.rosterMatch) { const hit = nameMatchesRoster(r.name, Array.from(new Set(cards.map(c => c.name)))); if (hit) { mine0 = cards.filter(c => c.name === hit); fuzzy = true } }
     const mine = mine0.sort((a, b) => String(a.clockIn || '').localeCompare(String(b.clockIn || '')))
     const last = mine[mine.length - 1]
     const sh = shifts.filter(s => same(s.name, r.name)).map(s => s.startAt).filter(Boolean).sort()[0] || null
     const counts: Record<string, number> = {}; for (const m of r.markets) counts[m] = (counts[m] || 0) + 1
     const market = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || null
-    return { name: r.name, market, clockIn: mine[0]?.clockIn || null, open: !!last?.open, shiftStart: sh, tasks: r.tasks, outside: outsideBz.some(n => same(n, r.name)) }
+    return { name: r.name, market, clockIn: mine[0]?.clockIn || null, open: !!last?.open, shiftStart: sh, tasks: r.tasks, outside: outsideBz.some(n => same(n, r.name)), ...(fuzzy ? { fuzzy: true } : {}) }
   })
   return { people, medians, homebaseOk }
 }

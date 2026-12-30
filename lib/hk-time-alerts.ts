@@ -17,7 +17,7 @@ import { JON_SLACK_ID } from './slack-rules'
 import { peopleToday } from './saver-inactivity'
 import { getTaskAutomation } from './auto-inspections'
 import { notFieldOf } from './expected-hours-rules'
-import { HTA_KEY, HTA_LIMITS, readHta, recipientFor, managerOf, notStarted, notStartedText, hoursCheck, hoursText, topRows, inWindow, hoursSlot, notStartedKey, hoursKey, underCap, bodyOf, heldKey, displayNames, hhmm, headAllowed, type HtaSettings, type Vacancy, type HtaClean, type HoursRow } from './hk-time-alerts-rules'
+import { HTA_KEY, HTA_LIMITS, readHta, recipientFor, managerOf, notStarted, notStartedText, hoursCheck, hoursText, topRows, inWindow, hoursSlot, notStartedKey, hoursKey, underCap, bodyOf, heldKey, displayNames, hhmm, headAllowed, fuzzyAction, withFuzzyNote, FUZZY_REASON, type HtaSettings, type Vacancy, type HtaClean, type HoursRow } from './hk-time-alerts-rules'
 
 const LOG = 'hk_time_alerts_log'
 const str = (x: any) => (x == null ? '' : String(x).trim())
@@ -34,7 +34,7 @@ export async function timeAlertsOn(): Promise<boolean> {
   return raw?.mode === 'calibration' || raw?.mode === 'live'
 }
 
-type Candidate = { rule: 'not_started' | 'hours'; key: string; manager: 'miami' | 'broward' | null; market: string | null; person?: string; send: boolean; reason: string; inputs: any; text?: { en: string; es: string }; taskIds?: string[] }
+type Candidate = { rule: 'not_started' | 'hours'; key: string; manager: 'miami' | 'broward' | null; market: string | null; person?: string; send: boolean; reason: string; inputs: any; text?: { en: string; es: string }; taskIds?: string[]; fuzzy?: string[] }
 
 /** Everything the two rules decide right now, sent or held, with the reason. Reads only. */
 export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean } = {}): Promise<{ day: string; homebaseOk: boolean; candidates: Candidate[]; noMatch: string[]; dropped: { name: string; reason: string }[]; error?: string }> {
@@ -68,6 +68,7 @@ export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean 
   // Breezeway name ↔ Homebase card, with the roster fallback ("shaany espinoza" ↔ "Shaany Christian").
   const cardNames = Array.from(new Set(cards.map(c => str(c.name)).filter(Boolean)))
   const cardOf = (bzName: string): string | null => cardNames.find(n => nameMatches(n, bzName)) || nameMatchesRoster(bzName, cardNames)
+  const cardFuzzy = (bzName: string): boolean => !cardNames.some(n => nameMatches(n, bzName)) && !!nameMatchesRoster(bzName, cardNames)
   const matched = new Set(people.map(p => cardOf(p.name)).filter(Boolean) as string[])
   // ALL of today's cards (Nico 12-30: open-only was empty once people clocked out).
   const noMatch = cardNames.filter(n => { const c = cards.find(x => str(x.name) === n); return (!c?.role || /housekeep|clean|turn/i.test(str(c.role))) && !matched.has(n) && !notField(n) && !hidden.some(h => nameMatches(h, n)) })
@@ -98,8 +99,12 @@ export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean 
     for (const p of tracked) {
       const x = notStarted({ ...p, outside: !!p.outside }, nowMs, { dayStartMs, vacancy, departMin })
       const mgr = managerOf(p.market)
-      out.push({ rule: 'not_started', key: notStartedKey(p.name), manager: mgr, market: p.market, person: p.name, send: x.fire, reason: x.reason, inputs: x.inputs,
-        ...(x.fire ? { text: notStartedText(mgr ? s.names[mgr] : 'team', p.name, x, p.clockIn, shown[p.name]), taskIds: p.tasks.filter(t => !t.finished_at && !t.started_at).map(t => t.id) } : {}) })
+      const fa = fuzzyAction(s.mode, !!p.fuzzy)
+      const inputs = p.fuzzy ? { ...x.inputs, fuzzy: true } : x.inputs
+      if (x.fire && fa === 'hold') { out.push({ rule: 'not_started', key: notStartedKey(p.name), manager: mgr, market: p.market, person: p.name, send: false, reason: FUZZY_REASON, inputs }); continue }
+      const t0 = x.fire ? notStartedText(mgr ? s.names[mgr] : 'team', p.name, x, p.clockIn, shown[p.name]) : null
+      out.push({ rule: 'not_started', key: notStartedKey(p.name), manager: mgr, market: p.market, person: p.name, send: x.fire, reason: x.reason, inputs,
+        ...(t0 ? { text: fa === 'label' ? withFuzzyNote(t0, [shown[p.name] || p.name]) : t0, taskIds: p.tasks.filter(t => !t.finished_at && !t.started_at).map(t => t.id), ...(p.fuzzy ? { fuzzy: [p.name] } : {}) } : {}) })
     }
   }
 
@@ -111,26 +116,34 @@ export async function evaluateNow(nowMs = Date.now(), o: { forceHours?: boolean 
     else {
       const dupIds = new Set(eh.dups.map(d => d.id))
       const rows: Record<'miami' | 'broward', HoursRow[]> = { miami: [], broward: [] }
+      const fuzzyRow = new Set<string>()
       for (const p of tracked) {
         const cn = cardOf(p.name)
         const mine = cn ? cards.filter(c => str(c.name) === cn) : []
         // Names and hours only: the timecard's wage and cost never leave here.
         const clockedMin = mine.length ? Math.round(mine.reduce((a, c) => a + (Number(c.hours) || 0), 0) * 60) : null
-        const ehp = eh.people.find(x => nameMatches(x.name, p.name)) || eh.people.find(x => x.name === nameMatchesRoster(p.name, eh.people.map(y => y.name)))
+        const ehExact = eh.people.find(x => nameMatches(x.name, p.name))
+        const ehp = ehExact || eh.people.find(x => x.name === nameMatchesRoster(p.name, eh.people.map(y => y.name)))
+        const fz = !!cn && cardFuzzy(p.name) || (!ehExact && !!ehp)
         const cleans: HtaClean[] = (ehp?.cleans || []).map(c => ({ id: c.id, unit: c.unit, min: c.min, share: c.share, done: c.done, est: !!c.est, dup: !!c.dup }))
         const runningMin: Record<string, number> = {}
         for (const t of p.tasks) if (t.kind === 'clean' && t.started_at && !t.finished_at) runningMin[t.id] = Math.max(0, Math.round((nowMs - Date.parse(t.started_at)) / 60000))
         const laundry = p.tasks.some(t => /laundry|lavander/i.test(str(t.name)))
         const h = hoursCheck({ name: p.name, outside: !!p.outside, clockedMin, cleans, runningMin, laundry, dupIds: p.tasks.map(t => t.id).filter(id => dupIds.has(id)) })
         const mgr = managerOf(p.market)
-        if (h.fire && h.row && mgr) rows[mgr].push({ ...h.row, display: shown[p.name] })
+        const fa = fuzzyAction(s.mode, fz)
+        if (h.fire && h.row && mgr && fa === 'hold') out.push({ rule: 'hours', key: 'hours-person:' + p.name, manager: mgr, market: p.market, person: p.name, send: false, reason: FUZZY_REASON, inputs: { ...h.inputs, fuzzy: true } })
+        else if (h.fire && h.row && mgr) { rows[mgr].push({ ...h.row, display: shown[p.name] }); if (fz) fuzzyRow.add(p.name) }
         else out.push({ rule: 'hours', key: 'hours-person:' + p.name, manager: mgr, market: p.market, person: p.name, send: false, reason: h.fire ? 'no manager for this market' : h.reason, inputs: h.inputs })
       }
       for (const mgr of ['miami', 'broward'] as const) {
         const top = topRows(rows[mgr])
         for (const r of rows[mgr].filter(r => !top.includes(r))) out.push({ rule: 'hours', key: 'hours-person:' + r.name, manager: mgr, market: null, person: r.name, send: false, reason: 'not in the top 3', inputs: { overMin: Math.round(r.over) } })
         if (!top.length) continue
-        out.push({ rule: 'hours', key: hoursKey(mgr), manager: mgr, market: null, send: true, reason: 'over', inputs: { people: top.map(r => ({ name: r.name, overMin: Math.round(r.over), clockedMin: r.clockedMin, allottedMin: Math.round(r.allottedMin), cleans: r.n })) }, text: hoursText(s.names[mgr], top) })
+        const fzTop = top.filter(r => fuzzyRow.has(r.name))
+        const ht = hoursText(s.names[mgr], top)
+        out.push({ rule: 'hours', key: hoursKey(mgr), manager: mgr, market: null, send: true, reason: 'over', inputs: { people: top.map(r => ({ name: r.name, overMin: Math.round(r.over), clockedMin: r.clockedMin, allottedMin: Math.round(r.allottedMin), cleans: r.n, ...(fuzzyRow.has(r.name) ? { fuzzy: true } : {}) })) },
+          text: fzTop.length ? withFuzzyNote(ht, fzTop.map(r => r.display || r.name)) : ht, ...(fzTop.length ? { fuzzy: fzTop.map(r => r.name) } : {}) })
       }
     }
   }
