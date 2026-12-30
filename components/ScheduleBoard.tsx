@@ -31,7 +31,7 @@ import { nextForUnassigned } from '@/lib/schedule-next'
 // The capacity plan opens only on a click of the crew pill: loaded then, not with the board.
 const CapacityPanel = dynamic(() => import('./OpsV2').then(m => m.CapacityPanel), { ssr: false })
 import { nameMatches } from '@/lib/person-name'
-import { withAllow, round15, hm } from '@/lib/expected-hours-rules'
+import { withAllow, round15, hm, turnsFirst } from '@/lib/expected-hours-rules'
 
 // Order cleans by LOCATION: group by city, then nearest-neighbour within each city (lat/lng).
 function schedDist2(a: Clean, b: Clean) { const dx = Number(a.lat) - Number(b.lat); const dy = Number(a.lng) - Number(b.lng); return dx * dx + dy * dy }
@@ -92,7 +92,9 @@ type MarketLine = { market: string; cleans: number; kpiH: number; cost: number; 
 type Staffing = { lines: MarketLine[]; cleans: number; kpiH: number; cost: number; projCleans: number; projH: number; hours: number; bufferH: number; targetH: number; working: number; onCall: number; schedH: number; need: number }
 type CleanerLoad = { people: { name: string; hours: number; cleans: number; expMin?: number | null }[]; unassigned: { hours: number; cleans: number; expMin?: number | null }; expDate?: string }
 // EXPECTED HOURS (Jon 12-30): Eric's DRR unit minutes per listing + the allowance, from /api/expected-hours.
-type ExpSrc = { date: string; allow: number; unitMin: Record<string, number>; skip: string[] }
+type ExpSrc = { date: string; allow: number; unitMin: Record<string, number>; skip: string[]; cleansFirst?: boolean }
+// CLEANS FIRST (Jon 12-30; Hazel's rules): one staffing line per market, from /api/expected-hours/staffing.
+type StaffLine = { en: string; short: boolean }
 // Homebase departments that are not cleaning capacity. Somebody put on the rota by hand, or set
 // Working by hand for the day, is counted whatever their department says.
 const NOT_CLEANER_DEPT = /^(maintenance|ccs|inspection|supervision)$/
@@ -203,7 +205,7 @@ export function ScheduleBoard({ embedded, tab: tabProp, tabs: tabsSlot, lockMark
   const [dragKey, setDragKey] = useState<string | null>(null)
   const [dropNote, setDropNote] = useState<{ id: number; text: string; undo: () => void } | null>(null)
   const [market, setMarket] = useState<'all' | 'vendor' | typeof MARKETS[number]>('all')
-  const [sortBy, setSortBy] = useState<'building' | 'area' | 'unit' | 'checkout' | 'nights' | 'cleaner'>('building')
+  const [sortBy, setSortBy] = useState<'turns' | 'building' | 'area' | 'unit' | 'checkout' | 'nights' | 'cleaner'>('building')
   const [overrides, setOverrides] = useState<Record<string, Person>>({})
   // HELPERS (Jon 12-15: more than one person on a clean). Extra people beyond the main cleaner, per clean; set only
   // once someone edits the crew on this board. Unset = whatever Breezeway / the staged pick already says.
@@ -579,10 +581,22 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   useEffect(() => {
     if (view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
     let dead = false
-    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number(j.allow) || 0.2, unitMin: j.unitMin || {}, skip: Array.isArray(j.skip) ? j.skip.map(String) : [] }) }).catch(() => { /* the label just stays off */ })
+    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number(j.allow) || 0.2, unitMin: j.unitMin || {}, skip: Array.isArray(j.skip) ? j.skip.map(String) : [], cleansFirst: j.cleansFirst === true }) }).catch(() => { /* the label just stays off */ })
     return () => { dead = true }
   // Re-read when picks change, so a newly picked supervisor is still left out (the server says who, by name).
   }, [view, boardDate, Object.keys(overrides).length, Object.keys(helpers).length])
+  // CLEANS FIRST: on when the setting expected_hours.cleansFirst is on, or for a preview with ?cleansFirst=1 in the URL.
+  const cfPreview = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('cleansFirst') === '1'
+  const cleansOn = cfPreview || !!(expSrc && expSrc.cleansFirst)
+  const [staffLines, setStaffLines] = useState<{ date: string; markets: Record<string, StaffLine> } | null>(null)
+  const sortTouched = useRef(false)
+  useEffect(() => { if (cleansOn && !sortTouched.current) setSortBy('turns') }, [cleansOn])
+  useEffect(() => {
+    if (!cleansOn || view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
+    let dead = false
+    fetch('/api/expected-hours/staffing?date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok && j.markets) setStaffLines({ date: j.date, markets: j.markets }) }).catch(() => { /* the line just stays off */ })
+    return () => { dead = true }
+  }, [cleansOn, view, boardDate])
   // Non-admins receive the rates already in hours (payPerHour = 1 there), so dollars only for admins.
   const PAY = (cleanRates && rateDollars && cleanRates.payPerHour) || 20
   const SHIFT_H = (fc && fc.shiftHours) || 8
@@ -807,6 +821,8 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
     const byUnit = (x: Clean, y: Clean) => x.unit.localeCompare(y.unit)
     const byBuilding = (x: Clean, y: Clean) => (x.vendor ? 1 : 0) - (y.vendor ? 1 : 0) || x.hub.localeCompare(y.hub) || byUnit(x, y)
     switch (sortBy) {
+      // Same-day turns first, earliest next check-in, then the other departures (Hazel 12-30, lib/expected-hours-rules).
+      case 'turns': return turnsFirst(a.sort(byBuilding), { turn: c => !!c.sameDayTurn, checkIn: c => (c as any).checkInTime ?? null, unassigned: isUnassigned, moved: c => !!c.movedTo })
       case 'unit': return lead(a.sort(byUnit))
       case 'checkout': return lead(a.sort((x, y) => String(x.checkOutTime || '11:00').localeCompare(String(y.checkOutTime || '11:00')) || byBuilding(x, y)))
       case 'nights': return lead(a.sort((x, y) => (x.nights ?? 0) - (y.nights ?? 0) || byBuilding(x, y)))
@@ -1417,7 +1433,8 @@ async function pushBlocks() {
         {view === 'day' && (
           <label className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-muted">
             <ArrowDownUp size={13} /> Sort
-            <select value={sortBy} onChange={e => setSortBy(e.target.value as any)} className="text-[12px] font-semibold text-ink bg-white border border-line rounded-lg px-2 py-1 outline-none">
+            <select value={sortBy} onChange={e => { sortTouched.current = true; setSortBy(e.target.value as any) }} className="text-[12px] font-semibold text-ink bg-white border border-line rounded-lg px-2 py-1 outline-none">
+              {cleansOn && <option value="turns">Same-day turns first</option>}
               <option value="building">Building</option>
               <option value="area">Area (location)</option>
               <option value="cleaner">Cleaner</option>
@@ -1429,6 +1446,12 @@ async function pushBlocks() {
         )}
       </div>}
 
+      {cleansOn && view === 'day' && staffLines && staffLines.date === boardDate && (() => {
+        const mks = (market === 'all' || market === 'vendor' ? ['Miami', 'Broward', 'North'] : [market]).filter(m => staffLines.markets[m])
+        return mks.length ? <div className="rounded-xl border border-line bg-white px-3.5 py-2 text-[12.5px] leading-snug" title="Departure cleans and same-day turns: Eric's unit times ÷ 0.8, vendor buildings left out. On shift: scheduled Homebase hours of field cleaners only (no supervisors, office or maintenance). 8 h per cleaner.">
+          {mks.map(m => <div key={m} className="tabular-nums" style={{ color: '#0A175F' }}><span className="font-semibold">{m}</span> · {staffLines.markets[m].en}</div>)}
+        </div> : null
+      })()}
       {error && <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[13px] text-rose-700 flex items-center gap-2"><AlertTriangle size={14} className="shrink-0" /> <span className="min-w-0">{error}</span></div>}
       {dropNote && <div role="status" className="fixed bottom-4 left-1/2 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-[13px] font-semibold text-white shadow-lg" style={{ background: '#0A175F' }}><span className="min-w-0 truncate">{dropNote.text}</span><button onClick={dropNote.undo} className="shrink-0 underline">Undo</button></div>}
       {data && !data.breezeway && <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12px] text-amber-800">Breezeway not connected — assignment is off; checkouts still show.</div>}

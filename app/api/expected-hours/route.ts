@@ -4,6 +4,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
 import { expectedHours, EH_MARKETS } from '@/lib/expected-hours'
+import { getSettingFresh } from '@/lib/app-settings'
+import { EXPECTED_HOURS_KEY, readExpectedCfg } from '@/lib/expected-hours-rules'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -17,7 +19,8 @@ export async function GET(req: NextRequest) {
   const qm = str(req.nextUrl.searchParams.get('market'))
   const market = (EH_MARKETS as readonly string[]).includes(qm) ? qm : 'All'
   try {
-    return NextResponse.json({ ok: true, ...(await expectedHours(date, market)) })
+    const [eh, cfg] = await Promise.all([expectedHours(date, market), getSettingFresh<any>(EXPECTED_HOURS_KEY, null).catch(() => null)])
+    return NextResponse.json({ ok: true, ...eh, cleansFirst: readExpectedCfg(cfg).cleansFirst })
   } catch (e) {
     console.error('expected-hours', e)
     return NextResponse.json({ ok: false, error: 'Could not work out the expected hours.' }, { status: 500 })
