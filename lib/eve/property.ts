@@ -123,6 +123,24 @@ export const PROPERTY_TOOLS: EveTool[] = [
   },
 
   {
+    name: 'building_rules',
+    description: 'WHAT EACH BUILDING ASKS OF US (building_rules, the Building rules tab on the Property FAQ): approval documents, registrations, insurance certificates, fees, fobs and team access, guest registration, parking, minimum stay, what a listing may say, trash, and what was needed the last time a home came on there. Pass name (a home or a building) and optionally query. Use it for "what does the building need", "can our team…", "what do we need to onboard at…". Internal: never pass a building contact, fee or team rule on to a guest.',
+    input_schema: obj({ name: S.str, query: S.str }),
+    run: async (input: any) => {
+      const { rulesBuilding, rulesFor } = await import('../building-rules')
+      const { matches, gaps, categoryLabel, todoText } = await import('../building-rules-shape')
+      const building = input?.name ? rulesBuilding(String(input.name)) : null
+      if (input?.name && !building) return { error: 'no building found for that name' }
+      const r = await rulesFor(building)
+      if (!r.ok) return { error: r.error }
+      const rows = r.rows.filter(x => matches(x, String(input?.query || '')))
+      const c = cap(rows.map(x => ({ building: x.building, about: categoryLabel(x.category), rule: x.rule, for: x.applies_to, confirmed: x.status === 'confirmed', needed_at_onboarding: x.onboarding ? todoText(x) : null, source: x.source, learned_on: x.learned_on })), 60)
+      return { building, count: rows.length, truncated: c.truncated, rules: c.rows, still_to_ask: building ? gaps(r.rows).map(g => g.ask) : undefined,
+        note: 'A rule with confirmed false was seen but not confirmed by the building: say so. Nothing here means nobody wrote it down, not that there is no rule.' }
+    },
+  },
+
+  {
     name: 'faq_search',
     description: 'THE ANSWERS WE ACTUALLY GIVE GUESTS. Searches listing_faq — the per-unit question-and-answer bank the team has built up, where every row exists because a real guest asked. Search by keyword across the whole portfolio ("wifi", "parking", "early check-in"), or pass name/id for one unit, or category. This is the FIRST place to look when answering anything a guest might ask: our own written answer beats anything you would compose, because it is what the team has already agreed to say. If nothing matches, say so — an unanswered question is a gap worth naming, not a gap to fill with invention.',
     input_schema: obj({ query: S.str, name: S.str, id: S.str, category: S.str, limit: S.num }),
