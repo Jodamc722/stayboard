@@ -23,7 +23,7 @@ import { recapSection, recapTaskIds, dayBefore, unitNumbersOf, cutWords, type Re
 import { inHouseUntil, extensionAsks, recentReviewWalks, isDefaultCheckIn, shortDay, daysBefore, stripAccess, mergeCleansByUnit, firstNamesOnly, visibleNames, hideInRows, guestFirstOnly } from './field-run-rules'
 import { getSetting } from '@/lib/app-settings'
 import { briefHours } from '@/lib/expected-hours'
-import { personMinFor, rowMinFor, unassignedMinFor, hm } from '@/lib/expected-hours-rules'
+import { personMinFor, rowMinFor, unassignedMinFor, hm, foldedParts, chipMin } from '@/lib/expected-hours-rules'
 import { nameMatches as samePerson } from '@/lib/person-name'
 import { marketOf } from '@/lib/segments'
 import { CLEAN_ORDER_KEY, readStore } from '@/lib/clean-order-rules'
@@ -303,8 +303,14 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
   const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
   const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
   const ehEst = new Set(eh ? eh.all.estimated.map(x => x.listingId) : [])
+  // Bree 12-31: a lock-off part folded into its combined clean (Arya 1002-1 under 1002 Full) shows no time of its own and
+  // leaves the person's clean count, so the strip, the rows and the chip all count the turn once.
+  const ehFold = eh ? foldedParts(eh.all.dups, [...eh.all.people.flatMap(p => p.cleans), ...eh.all.unassigned.cleans]) : new Map<string, string>()
+  const folded = (c: Clean) => ehFold.has(str(c.lid))
   const ehRow = (c: Clean) => {
     if (!eh) return ''
+    const into = ehFold.get(str(c.lid))
+    if (into) return ` <span style="${T.muted};font-size:11.5px">· ${pick('duplicate task, counted in', 'tarea duplicada, contada en')} ${esc(unitShort(into))}</span>`
     const m = rowMinFor(str(c.lid), c.assignee.split(','), eh.all.unitMin, eh.all.allow, ehNot)
     // Bree 12-30: a unit with no DRR time says so; a second live departure clean on the unit is counted once and named.
     return ` <span style="${T.muted};font-size:11.5px">· ${m == null ? pick('no time set', 'sin tiempo asignado') : hm(m) + (ehEst.has(str(c.lid)) ? ' ' + pick('est. (sides added)', 'est. (suma de las partes)') : '')}${ehDup.has(str(c.lid)) ? ' · ' + pick('duplicate task', 'tarea duplicada') : ''}</span>`
@@ -334,13 +340,15 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
     const doneN = list.filter(c => c.state === 'done').length
     const hot = list.filter(c => c.sameDayArrival && c.state !== 'done').length
     const sched = onShift.size && !shiftOf(n) && !isTech(n) && !/superv|inspect/.test(dept(n)) && !isOffice(n) ? ` · <span style="${T.amber}">${pick('not on the schedule — confirm', 'no está en el horario — confirmar')}</span>` : ''
-    const ehMin = eh ? personMinFor(n, eh.all.people) : null
+    const ehMin = eh ? chipMin(personMinFor(n, eh.all.people)) : null
+    const ehOff = !!eh && ehMin == null && ehNot(n)
+    const nList = list.filter(c => !folded(c)).length
     // Navy strip, white name, the count on a sand chip (Mia's navy spec, 2026-12-11). A same-day count sits on a red chip.
     const chip = (bg: string, fg: string, x: string) => `<span style="display:inline-block;padding:1px 7px;border-radius:9px;background:${bg};color:${fg};font-size:11px;font-weight:700">${x}</span>`
-    return `<tr><td colspan="4" style="padding:10px 0 2px"><table width="100%" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0A175F" style="background:#0A175F;border-radius:6px;padding:7px 10px;font-size:13.5px;color:#fff"><b>${esc(n)}</b> ${chip('#F3EADB', '#142143', `${list.length} ${list.length === 1 ? t('clean') : t('cleans')}`)}${hot ? ' ' + chip('#FEE4E2', '#B42318', `${hot} ${pick('same-day', 'mismo día')}`) : ''}${ehMin != null ? ' ' + chip('#F3EADB', '#142143', `${hm(ehMin)} ${pick('expected', 'esperadas')}`) : ''}${doneN || sched ? `<span style="font-size:12px;color:#C9CFE6">${doneN ? ` · ${doneN} ${t('done')}` : ''}${sched.replace(/<span style="[^"]*">/, '<span style="color:#FEC84B;font-weight:700">')}</span>` : ''}</td></tr></table></td></tr>`
+    return `<tr><td colspan="4" style="padding:10px 0 2px"><table width="100%" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0A175F" style="background:#0A175F;border-radius:6px;padding:7px 10px;font-size:13.5px;color:#fff"><b>${esc(n)}</b> ${chip('#F3EADB', '#142143', `${nList} ${nList === 1 ? t('clean') : t('cleans')}`)}${hot ? ' ' + chip('#FEE4E2', '#B42318', `${hot} ${pick('same-day', 'mismo día')}`) : ''}${ehMin != null ? ' ' + chip('#F3EADB', '#142143', `${hm(ehMin)} ${pick('expected', 'esperadas')}`) : ehOff ? ' ' + chip('#E6E1D6', '#142143', pick('supervisor, not in the total', 'supervisor, no suma al total')) : ''}${doneN || sched ? `<span style="font-size:12px;color:#C9CFE6">${doneN ? ` · ${doneN} ${t('done')}` : ''}${sched.replace(/<span style="[^"]*">/, '<span style="color:#FEC84B;font-weight:700">')}</span>` : ''}</td></tr></table></td></tr>`
   }
   const unassignedRows = toAssign.length
-    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${toAssign.length} — ${pick('nobody’s list; assign before 7:45 AM', 'sin dueño; asignar antes de las 7:45 AM')}${eh ? ` · ${pick('about', 'aprox.')} ${hm(unassignedMinFor(toAssign.map(c => str(c.lid)), eh.all.unitMin, eh.all.allow))}` : ''}</span></td></tr>` + toAssign.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
+    ? `<tr><td colspan="4" style="padding:6px 0 4px;font-size:13.5px"><b style="${T.red}">${t('NO ONE ASSIGNED')}</b> <span style="${T.muted};font-size:12px">· ${toAssign.length} — ${pick('nobody’s list; assign before 7:45 AM', 'sin dueño; asignar antes de las 7:45 AM')}${eh ? ` · ${pick('about', 'aprox.')} ${hm(unassignedMinFor(toAssign.filter(c => !folded(c)).map(c => str(c.lid)), eh.all.unitMin, eh.all.allow))}` : ''}</span></td></tr>` + toAssign.slice().sort(runOrder).map(c => cleanRow(c, null, '')).join('')
     : ''
   // A clean on a unit whose guest stays past today is its own group, so the headline and this table agree (review 2026-12-11).
   const confirmRows = toConfirm.length

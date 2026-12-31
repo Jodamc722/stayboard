@@ -365,3 +365,15 @@ export function cleansFirstRank(t: { urgent?: boolean; kind: string; sameDayTurn
   if (t.kind === 'inspections' && t.arrivalToday) return 3
   return 4
 }
+
+// ---- FIELD RUN COUNTS (Bree 12-31) -------------------------------------------------------------------------------------
+/** Lock-off parts folded into their combined clean that day (Arya 1002-1 and 1002-2 under Arya 1002 Full): listingId of
+ *  the part → the combined unit it is counted in. A same-unit duplicate (kept and extra on one unit) is not a fold. */
+export function foldedParts(dups: { id: string; unit: string; listingId: string; keptId: string }[], kept: { id: string; unit: string }[]): Map<string, string> {
+  const unitOf = new Map(kept.map(c => [c.id, c.unit]))
+  const out = new Map<string, string>()
+  for (const d of dups) { const u = unitOf.get(d.keptId); if (u && u !== d.unit && d.listingId) out.set(d.listingId, u) }
+  return out
+}
+/** A person's expected-hours chip: none when nothing they hold has a time (Bree 12-31: never "0 m expected"). */
+export const chipMin = (m: number | null): number | null => (m != null && m > 0 ? m : null)

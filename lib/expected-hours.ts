@@ -119,7 +119,9 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
 export async function briefHours(date: string, market: string) {
   const [all, st, ...days] = await Promise.all([expectedHours(date, 'All'), turnsStaffing(date).catch(() => null), ...briefMarkets(market).map(m => expectedHours(date, m))])
   if (!all.drrOk) return null
-  return { all, days, totals: briefTotals(days), staffing: st ? briefMarkets(market).filter(m => st.markets[m]).map(m => ({ market: m, line: st.markets[m] })) : null }
+  // Bree 12-31: the total and headcount cover only the cleans this brief lists (its own market). North keeps its own
+  // staffing line below and is never summed into the Broward total.
+  return { all, days, totals: briefTotals(days.filter(d => d.market === market)), staffing: st ? briefMarkets(market).filter(m => st.markets[m]).map(m => ({ market: m, line: st.markets[m] })) : null }
 }
 
 /** CLEANS FIRST (Jon 12-30; Hazel's rules): one staffing line per market for a day. Expected = that market's departure
