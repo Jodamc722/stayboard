@@ -13,6 +13,7 @@ import { AlertTriangle, Check, ChevronDown, ExternalLink, Loader2, Plus, Refresh
 import { B_STEPS, DUE_TITLES, HOME_GROUPS, STAGES, day, dueGroup, homeGroup, progress, sortTodos, stepOfTodo, wayLine, type BMark, type BRow, type BState, type BStepKey, type BTask, type BWay, type DueGroup, type WayLine } from '@/lib/onboard-board-rules'
 import { readRow, laneOf, shortDate, type NextRow } from '@/lib/owner-onboard-next'
 import { NewOwner, OnboardingSettings } from '@/components/OwnerOnboardingDesk'
+import { HomeBuildingRules } from '@/components/BuildingRules'
 import { OnboardingCapture, KIND_LABEL, type ONote } from '@/components/OnboardingCapture'
 
 const inp = 'rounded-lg border border-line bg-white px-2.5 py-2 min-h-[40px] text-[16px] sm:text-[13px] text-ink focus:outline-none focus:ring-2 focus:ring-brand-200'
@@ -244,6 +245,7 @@ function HomeDetail({ row, line, was, tasks, open, today, acts, owner, notes, on
         </section> : null
       })}</div>
       {folded || skipped.length ? <button type="button" onClick={() => setAll(a => !a)} aria-expanded={all} className="mt-2 min-h-[44px] text-[13.5px] font-semibold text-ink underline underline-offset-4">{all ? 'Hide the finished steps' : folded ? 'Show the ' + folded + ' finished ' + (folded === 1 ? 'step' : 'steps') : 'Show the steps this home doesn’t need'}</button> : null}
+      <HomeBuildingRules home={row.name} titles={(tasks || []).map(t => t.title)} onAdd={tasks ? t => acts.add(row, t, '', '') : undefined} />
       {notes.length ? <details className="mt-3 border-t border-line pt-1"><summary className="min-h-[40px] cursor-pointer py-2.5 text-[13.5px] font-semibold text-ink">Notes <span className="font-normal text-muted">{notes.length}, last {shortDate((notes[0].happened_on || notes[0].created_at).slice(0, 10))}</span></summary>
         <div className="space-y-3 pb-2">{notes.map(x => <div key={x.id}><p className="text-[12.5px] text-muted">{KIND_LABEL[x.kind] || 'Note'} · {shortDate((x.happened_on || x.created_at).slice(0, 10))}{x.title ? ' · ' + x.title : ''}</p><p className="whitespace-pre-wrap text-[13.5px] text-ink">{x.body}</p></div>)}</div></details> : null}
       {owner?.notes?.trim() ? <p className="mt-3 whitespace-pre-wrap border-t border-line pt-3 text-[13.5px] text-ink"><b>Team notes.</b> {owner.notes.trim()}</p> : null}
