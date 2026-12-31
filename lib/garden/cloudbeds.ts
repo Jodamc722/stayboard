@@ -91,6 +91,21 @@ export async function cbGet<T = any>(endpoint: string, params: Record<string, st
   return { data: j.data as T, count: j.count, total: j.total }
 }
 
+/** The Accounting API (getTransactions was retired: "use /accounting/v1.0/transactions"). JSON in and out, the
+ *  property goes in the X-Property-ID header. Read calls only; a POST here is a search, never a write. */
+const ACCOUNTING_BASE = process.env.CLOUDBEDS_ACCOUNTING_BASE || 'https://api.cloudbeds.com/accounting/v1.0'
+export async function cbAccounting<T = any>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const cfg = cloudbedsConfig()
+  if (!cfg.propertyId) throw new Error('Cloudbeds accounting: CLOUDBEDS_PROPERTY_ID is not set')
+  const r = await fetch(`${ACCOUNTING_BASE}/${path.replace(/^\//, '')}`, {
+    method, headers: { accept: 'application/json', 'x-property-id': cfg.propertyId, ...(body != null ? { 'content-type': 'application/json' } : {}), ...(await authHeaders()) },
+    body: body != null ? JSON.stringify(body) : undefined, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS),
+  })
+  const j: any = await r.json().catch(() => ({}))
+  if (!r.ok || j.success === false) throw new Error(`Cloudbeds accounting ${path}: ${j.message || j.error || j.detail || `HTTP ${r.status}`}`)
+  return j as T
+}
+
 /** The same GET against another API version (webhooks live on v1.3). */
 export async function cbGetV<T = any>(version: string, endpoint: string, params: Record<string, string | number | boolean | undefined> = {}): Promise<{ data: T; count?: number; total?: number; raw: any }> {
   const cfg = cloudbedsConfig()
