@@ -53,6 +53,15 @@ export const WHO: Who = { listings: 'Bernadette', reviews: 'Bernadette', claims:
 /** Words that mean a person looks before anyone replies or asks for a removal. Wide on purpose: a wrong hold costs a day. */
 export const needsHold = (text: string) => /\b(broken glass|(piece|shard)s? of glass|stepped on|bleed(ing)?|blood|injur(y|ed|ies)|got hurt|hurt (my|his|her|our|their)|hospital|emergency room|ambulance|burn(ed|t) (my|his|her|our|their)|electrocuted|slipped|fell (down|off|through)|needles?|syringes?|police|lawyers?|attorneys?|lawsuit|sue|suing|hidden camera|discriminat\w*|racis[tm]|assault\w*|carbon monoxide|gas leak)\b/i.test(text)
 
+/** Guests and staff do type door codes into reviews and claims, and an email sits in mailboxes for years: every
+ *  piece of free text goes through `mask` before it is drawn (whole, so clipping cannot hide the word "code"). */
+export const maskFacts = (f: AdminFacts, mask: (s: string) => string): AdminFacts => ({
+  ...f,
+  lowReplies: f.lowReplies.map(r => ({ ...r, quote: mask(r.quote) })),
+  claims: f.claims.map(c => ({ ...c, what: mask(c.what) })),
+  disputes: f.disputes.map(d => ({ ...d, ground: mask(d.ground), quote: mask(d.quote), evidence: mask(d.evidence) })),
+})
+
 export type Todo = { title: string; why: string; next: string; who: string; isNew: boolean; link: { label: string; path: string }; quote?: string }
 
 const DAY = 86400000

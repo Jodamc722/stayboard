@@ -18,8 +18,10 @@ import { isLowReview } from '@/lib/review-scale'
 import { isVendorManaged, unitLabel } from '@/lib/segments'
 import { getSetting } from '@/lib/app-settings'
 import { pageRows } from '@/lib/db-page'
+import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from './field-recap'
 import { buildScorecards, briefTiles, type Scorecards } from '@/lib/scorecards'
-import { buildAdminEmail, needsHold, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
+import { buildAdminEmail, maskFacts, needsHold, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -246,6 +248,6 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
     done: cards ? briefTiles(cards.yesterday.teams.admin, ['optimized', 'answered', 'channels', 'claims', 'removals', 'guidebooks'], { optimized: 'Listings refreshed', answered: 'Reviews answered', channels: 'Channels connected', claims: 'Claims filed', removals: 'Removals requested', guidebooks: 'Guidebooks approved' }).filter(t => /^\d+$/.test(t.value)).map(t => ({ label: t.label, value: t.value })) : [],
     unread,
   }
-  const e = buildAdminEmail(facts, { ...WHO, ...(cfg.who || {}) })
+  const e = buildAdminEmail(maskFacts(facts, s => noCodes(cleanText(s) || '')), { ...WHO, ...(cfg.who || {}) })
   return { subject: e.subject, html: e.html, words: words(e.html), counts: { todo: e.todo, fresh: e.fresh, off: off.length, lowReplies: replies.low.length, claims: claims.due.length, noFees: facts.noFeeStays.length, unread: unread.length } }
 }
