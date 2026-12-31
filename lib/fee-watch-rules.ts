@@ -138,8 +138,9 @@ export const CHANNEL_KNOWN: Record<string, { says: string; source: string }> = {
   Airbnb: { says: 'Airbnb collects and pays Florida\u2019s 6% state tax and county surtax itself, and the county tourist tax in Broward and Miami-Dade. It does not collect Miami Beach\u2019s city resort tax or Palm Beach County\u2019s tourist tax: those must come through on the booking.', source: 'https://www.airbnb.com/help/article/2301' },
 }
 export const REV_NORM = 0.9
-/** Who the morning brief goes to until the setting says otherwise (Jon, 2026-12-02): Bethany, Bernadette, CCS, Karla and Jon. */
-export const BRIEF_TO = ['bethany@stay-hospitality.com', 'bernadette@stay-hospitality.com', 'support@stay-hospitality.com', 'karla@stay-hospitality.com', 'jon@stay-hospitality.com']
+/** Who the morning brief goes to until the setting says otherwise (Jon, 2026-12-02): Bethany, Bernadette, CCS and Jon.
+ *  (Jon 2026-12-31: people who have left come off every brief.) */
+export const BRIEF_TO = ['bethany@stay-hospitality.com', 'bernadette@stay-hospitality.com', 'support@stay-hospitality.com', 'jon@stay-hospitality.com']
 
 export type Kind = 'fee' | 'net' | 'tax' | 'rate' | 'promo' | 'revfee'
 export const KINDS: Kind[] = ['fee', 'net', 'tax', 'rate', 'promo', 'revfee']
