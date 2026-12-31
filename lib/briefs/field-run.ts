@@ -428,7 +428,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
     ...(sameDay.length ? [{ at: pick('by 1:30', 'antes 1:30'), do: `${pick('Same-day turns finished', 'Cambios del mismo día terminados')} (${sameDay.length}) ${pick('so there is time to inspect before the guest lands', 'para poder inspeccionar antes de que llegue el huésped')}.` }] : []),
     { at: '2:00', do: `${supervisor ? esc(first(supervisor)) + ' ' : ''}${pick('inspects every same-day turn', 'inspecciona cada cambio del mismo día')}${inspToday ? ` · ${pick('clears today’s inspections', 'cierra las inspecciones de hoy')} (${inspToday})` : ''}.` },
     { at: '3:30', do: `${pick('Arrival check', 'Revisión de llegadas')}: ${arrivals.length} ${pick('arriving', 'llegan')}${walkIns.length ? ` · ${walkIns.length} ${pick('walk-in', 'de último minuto')}` : ''} — ${pick('doors, codes, AC on, welcome note', 'puertas, códigos, AC encendido, nota de bienvenida')}.` },
-    { at: '4:00', do: pick('Doors open. Anything not ready → Karla before the guest calls us. Close every clean in Breezeway before you leave.', 'Abren las puertas. Lo que no esté listo → Karla antes de que el huésped nos llame. Cerrar cada limpieza en Breezeway antes de irse.') },
+    { at: '4:00', do: pick('Doors open. Anything not ready → CCS before the guest calls us. Close every clean in Breezeway before you leave.', 'Abren las puertas. Lo que no esté listo → CCS antes de que el huésped nos llame. Cerrar cada limpieza en Breezeway antes de irse.') },
   ]
 
   // ---- assemble ------------------------------------------------------------------------------
@@ -456,7 +456,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
   // hour-by-hour, the full arrivals list and the maintenance board stay on the live board.
   // FALLBACK (Team Briefs, 2026-12-11): Jon found the Game Plan layout hard to read, so this restores the
   // Field Run body as it was before #239 while v2 is redesigned. Kept from #239: the market filter on guest
-  // issues (lib/glitch-market), today's-only inspection count in the headline, the 4 PM line to Karla (in the clock, which this layout leaves to the board), and the
+  // issues (lib/glitch-market), today's-only inspection count in the headline, the 4 PM line to CCS (in the clock, which this layout leaves to the board), and the
   // yesterday recap. The agents' field_run_inputs are not shown in this layout.
   void steps; void arrivalsTable; void walkIns
   const prioPart = { html: prioNumbered.length ? section(pick('Top priorities — in order', 'Prioridades — en orden'), prioNumbered, { cap: 8, accent: A, more: pick('on the board', 'en el tablero'), moreWord: pick('more', 'más') }) : block(pick('Top priorities', 'Prioridades'), `<p style="margin:6px 0 0;font-size:13px"><span style="${T.green}">${t('Nothing on fire.')}</span> <span style="${T.muted}">${pick('Run the list, keep 4pm in sight.', 'Siga la lista, con las 4pm en mente.')}</span></p>`, A) }
