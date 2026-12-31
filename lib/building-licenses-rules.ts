@@ -1,6 +1,6 @@
 // BUILDING LICENSES: pure rules (lib/__tests__/building-licenses.test.mjs). Migration 203.
 export type License = {
-  id?: string; building: string; license_type: string; issuer: string | null; license_number: string | null; licensee: string | null
+  id?: string; building: string; /** the one home it is for; empty = the whole building (267) */ home?: string | null; license_type: string; issuer: string | null; license_number: string | null; licensee: string | null
   units_covered: number | null; issued_on: string | null; expires_on: string | null; last_inspection_on: string | null
   last_inspection_result: string | null; source_link: string | null; notes: string | null; remind_days: number; active: boolean
   reminded_at?: string | null; reminded_for?: string | null
@@ -48,7 +48,7 @@ export function cleanLicense(b: any): { ok: true; row: License } | { ok: false; 
   const rd = b?.remind_days == null || b?.remind_days === '' ? 60 : int(b.remind_days)
   if (rd == null || rd > 365) return { ok: false, error: 'Reminder days is 0 to 365.' }
   return { ok: true, row: {
-    building, license_type, issuer: clip(b?.issuer, 120), license_number: clip(b?.license_number, 60), licensee: clip(b?.licensee, 120),
+    building, home: clip(b?.home, 80), license_type, issuer: clip(b?.issuer, 120), license_number: clip(b?.license_number, 60), licensee: clip(b?.licensee, 120),
     units_covered: b?.units_covered === '' || b?.units_covered == null ? null : int(b.units_covered),
     issued_on: toDate(b?.issued_on), expires_on: toDate(b?.expires_on), last_inspection_on: toDate(b?.last_inspection_on),
     last_inspection_result: clip(b?.last_inspection_result, 200), source_link: url(b?.source_link), notes: clip(b?.notes, 500),
@@ -56,4 +56,4 @@ export function cleanLicense(b: any): { ok: true; row: License } | { ok: false; 
   } }
 }
 /** The desk reminder title (no licensee, no address). */
-export const reminderTitle = (l: License) => `Renew ${l.building} ${l.license_type} license${l.license_number ? ' ' + l.license_number : ''} before ${l.expires_on}`
+export const reminderTitle = (l: License) => `Renew ${l.home || l.building} ${l.license_type}${/licen[sc]e|certificate|receipt|\bCOI\b/i.test(l.license_type) ? '' : ' license'}${l.license_number ? ' ' + l.license_number : ''} before ${l.expires_on}`

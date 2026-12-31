@@ -124,19 +124,20 @@ export const PROPERTY_TOOLS: EveTool[] = [
 
   {
     name: 'building_rules',
-    description: 'WHAT EACH BUILDING ASKS (the Building rules tab on the Property FAQ). Pass name (a home or a building), optionally query, and for. for = "team" when a colleague asks what the building needs from US: approval documents, registrations, insurance, fees we pay, fobs and team access, what a listing may say, and what was needed the last time a home came on there. for = "guest" (the default) for ANY words that may reach a guest, a reply, a draft, an FAQ answer: it returns only confirmed rules meant for guests. Never copy a "team" answer into a guest message.',
+    description: 'WHAT EACH BUILDING ASKS (the Building rules tab on the Property FAQ). Pass name (a home or a building), optionally query, and for. for = "team" when a colleague asks what the building needs from US: approval documents, registrations, insurance, fees we pay, fobs and team access, what a listing may say, what was needed the last time a home came on there, and the steps in order to bring a new home on (new_home_steps). for = "guest" (the default) for ANY words that may reach a guest, a reply, a draft, an FAQ answer: it returns only confirmed rules meant for guests. Never copy a "team" answer into a guest message.',
     input_schema: obj({ name: S.str, query: S.str, for: { type: 'string', enum: ['guest', 'team'] } }),
     run: async (input: any) => {
-      const { rulesBuilding, rulesFor } = await import('../building-rules')
-      const { audience, rowsFor, matches, gaps, categoryLabel, todoText } = await import('../building-rules-shape')
+      const { planFor, rulesBuilding, rulesFor } = await import('../building-rules')
+      const { audience, rowsFor, matches, categoryLabel, todoText } = await import('../building-rules-shape')
       const who = audience(input?.for), team = who === 'team'
       const building = input?.name ? rulesBuilding(String(input.name)) : null
       if (input?.name && !building) return { error: 'no building found for that name' }
       const r = await rulesFor(building)
       if (!r.ok) return { error: r.error }
+      const plan = team && building ? await planFor(building, r.rows) : null
       const rows = rowsFor(r.rows, who).filter(x => matches(x, String(input?.query || '')))
       const c = cap(rows.map(x => ({ building: x.building, about: categoryLabel(x.category), rule: x.rule, ...(team ? { for: x.applies_to, confirmed: x.status === 'confirmed', needed_at_onboarding: x.onboarding ? todoText(x) : null, source: x.source, learned_on: x.learned_on } : { for: x.applies_to }) })), 60)
-      return { building, for: who, count: rows.length, truncated: c.truncated, rules: c.rows, still_to_ask: team && building ? gaps(r.rows).map(g => g.ask) : undefined,
+      return { building, for: who, count: rows.length, truncated: c.truncated, rules: c.rows, still_to_ask: plan ? plan.ask : undefined, new_home_steps: plan ? plan.steps.map(x => ({ step: x.n, do: x.title, send: x.attach, to: x.send_to, days_before_live: x.lead_days, confirmed: !x.to_confirm })) : undefined,
         note: 'Only rules with for = guests may be told to a guest. ' + (team ? 'A rule with confirmed false was seen but not confirmed by the building: say so. ' : '') + 'Nothing here means nobody wrote it down, not that there is no rule.' }
     },
   },
