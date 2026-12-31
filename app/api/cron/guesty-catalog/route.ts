@@ -16,7 +16,7 @@
 // button still runs the whole set through /api/sync/guesty.
 import { NextRequest, NextResponse } from 'next/server'
 import { runFullSync, syncListingsDetailed, noteListingsError, listingsRefreshedAt } from '@/lib/guesty'
-import { fullPassDue, channelsMoved, countKeys, isLate } from '@/lib/listing-refresh-rules'
+import { CHANNELS_MOVED_KEY, channelCheckDue, fullPassDue, countKeys, isLate } from '@/lib/listing-refresh-rules'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { revalidateTag } from 'next/cache'
 import { requireCron, tooSoon } from '@/lib/cron-auth'
@@ -24,7 +24,8 @@ import { recordRun } from '@/lib/automation-runs'
 import { runChannelCheck } from '@/lib/channel-check'
 import { runListingWatch } from '@/lib/listing-watch'
 import { runOwnerPortalAuto } from '@/lib/owner-portal-auto'
-import { buildChannelHealth, type ChannelHealth } from '@/lib/channel-health'
+import { buildChannelHealth, readSnapshot, type ChannelHealth } from '@/lib/channel-health'
+import { getSettingFresh } from '@/lib/app-settings'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -43,7 +44,15 @@ async function wideDue(): Promise<boolean> {
   } catch { return false }   // the receipts can't be read: keep the listings fresh and leave the wider pass to the next run
 }
 
-/** The ten-minute run: every listing, and the channel check only when something about a booking site moved. */
+/** The channel check, only when a booking-site connection moved after the last one looked (whoever pulled it in). */
+async function checkChannelsIfOwed() {
+  try {
+    const [moved, snap] = await Promise.all([getSettingFresh<{ at?: string }>(CHANNELS_MOVED_KEY, {}), readSnapshot()])
+    return channelCheckDue(moved.at, snap?.at) ? await runChannelCheck() : 'nothing moved'
+  } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200) } }   // still owed; the next run tries again
+}
+
+/** The ten-minute run: every listing, then the channel check when it is owed, even if the pull stopped halfway. */
 async function refreshListings() {
   const t0 = Date.now()
   try {
@@ -51,14 +60,15 @@ async function refreshListings() {
     const detail = { listings: r.total, fresh: r.fresh.length, changed: r.changed.length, held: r.held.length, fields: countKeys(r.changed), requests: r.requests, guestyLeft: r.quota }
     await recordRun({ name: 'listing-refresh', ok: true, itemCount: r.fresh.length + r.changed.length, detail, ms: Date.now() - t0 })
     if (r.fresh.length || r.changed.length) { try { revalidateTag('portfolio') } catch { /* it expires on its own in 2 minutes */ } }
-    const channels = channelsMoved(r) ? await runChannelCheck().catch((e: any) => ({ ok: false, error: String(e?.message || e).slice(0, 200) })) : 'nothing moved'
+    const channels = await checkChannelsIfOwed()
     return NextResponse.json({ ok: true, scope: 'listings', elapsed_ms: Date.now() - t0, ...detail, channels })
   } catch (e: any) {
     const error = String(e?.message || e).slice(0, 300)
     await recordRun({ name: 'listing-refresh', ok: false, itemCount: 0, error, ms: Date.now() - t0 })
     // One missed run mends itself in ten minutes. The feed is only marked unwell once the copy is really late.
     if (isLate(await listingsRefreshedAt().catch(() => null))) await noteListingsError(error).catch(() => {})
-    return NextResponse.json({ ok: false, scope: 'listings', error, elapsed_ms: Date.now() - t0 })
+    const channels = await checkChannelsIfOwed()
+    return NextResponse.json({ ok: false, scope: 'listings', error, channels, elapsed_ms: Date.now() - t0 })
   }
 }
 

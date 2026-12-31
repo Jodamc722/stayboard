@@ -8,7 +8,8 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { parseListing } from './parse-listing'
-import { HOLD_MINUTES, readQuota, shouldYield, type GuestyQuota } from './listing-refresh-rules'
+import { CHANNELS_MOVED_KEY, HOLD_MINUTES, channelsMoved, readQuota, shouldYield, type GuestyQuota } from './listing-refresh-rules'
+import { setSetting } from './app-settings'
 import { fetchWithTimeout } from './fetch-timeout'
 import { cleanGuestName } from './guest-name'
 
@@ -647,6 +648,7 @@ export async function syncListingsDetailed(opts: { maxPages?: number; gentle?: b
       { yieldOn429: opts.gentle, onHeaders: h => { out.requests++; out.quota = readQuota(h) } })
     const rows = (data.results || []).map(mapListing).filter(r => r.id)
     if (rows.length === 0) break
+    const had = { fresh: out.fresh.length, changed: out.changed.length }
     // Half a page at a time keeps each write far inside the database's 8-second limit.
     for (let i = 0; i < rows.length; i += 50) {
       const { data: did, error } = await sb.rpc('guesty_listings_apply', { p_rows: rows.slice(i, i + 50), p_hold_minutes: opts.gentle ? HOLD_MINUTES : 0 })
@@ -657,6 +659,8 @@ export async function syncListingsDetailed(opts: { maxPages?: number; gentle?: b
         else if (d.outcome === 'held') out.held.push(d.listing_id)
       }
     }
+    // Noted page by page, whoever asked for the pull: the channel check stays owed even if a later page fails.
+    if (channelsMoved({ fresh: out.fresh.slice(had.fresh), changed: out.changed.slice(had.changed) })) await setSetting(CHANNELS_MOVED_KEY, { at: new Date().toISOString() })
     out.total += rows.length
     if (rows.length < 100) break
   }

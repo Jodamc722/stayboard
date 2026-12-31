@@ -13,7 +13,7 @@ import { runChannelCheck } from '@/lib/channel-check'
 import { listingsRefreshedAt, syncListings } from '@/lib/guesty'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 60
+export const maxDuration = 120
 
 export async function POST(req: NextRequest) {
   const viaCron = cronAllowed(req).viaSecret
@@ -26,7 +26,10 @@ export async function POST(req: NextRequest) {
     if (!viaCron) {
       try {
         const at = Date.parse((await listingsRefreshedAt()) || '')
-        if (!(Date.now() - at < 120_000)) await syncListings()
+        if (!(Date.now() - at < 120_000)) {
+          // Guesty slow or short on requests: after 40 seconds, check the last copy rather than nothing.
+          await Promise.race([syncListings(), new Promise<never>((_, no) => setTimeout(() => no(new Error('no answer in 40 seconds')), 40_000))])
+        }
       } catch (e: any) { pull = 'Guesty could not be re-read, so this is the last copy (' + String(e?.message || e).slice(0, 160) + ')' }
     }
     const r = await runChannelCheck()

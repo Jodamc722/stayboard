@@ -45,6 +45,16 @@ const CHANNEL_KEYS = ['integrations', 'active', 'isListed']
 export const channelsMoved = (r: { fresh: string[]; changed: { keys: string[] }[] }): boolean =>
   r.fresh.length > 0 || r.changed.some(c => c.keys.some(k => CHANNEL_KEYS.includes(k)))
 
+/**
+ * app_settings: when a booking-site connection last moved in our copy. Kept in the database, not in the run, so a pull
+ * that stops halfway or a check that fails leaves the check owed: it is due until a snapshot newer than the move exists.
+ */
+export const CHANNELS_MOVED_KEY = 'channels_moved'
+export function channelCheckDue(movedAt: string | null | undefined, snapshotAt: string | null | undefined): boolean {
+  const m = Date.parse(String(movedAt || '')), s = Date.parse(String(snapshotAt || ''))
+  return Number.isFinite(m) && !(Number.isFinite(s) && s >= m)
+}
+
 /** For the receipt: how many listings had each field move, most first. */
 export function countKeys(changed: { keys: string[] }[], top = 12): Record<string, number> {
   const n: Record<string, number> = {}

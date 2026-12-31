@@ -12,8 +12,8 @@
 export type RunRow = { name: string; ok: boolean; error?: string | null; ran_at: string }
 export type Broken = { name: string; fails: number; lastError: string; since: string; lastOk: string | null; always: boolean; /** Its latest runs all worked: it broke and was fixed. Shown, never recommended. */ recovered?: boolean }
 
-/** A held Slack post or a quiet-hours wait is the job working as designed, not a failure. */
-const BY_DESIGN = /held until|quiet hours|too soon|skipp?ed|nothing to do/i
+/** A held Slack post, a quiet-hours wait, or a listings pull giving way to the booking feed is the job working as designed, not a failure. */
+const BY_DESIGN = /held until|quiet hours|too soon|skipp?ed|nothing to do|Guesty is busy/i
 
 /** Jobs that are failing, worst first. `lastOk` is the last success per job in the window (null = none). */
 export function brokenJobs(fails: RunRow[], lastOk: Record<string, string | null>, lastThreeOk: Record<string, boolean> = {}): Broken[] {
