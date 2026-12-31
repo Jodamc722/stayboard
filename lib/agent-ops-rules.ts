@@ -160,7 +160,7 @@ export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: numbe
   /** Jon 12-17 (onboarding launch): a starting nightly base rate and the guest cleaning fee, whole dollars. Real prices
    *  come from PriceLabs later. The runner refuses unless the calendar default is BLOCKED (already, or in this row). */
   basePrice?: number; cleaningFee?: number
-  /** Jon 12-31 ("if there's some things that we can get done, let's just do it", Bernadette's list): the unit's size in
+  /** Jon 12-31 ("if there's some things that we can get done, let's just do it", the ops by-hand list): the unit's size in
    *  square feet, the default check-in time ("16:00") and the Wi-Fi NETWORK NAME. Never the Wi-Fi password: a secret is
    *  never written by an op, so a password stays a person's job in Guesty. */
   areaSquareFeet?: number; defaultCheckInTime?: string; wifiName?: string
