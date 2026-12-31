@@ -30,9 +30,39 @@ export const TIMER_CAP_MIN = 240
 export const CHECK_OVER_USD = 150
 export const RULES_KEY = 'billing_rules'
 
-export type RuleFlag = 'missing_proof' | 'time_not_logged' | 'not_maintenance' | 'delivery' | 'check_this'
+export type RuleFlag = 'missing_proof' | 'time_not_logged' | 'not_maintenance' | 'delivery' | 'check_this' | 'never_billed'
 export const RULE_FLAG_LABEL: Record<RuleFlag, string> = {
-  missing_proof: 'Missing proof', time_not_logged: 'Time not logged', not_maintenance: 'Not maintenance', delivery: 'Delivery', check_this: 'Check this',
+  missing_proof: 'Missing proof', time_not_logged: 'Time not logged', not_maintenance: 'Not maintenance', delivery: 'Delivery', check_this: 'Check this', never_billed: 'Never billed',
+}
+
+// NEVER BILLED BUILDINGS (Jon, 2026-12-31: "17 West is never billable" · "You can show the task for
+// 17 West. It just there should be no billable value. Should be just completed."). Built in, so it
+// holds with no setting; billing_rules.neverBill can only ADD buildings, never take one off.
+export const NEVER_BILL_BUILT_IN: { token: string; label: string }[] = [{ token: '17west', label: '17 West' }]
+export const MAX_NEVER_BILL = 20
+const tokenOf = (v: unknown) => str(v).toLowerCase().replace(/[^a-z0-9]+/g, '')
+/** The setting's list, cleaned (letters, digits, spaces; 2-30 chars; deduped; capped) plus the built-in ones. */
+export function neverBillList(v: unknown): { token: string; label: string }[] {
+  const out = [...NEVER_BILL_BUILT_IN]
+  const arr = Array.isArray(v) ? v : []
+  for (const x of arr.slice(0, MAX_NEVER_BILL)) {
+    const label = str(x).trim()
+    if (!/^[A-Za-z0-9 ]{2,30}$/.test(label)) continue
+    const token = tokenOf(label)
+    if (token.length >= 2 && !out.some(o => o.token === token)) out.push({ token, label })
+  }
+  return out
+}
+/**
+ * Which never-billed building this unit / building / property name belongs to, or null. Matched as a whole
+ * word, and a second reading closes the gap between a digit and a letter, so "17 West Property", "17WEST 401"
+ * and "17west" all match the 17west token, while "117WEST" or "17 Westside" do not.
+ */
+export function neverBillHit(names: (string | null | undefined)[], list: { token: string; label: string }[]): string | null {
+  const spaced = ' ' + names.filter(Boolean).map(x => str(x).toLowerCase().replace(/[^a-z0-9]+/g, ' ')).join(' ') + ' '
+  const glued = spaced.replace(/(\d) +([a-z])/g, '$1$2').replace(/([a-z]) +(\d)/g, '$1$2')
+  for (const b of list) if (spaced.indexOf(' ' + b.token + ' ') >= 0 || glued.indexOf(' ' + b.token + ' ') >= 0) return b.label
+  return null
 }
 export type RuleBucket = 'ready' | 'needs_team' | 'not_billed'
 export type ProofMissing = 'description' | 'photos' | 'checklist' | 'unchecked'
@@ -53,6 +83,8 @@ export type RuleInput = {
   /** Old-system flags that roll into "Check this". */
   legacyFlags: string[]
   hasOwner: boolean
+  /** The never-billed building this task is in (neverBillHit), or null. */
+  neverBilled?: string | null
 }
 export type RuleView = {
   bucket: RuleBucket
@@ -162,6 +194,11 @@ export function judgeTask(t: RuleInput): RuleView {
   const notMaint = !/^maint/i.test(str(t.department).trim())
   const delivery = isDeliveryText(text)
   const work = hasWorkWords(text)
+  // NEVER BILLED: the task still shows, at $0, read-only.
+  if (t.neverBilled) {
+    flags.push('never_billed'); why.never_billed = t.neverBilled + ': never billed to the owner'
+    return { bucket: 'not_billed', flags, why, proofMissing: [], clockHours: ch, hours: 0, hoursFrom: 'none', labor: 0, amount: 0, title, needsHours: false }
+  }
   // NOT BILLED: excluded, routine, non-maintenance, or a pure delivery.
   if (t.excluded || t.routine || notMaint || (delivery && !work)) {
     if (notMaint && !t.excluded && !t.routine) { flags.push('not_maintenance'); why.not_maintenance = str(t.department || 'other') + ' — held at $0 until someone decides' }
@@ -200,7 +237,7 @@ export function judgeTask(t: RuleInput): RuleView {
  * rooms and people live here, never in code.
  */
 export type ReportMarket = { channel: string; tag: string }
-export type RulesSetting = { enabled: boolean; from: string; report: { enabled: boolean; markets: Record<string, ReportMarket> } }
+export type RulesSetting = { enabled: boolean; from: string; report: { enabled: boolean; markets: Record<string, ReportMarket> }; neverBill: { token: string; label: string }[] }
 export function readRulesSetting(raw: unknown): RulesSetting {
   let o: any = raw
   if (typeof o === 'string') { try { o = JSON.parse(o) } catch { o = null } }
@@ -211,7 +248,7 @@ export function readRulesSetting(raw: unknown): RulesSetting {
     const ch = str(rm[k] && rm[k].channel).trim(), tag = str(rm[k] && rm[k].tag).trim()
     if (/^[CG][A-Z0-9]{6,15}$/.test(ch)) markets[k] = { channel: ch, tag: /^U[A-Z0-9]{6,15}$/.test(tag) ? tag : '' }
   }
-  return { enabled: !!(o && o.enabled === true), from, report: { enabled: !!(o && o.report && o.report.enabled === true), markets } }
+  return { enabled: !!(o && o.enabled === true), from, report: { enabled: !!(o && o.report && o.report.enabled === true), markets }, neverBill: neverBillList(o && o.neverBill) }
 }
 
 // ── The missing-proof report (Gus's path, 2026-12-15) ────────────────────────────────────────────
