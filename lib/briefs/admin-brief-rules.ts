@@ -22,6 +22,8 @@ export type OffUnit = {
   sold: boolean
 }
 export type LowReply = { id: string; unit: string; channel: string; score: string; date: string; quote: string; draft: 'none' | 'ready' | 'held' }
+/** A review, any score, where a guest reports being hurt or a serious matter: nobody answers it from a to-do list. */
+export type HoldReply = { id: string; unit: string; channel: string; score: string; date: string }
 export type ClaimDue = { id: string; unit: string; channel: string; what: string; deadline: string; receipt: boolean; approved: boolean }
 export type NoFeeStay = { unit: string; guest: string; checkIn: string; checkOut: string; channel: string }
 export type Dispute = { id: string; unit: string; score: string; channel: string; date: string; ground: string; quote: string; evidence: string }
@@ -31,6 +33,7 @@ export type AdminFacts = {
   off: OffUnit[]
   noCleaningFee: string[]
   lowReplies: LowReply[]
+  holdReplies: HoldReply[]
   otherReplies: number
   claims: ClaimDue[]
   /** Paid by the channel according to the board, nobody has confirmed the money arrived. */
@@ -46,6 +49,9 @@ export type AdminFacts = {
 export type Who = { listings: string; reviews: string; claims: string; statements: string }
 // Jon, 2026-12-15: listing items go to Bernadette, claims stay with Suleman. app_settings 'admin_brief' { who } overrides.
 export const WHO: Who = { listings: 'Bernadette', reviews: 'Bernadette', claims: 'Suleman', statements: '' }
+
+/** Words that mean a person looks before anyone replies or asks for a removal. Wide on purpose: a wrong hold costs a day. */
+export const needsHold = (text: string) => /\b(broken glass|(piece|shard)s? of glass|stepped on|bleed(ing)?|blood|injur(y|ed|ies)|got hurt|hurt (my|his|her|our|their)|hospital|emergency room|ambulance|burn(ed|t) (my|his|her|our|their)|electrocuted|slipped|fell (down|off|through)|needles?|syringes?|police|lawyers?|attorneys?|lawsuit|sue|suing|hidden camera|discriminat\w*|racis[tm]|assault\w*|carbon monoxide|gas leak)\b/i.test(text)
 
 export type Todo = { title: string; why: string; next: string; who: string; isNew: boolean; link: { label: string; path: string }; quote?: string }
 
@@ -100,6 +106,10 @@ export function todos(f: AdminFacts, who: Who = WHO): Todo[] {
     next: !c.receipt ? 'It has no invoice yet. Add the real invoice and proof we paid it. Without both, do not file.' : c.approved ? 'File it with the channel.' : 'Get it approved, then file it.',
     who: who.claims, isNew: false, link: { label: 'Open Claims', path: '/claims' },
   })
+  for (const h of f.holdReplies) out.push({
+    title: `Do not reply yet to the ${h.score} review on ${h.unit}`, why: `${h.channel}, ${md(h.date)}. It needs a closer look first.`,
+    next: 'Leave it as it is until Jon says how to answer. Do not message the guest about it or offer money.', who: who.reviews, isNew: false, link: { label: 'Open Reviews', path: '/reviews' },
+  })
   if (f.lowReplies.length === 1) {
     const r = f.lowReplies[0]
     out.push({ title: `Answer the ${r.score} review on ${r.unit}`, why: `${r.channel}, ${md(r.date)}.`, quote: clip(r.quote, 260), next: replyNext(r.draft), who: who.reviews, isNew: false, link: { label: 'Open Reviews', path: '/reviews' } })
@@ -152,7 +162,7 @@ export function otherChannels(f: AdminFacts): { channel: string; units: string[]
 
 // ── THE LOOK. The same shell as the Stay partner emails (lib/botanica-pacer-rules): the logo on navy, bold navy
 // section names in normal case, sand tiles, a table with a navy rule. No tracked capitals, no gold.
-const NAVY = '#0A175F', BUTTON = '#07185F', SAND = '#F3EADB', ON_NAVY = '#C9CFE6', PAPER = '#FBF7F4', RULE = '#E6E1D6', INK = '#142143', SLATE = '#6D7480', RED = '#B42318'
+const NAVY = '#0A175F', BUTTON = '#07185F', SAND = '#F3EADB', ON_NAVY = '#C9CFE6', PAPER = '#FBF7F4', RULE = '#E6E1D6', INK = '#142143', SLATE = '#6D7480'
 const FONT = 'font-family:Arial,Helvetica,sans-serif;'
 export const esc = (x: unknown) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const para = (h: string, mb = 24) => `<p style="margin:0 0 ${mb}px 0;${FONT}font-size:15px;line-height:1.6;color:${INK};">${h}</p>`
@@ -167,17 +177,17 @@ export function buildAdminEmail(f: AdminFacts, who: Who = WHO): { subject: strin
   const items = list.map((t, i) => `<tr>
 <td width="30" valign="top" style="padding:${i ? 16 : 4}px 0 16px 0;${i ? `border-top:1px solid ${RULE};` : ''}${FONT}font-size:17px;line-height:22px;font-weight:bold;color:${NAVY};">${i + 1}</td>
 <td valign="top" style="padding:${i ? 16 : 4}px 0 16px 0;${i ? `border-top:1px solid ${RULE};` : ''}">
-<div style="${FONT}font-size:16px;line-height:22px;font-weight:bold;color:${INK};">${esc(t.title)}${t.isNew ? ` <span style="font-size:13px;color:${RED};">New</span>` : ''}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td valign="top" style="${FONT}font-size:16px;line-height:22px;font-weight:bold;color:${INK};">${esc(t.title)}${t.isNew ? ` <span style="font-size:12px;line-height:16px;color:${NAVY};border:1px solid ${NAVY};border-radius:9px;padding:0 7px;white-space:nowrap;">New</span>` : ''}</td>${t.who ? `<td align="right" valign="top" style="padding-left:10px;white-space:nowrap;"><span style="display:inline-block;background:${SAND};border-radius:11px;padding:2px 10px;${FONT}font-size:13px;line-height:18px;font-weight:bold;color:${NAVY};">${esc(t.who)}</span></td>` : ''}</tr></table>
 <div style="${FONT}font-size:14px;line-height:21px;color:${INK};padding-top:3px;">${esc(t.why)}</div>${t.quote ? `
 <div style="${FONT}font-size:14px;line-height:21px;color:${SLATE};padding-top:3px;">“${esc(t.quote)}”</div>` : ''}
-<div style="${FONT}font-size:14px;line-height:21px;color:${INK};padding-top:6px;"><strong style="color:${NAVY};">Next step${t.who ? ` for ${esc(t.who)}` : ''}:</strong> ${esc(t.next)} ${link(t.link.label, t.link.path)}</div>
+<div style="${FONT}font-size:14px;line-height:21px;color:${INK};padding-top:6px;"><strong style="color:${NAVY};">Next step:</strong> ${esc(t.next)} ${link(t.link.label, t.link.path)}</div>
 </td></tr>`).join('')
   const todoHtml = list.length ? head('To do today') + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px 0;">${items}</table>` : ''
 
   const off = stillOffAirbnb(f), CAP = 10
   const cell = (h: string, i: number, extra = '') => `<td align="${i > 1 ? 'right' : 'left'}" valign="top" style="padding:9px ${i > 2 ? 0 : 6}px 9px ${i ? 6 : 0}px;border-bottom:1px solid ${RULE};${FONT}font-size:14px;line-height:20px;color:${INK};${extra}">${h}</td>`
-  const th = ['Unit', 'Airbnb says', 'Days off', 'Booked, next 14 nights'].map((h, i) => `<td align="${i > 1 ? 'right' : 'left'}" valign="bottom" style="padding:8px ${i > 2 ? 0 : 6}px 8px ${i ? 6 : 0}px;border-bottom:2px solid ${NAVY};${FONT}font-size:13px;line-height:17px;font-weight:bold;color:${SLATE};">${h}</td>`).join('')
-  const offRows = off.slice(0, CAP).map(o => `<tr>${cell(esc(o.unit), 0, 'font-weight:bold;')}${cell(esc(PROBLEM[o.verdict]), 1)}${cell(o.since ? String(daysBetween(o.since, f.today)) : 'Not known', 2)}${cell(o.booked14 == null ? 'Not known' : o.booked14 === 0 ? 'None' : String(o.booked14), 3, o.booked14 === 0 ? 'font-weight:bold;' : '')}</tr>`).join('')
+  const th = ['Unit', 'Airbnb says', 'Off since', 'Booked, next 14 nights'].map((h, i) => `<td align="${i > 1 ? 'right' : 'left'}" valign="bottom" style="padding:8px ${i > 2 ? 0 : 6}px 8px ${i ? 6 : 0}px;border-bottom:2px solid ${NAVY};${FONT}font-size:13px;line-height:17px;font-weight:bold;color:${SLATE};">${h}</td>`).join('')
+  const offRows = off.slice(0, CAP).map(o => `<tr>${cell(esc(o.unit), 0, 'font-weight:bold;')}${cell(esc(PROBLEM[o.verdict]), 1)}${cell(o.since ? esc(md(o.since)) : 'Not known', 2, 'white-space:nowrap;')}${cell(o.booked14 == null ? 'Not known' : String(o.booked14), 3, o.booked14 === 0 ? `font-weight:bold;color:${NAVY};` : '')}</tr>`).join('')
   const others = otherChannels(f)
   const otherHtml = others.map(o => para(`<strong>${esc(o.channel)} not working on ${count(o.units.length, 'unit')}:</strong> ${esc(listOf(o.units, 12))}.${o.oldest ? ` The longest has been down since ${esc(md(o.oldest))}.` : ''}`, 10)).join('')
   const offHtml = off.length || others.length ? head('Still off a channel', off.length ? 'These sold on Airbnb before and still do not. Emptiest calendar first.' : undefined)
@@ -186,7 +196,7 @@ export function buildAdminEmail(f: AdminFacts, who: Who = WHO): { subject: strin
 
   const rf = f.refresh
   const refreshHtml = rf.next.length ? head('Listings to refresh next', 'Live units never optimized, emptiest calendar first.')
-    + para(`<strong>${esc(listOf(rf.next.map(x => x.unit), 5))}.</strong> ${rf.never > rf.next.length ? `${rf.never} live units have never been done, and ${rf.due} more are due again.` : rf.due ? `After these, ${rf.due} are due again.` : ''} ${link('Open the Admin desk', '/admin')}`) : ''
+    + para(`<strong>${esc(listOf(rf.next.map(x => x.unit), 5))}.</strong> ${rf.never > rf.next.length ? `${rf.never} live units have never been done, and ${rf.due} more are due again.` : rf.due ? `After these, ${rf.due} are due again.` : ''}`) : ''
 
   // Only what was done: a row of zeros is not news.
   const done = f.done.filter(d => d.value !== '0').slice(0, 4)

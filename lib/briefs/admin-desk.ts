@@ -19,7 +19,7 @@ import { isVendorManaged, unitLabel } from '@/lib/segments'
 import { getSetting } from '@/lib/app-settings'
 import { pageRows } from '@/lib/db-page'
 import { buildScorecards, briefTiles, type Scorecards } from '@/lib/scorecards'
-import { buildAdminEmail, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type ClaimDue, type Who } from './admin-brief-rules'
+import { buildAdminEmail, needsHold, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -150,12 +150,13 @@ async function bookedNext14(ids: string[], today: string): Promise<Record<string
 }
 
 /** Reviews of the last 30 days nobody has answered: the low ones with their words, the rest counted. */
-async function repliesOwed(rows: Map<string, AdminRow>): Promise<{ low: LowReply[]; other: number }> {
+async function repliesOwed(rows: Map<string, AdminRow>): Promise<{ low: LowReply[]; hold: HoldReply[]; other: number }> {
   const sb = supabaseAdmin()
   const { data, error } = await sb.from('guesty_reviews').select('id, listing_id, rating, channel, content, created_at, dismissed, removed_at')
     .eq('has_reply', false).gte('created_at', new Date(Date.now() - 30 * 86400000).toISOString()).order('created_at', { ascending: true }).limit(500)
   if (error) throw new Error('reviews: ' + error.message)
-  const owed = ((data || []) as any[]).filter(r => !r.dismissed && !r.removed_at && r.rating != null && rows.has(str(r.listing_id)))
+  const all = ((data || []) as any[]).filter(r => !r.dismissed && !r.removed_at && r.rating != null && rows.has(str(r.listing_id)))
+  const held = all.filter(r => needsHold(str(r.content))), owed = all.filter(r => !needsHold(str(r.content)))
   const low = owed.filter(r => isLowReview(Number(r.rating), r.channel))
   const drafts: Record<string, any> = {}
   if (low.length) {
@@ -164,6 +165,7 @@ async function repliesOwed(rows: Map<string, AdminRow>): Promise<{ low: LowReply
   }
   return {
     other: owed.length - low.length,
+    hold: held.map(r => { const row = rows.get(str(r.listing_id)) as AdminRow; return { id: str(r.id), unit: nameOf(row.name, row.building), channel: chanName(str(r.channel)), score: scoreOf(r.rating, str(r.channel)), date: etDay(r.created_at) } }),
     low: low.map(r => {
       const row = rows.get(str(r.listing_id)) as AdminRow, d = drafts[str(r.id)]
       return { id: str(r.id), unit: nameOf(row.name, row.building), channel: chanName(str(r.channel)), score: scoreOf(r.rating, str(r.channel)), date: etDay(r.created_at), quote: str(r.content), draft: !d ? 'none' as const : /jon/i.test(str(d.held_reason)) ? 'held' as const : 'ready' as const }
@@ -207,7 +209,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
   const NO_PREP = null as Awaited<ReturnType<typeof statementPrep>>
   const [booked, replies, claims, prep, rem, filed, cards] = await Promise.all([
     safe('nights booked', bookedNext14(Array.from(new Set(offRows.concat(never).map(r => r.id))), today), null as Record<string, number> | null),
-    safe('review replies', repliesOwed(byId), { low: [], other: 0 } as { low: LowReply[]; other: number }),
+    safe('review replies', repliesOwed(byId), { low: [], hold: [], other: 0 } as { low: LowReply[]; hold: HoldReply[]; other: number }),
     safe('claims', claimsWork(skip), { due: [], unconfirmed: { n: 0, total: 0, oldest: null } } as Awaited<ReturnType<typeof claimsWork>>),
     safe('statement fees', statementPrep(), NO_PREP),
     safe('review removals', removalCandidates(), { list: [] as Fightable[], lowTotal: 0, by: 'keywords' as const } as Awaited<ReturnType<typeof removalCandidates>>),
@@ -227,11 +229,11 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
   })))
   // Worth a line: a clear breach until it is filed; one that needs proof only while it is new, so the same
   // review is never the news ten mornings running (it was, through December).
-  const disputes = rem.list.filter(d => byId.has(d.listingId) && !filed.has(d.id) && (d.strong || (rem.by === 'model' && (daysSince(d.date, today) ?? 99) <= 2)))
+  const disputes = rem.list.filter(d => byId.has(d.listingId) && !filed.has(d.id) && !replies.hold.some(h => h.id === d.id) && !needsHold(d.quote) && (d.strong || (rem.by === 'model' && (daysSince(d.date, today) ?? 99) <= 2)))
   const facts: AdminFacts = {
     today, site: APP_URL, off,
     noCleaningFee: live.filter(noCleaningFee).map(r => nameOf(r.name, r.building)),
-    lowReplies: replies.low, otherReplies: replies.other,
+    lowReplies: replies.low, holdReplies: replies.hold, otherReplies: replies.other,
     claims: claims.due, claimsUnconfirmed: claims.unconfirmed,
     noFeeStays: prep ? prep.open.filter((p: any) => p.noFees).map((p: any) => ({ unit: nameOf(str(p.unit)), guest: str(p.guest), checkIn: str(p.checkIn), checkOut: str(p.checkOut), channel: chanName(str(p.source)) })) : [],
     statementMonth: prep ? prep.label.replace(/\s+\d{4}$/, '') : '',
