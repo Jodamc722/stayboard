@@ -27,7 +27,7 @@ import {
 import { gatherFacts } from './gm-desk-facts'
 import { PRIVATE_KEY } from './gm-desk'
 import { assistGate, gateLine, readPrivateList, draftAllowed, fresh, deskDraftFits, cleanDraft, reSubject, TONE_PROMPT, toneAsk, forceDraftNote, summaryLines, type Draft, type Tone } from './mail-assist-rules'
-import { isGmailId } from './mail-inbox-rules'
+import { isGmailId, notDrafts } from './mail-inbox-rules'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const low = (v: unknown) => str(v).trim().toLowerCase()
@@ -70,7 +70,7 @@ async function context(mailbox: string, id: string): Promise<{ ok: true; c: Ctx 
   if (!t.token) return { ok: false, why: 'Google is not connected for this mailbox.', status: 409 }
   const r = await gmailGet(t.token, '/threads/' + encodeURIComponent(id) + '?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject')
   if (!r.ok) return { ok: false, why: r.status === 404 ? 'That email is no longer there.' : 'Gmail could not be read just now.', status: r.status === 404 ? 404 : 502 }
-  const msgs = ((r.data?.messages || []) as any[])
+  const msgs = notDrafts<any>(r.data?.messages)
   if (!msgs.length) return { ok: false, why: 'That email is empty.', status: 404 }
   const last = msgs[msgs.length - 1]
   const { data: d } = await supabaseAdmin().from('gm_desk_items').select('id,private,title,what,todo,draft,last_msg_at').eq('source_key', 'gmail:' + id).maybeSingle()
@@ -117,7 +117,7 @@ async function modelInput(c: Ctx): Promise<{ content: string; extra: string; all
       if ((pv as any)?.private || c.legal.has(str((pv as any)?.id))) continue
       const m = await gmailGet(c.token, '/threads/' + encodeURIComponent(str(t.id)) + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
       if (!m.ok) continue
-      const rm = (m.data?.messages || []) as any[]
+      const rm = notDrafts<any>(m.data?.messages)
       if (!relatedSafe(rm.map(y => hdr(y, 'From')), hdr(rm[0], 'Subject'), c.priv)) continue
       const mine = rm.filter(y => addressesIn(hdr(y, 'From')).includes(low(c.mailbox))).slice(-1)[0]
       if (mine) ml.push('M' + (ml.length + 1) + ': ' + etStamp(Number(mine.internalDate)) + ' · "' + cleanSubject(hdr(rm[0], 'Subject')).slice(0, 80) + '": ' + str(mine.snippet).slice(0, 240))

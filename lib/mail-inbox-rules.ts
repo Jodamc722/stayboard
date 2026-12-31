@@ -62,10 +62,14 @@ export function displayName(from: string): string {
 
 export type MailListItem = { id: string; subject: string; from: string; date: string; snippet: string; count: number; unread: boolean; starred: boolean; attachments: boolean; labels: string[]; owner?: string; kind?: '' | 'Invoice' | 'Receipt' }
 
+/** A thread's messages without Jon's unsent drafts (GM desk 12-31: threads.get returns DRAFT messages, and an unsent
+ *  draft read as the newest message made a row look answered). Every format (minimal, metadata, full) carries labelIds. */
+export const notDrafts = <T = any>(msgs: unknown): T[] => (Array.isArray(msgs) ? msgs : []).filter((m: any) => !(Array.isArray(m?.labelIds) && m.labelIds.includes('DRAFT'))) as T[]
+
 /** One list row from a thread read with format=metadata. With the owner book: the "Owner, unit" tag on an exact
  *  address match (From, To or Cc of any message), and the Receipt or Invoice tag from the subject. */
 export function listItem(t: any, book?: OwnerBook): MailListItem {
-  const msgs: any[] = Array.isArray(t?.messages) ? t.messages : []
+  const msgs: any[] = notDrafts(t?.messages)
   const first = msgs[0], last = msgs[msgs.length - 1]
   const labels = Array.from(new Set(msgs.flatMap(m => (Array.isArray(m?.labelIds) ? m.labelIds : []).map(String))))
   // Who: the people who wrote in the thread, newest last, as Gmail lists them.
