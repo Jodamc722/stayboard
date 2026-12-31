@@ -5,7 +5,8 @@
 //
 // WHEN IT RUNS. Chained into the listings sync (app/api/cron/guesty-catalog) rather than given a
 // cron of its own: `raw.integrations` only changes when that sync writes it, so running this at any
-// other moment compares the same data with itself.
+// other moment compares the same data with itself. Since 2026-12-30 that sync runs every two hours,
+// and calls this when a connection, or whether a listing is active or listed, moved.
 // The Refresh button on /channels and POST /api/channels/check run the same function.
 //
 // THREE OUTPUTS, one snapshot:

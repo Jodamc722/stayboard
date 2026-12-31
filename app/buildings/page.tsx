@@ -30,6 +30,7 @@ import { BASES, BASIS_SHORT, BASIS_NOTE, type Basis } from '@/lib/basis'
 import { LeanHead, Pill, LeanEmpty } from '@/components/lean'
 import { AlertTriangle, Plus, ChevronDown } from 'lucide-react'
 import { SyncListingsButton } from '@/components/SyncListingsButton'
+import { GuestyAsOf } from '@/components/GuestyAsOf'
 
 export const dynamic = 'force-dynamic'
 
@@ -141,7 +142,6 @@ export default async function PortfolioPage({ searchParams }: { searchParams?: {
     return `/buildings?${qs}`
   }
   const short = (k: string) => (k === 'all' ? 'All time' : k === '365' ? '12 months' : k + ' days')
-  const asOf = syncedAt ? new Date(syncedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : ''
   const menuCls = 'absolute right-0 mt-1 z-30 min-w-[200px] rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col'
   const itemCls = 'text-left text-[12.5px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink'
   const seg = (on: boolean) => `px-2 py-1 rounded-lg text-[12px] font-semibold transition-colors ${on ? 'bg-brand-600 text-white' : 'text-muted hover:text-ink'}`
@@ -152,7 +152,7 @@ export default async function PortfolioPage({ searchParams }: { searchParams?: {
       {/* ONE HEADER ROW (Lighthouse revamp PR 5): title, as of the last listing sync, the score, the rating period as one
           menu (it was four chips), New unit, and More (Sync listings, Bulk copy, Health). */}
       <LeanHead title="Properties">
-        {asOf && <span className="text-[12px] text-muted mr-1" title="The newest listing sync from Guesty. Sync listings (in More) pulls again now.">as of {asOf}</span>}
+        <GuestyAsOf at={syncedAt} className="text-[12px] mr-1" />
         {portfolioAvg != null && <Pill tone="brand" title={`Portfolio Optimize Score: average of the ${activeUnits} active units (all-time; the period below is for ratings only)`}>Score {portfolioAvg}</Pill>}
         <details className="relative">
           <summary className="list-none cursor-pointer inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-[12.5px] font-semibold text-ink" title={(portfolioRatingP != null ? `Guest rating over ${period.label.toLowerCase()} · ${portfolioReviewsP} reviews` : `No reviews in ${period.label.toLowerCase()}`) + (portfolioRating != null ? ` · all time ${portfolioRating.toFixed(2)}★ (${portfolioReviews})` : '')}>

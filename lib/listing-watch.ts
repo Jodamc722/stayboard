@@ -1,7 +1,7 @@
 // THE LISTING WATCH (Jon, 2026-11-24): Eve tells the leadership room when a property has no cleaning
 // fee, and which listings are offline on Airbnb. The rules and the words are lib/listing-watch-rules.ts.
 //
-// Runs after each listings sync (app/api/cron/guesty-catalog, twice a day: that is when a fee or a
+// Runs after the wider listings pass (app/api/cron/guesty-catalog, twice a day: that is when a fee or a
 // channel connection can have changed) and once each morning on its own (app/api/cron/listing-watch),
 // which is the daily reminder. Posts through the Slack outbox as two events, `no_cleaning_fee` and
 // `airbnb_offline`, each with its own switch in Users → Slack alerts. Jon asked for both by name, so

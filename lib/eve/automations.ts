@@ -67,7 +67,9 @@ export const AUTOMATIONS: AutomationDef[] = [
   { key: 'guesty-full', label: 'Guesty full reconcile', area: 'sync', path: '/api/sync/guesty', trigger: 'manual — Sync button',
     what: 'When someone presses Sync now (Home, Messages): re-pulls custom fields, listings, reservations, conversations, reviews and recent messages in one pass. Not on a schedule — each of those has its own cron.', receipt: 'none' },
   { key: 'guesty-catalog', label: 'Listings & custom fields sync', area: 'sync', path: '/api/cron/guesty-catalog',
-    what: 'Twice a day, re-pulls listings and custom-field definitions from Guesty — the only entities nothing else syncs — then runs the channel-connections check on the fresh listings.', receipt: 'automation_runs' },
+    what: 'Twice a day (about 11 AM and 11 PM Eastern), re-pulls listings and custom-field definitions from Guesty, then runs the channel-connections check, the listing watch and the owner step on the fresh listings. In between, the same job re-reads the listings alone every 2 hours (Listings refresh).', receipt: 'automation_runs' },
+  { key: 'listing-refresh', label: 'Listings refresh', area: 'sync', trigger: 'every 2 hours — the short run of /api/cron/guesty-catalog',
+    what: 'Re-reads every listing from Guesty (booking sites, rates, status, photos, text) and rewrites the ones that changed. When a booking-site connection or a listing\u2019s status moved, it runs the channel-connections check. It gives way to the booking feed when Guesty is short on requests; its receipt says how many were left.', receipt: 'automation_runs' },
   { key: 'guest-comms', label: 'Conversations & messages sync', area: 'guests', path: '/api/cron/guest-comms',
     what: 'Pulls guest conversations and their recent messages, then recomputes response times for anything that moved.', receipt: 'automation_runs' },
   { key: 'breezeway-tasks', label: 'Breezeway task mirror', area: 'ops', path: '/api/cron/breezeway-tasks',
@@ -91,7 +93,7 @@ export const AUTOMATIONS: AutomationDef[] = [
     what: 'Nightly: every routine task (unit check / strip) with a real description, this month and last, gets one model verdict — no charge (it closes itself at $0) or bill (it stays open with the reason and a suggested amount). A human still approves every dollar; a blank or template description closes at $0 with no model call.', receipt: 'automation_runs',
     notes: 'lib/billing-ai.ts. Up to three batches per month per night; the billing desk judges the rest on demand.' },
 
-  { key: 'channel-check', label: 'Channel connections check', area: 'sync', trigger: 'chained — runs inside the listings sync (/api/cron/guesty-catalog), twice a day',
+  { key: 'channel-check', label: 'Channel connections check', area: 'sync', trigger: 'chained — runs inside the listings sync (/api/cron/guesty-catalog): twice a day, and within about 2 hours of a connection changing',
     what: 'Reads every listing\u2019s channel connections from the fresh Guesty pull, compares them with the last snapshot, and says in Slack when a listing has dropped off Airbnb, Booking.com, Vrbo or Expedia. Opens an audit finding per listing until it is live again.', receipt: 'automation_runs',
     settingsPath: '/users \u2192 Settings \u2192 Slack alerts \u2192 Listing dropped off a channel' },
 

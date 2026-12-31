@@ -33,6 +33,7 @@ import { AmenityEditor } from '@/components/AmenityEditor'
 import { SettingsEditor } from '@/components/SettingsEditor'
 import { GuestInfoEditor } from '@/components/GuestInfoEditor'
 import { ScoreDelta } from '@/components/ScoreDelta'
+import { GuestyAsOf } from '@/components/GuestyAsOf'
 import { buildingGuideFor } from '@/lib/welcome-call-guide'
 import { AreaFacts } from '@/components/AreaFacts'
 import { GuidebookLauncher } from '@/components/GuidebookLauncher'
@@ -113,7 +114,7 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
   // the id in the URL. They start together now. Same queries, same results.
   const [{ data: listing }, { data: revRows }, { data: revAll }, { count: openWorkCount }, bookedMap] = await Promise.all([
     sb.from('guesty_listings')
-      .select('id, title, nickname, building, unit, room_type, status, bedrooms, bathrooms, beds, max_occupancy, address_full, address_city, address_state, amenities, pictures, tags, raw, last_optimized, photo_score')
+      .select('id, title, nickname, building, unit, room_type, status, bedrooms, bathrooms, beds, max_occupancy, address_full, address_city, address_state, amenities, pictures, tags, raw, last_optimized, photo_score, synced_at')
       .eq('id', params.id)
       .maybeSingle(),
     // The 40 most recent, with the reply text — what the Reviews tab shows.
@@ -308,6 +309,7 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
               <span className={lastOptimized ? 'text-emerald-700 font-semibold' : 'text-muted'}>
                 {lastOptimized ? `Optimized ${lastOptimized}` : 'Never optimized'}
               </span>
+              {(listing as any).synced_at && <><span className="text-line">|</span><GuestyAsOf at={String((listing as any).synced_at)} className="text-[12.5px]" /></>}
               {streetAddress && <><span className="text-line">|</span><span className="truncate max-w-[260px]" title={streetAddress}>{streetAddress}</span></>}
             </div>
           </div>
