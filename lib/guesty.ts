@@ -8,6 +8,7 @@
 import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { parseListing } from './parse-listing'
+import { HOLD_MINUTES, readQuota, shouldYield, type GuestyQuota } from './listing-refresh-rules'
 import { fetchWithTimeout } from './fetch-timeout'
 import { cleanGuestName } from './guest-name'
 
@@ -75,10 +76,13 @@ export async function getToken(force = false): Promise<string> {
   return d.access_token
 }
 
+/** Guesty asked us to slow down, or is close to it, and the caller chose to come back later. */
+export class GuestyBusy extends Error { constructor(why = 'Guesty 429') { super('Guesty is busy (' + why + '); trying again on the next run'); this.name = 'GuestyBusy' } }
+
 // ------------------------------------------------------------
 // Authed fetch with retry on 401 (token rotation) and pause on 429
 // ------------------------------------------------------------
-async function api<T>(path: string, init?: RequestInit, opts?: { noRefresh?: boolean }): Promise<T> {
+async function api<T>(path: string, init?: RequestInit, opts?: { noRefresh?: boolean; yieldOn429?: boolean; onHeaders?: (h: Headers) => void }): Promise<T> {
   let attempt = 0
   let forceRefresh = false
   while (true) {
@@ -98,6 +102,10 @@ async function api<T>(path: string, init?: RequestInit, opts?: { noRefresh?: boo
     // refresh token once on real auth failure — except for the Guesty v3 reads (lib/guesty-v3): a v3 endpoint
     // refusing our token must never mint new tokens (Guesty rations them) and starve the legacy connection.
     if (r.status === 401 && attempt === 1 && !opts?.noRefresh) { forceRefresh = true; continue }
+    opts?.onHeaders?.(r.headers)
+    // A caller that can wait for its next turn (the ten-minute listings pull) stops here instead of competing for the
+    // account's shared limit with the booking and message feeds.
+    if (r.status === 429 && opts?.yieldOn429) throw new GuestyBusy()
     if (r.status === 429 && attempt < 6) {                            // back off + retry, REUSING the same token (don't hammer the token endpoint)
       const wait = Math.min(1000 * attempt, 8000)
       await new Promise(res => setTimeout(res, wait))
@@ -612,54 +620,64 @@ export async function syncReservations(
   return total
 }
 
-export async function syncListings(maxPages = 20, since: string | null = null): Promise<number> {
+export type ListingSync = {
+  total: number
+  fresh: string[]                                   // new to Lighthouse
+  changed: { id: string; keys: string[] }[]         // which of Guesty's fields moved
+  held: string[]                                    // changed here minutes ago; the next pull takes them
+  requests: number
+  quota: GuestyQuota                                // what Guesty said was left after the last page
+}
+
+/**
+ * Every listing, in one pass (4 requests for ~340 listings, newest edits first), merged by the database
+ * (migration 265, guesty_listings_apply): only rows that differ are rewritten, and Lighthouse's own notes in `raw`
+ * (underscore keys: _lastOptimized, _photoIndex…) are kept.
+ *
+ * `gentle` is the ten-minute run: it gives way the moment Guesty is short on requests, and leaves alone a listing
+ * Lighthouse itself changed in the last few minutes, because Guesty's list can still answer with the old value.
+ */
+export async function syncListingsDetailed(opts: { maxPages?: number; gentle?: boolean } = {}): Promise<ListingSync> {
   const sb = supabaseAdmin()
-  let total = 0
-  const filter = since ? sinceFilter(since) : ''
+  const out: ListingSync = { total: 0, fresh: [], changed: [], held: [], requests: 0, quota: { minute: null, hour: null } }
+  const maxPages = opts.maxPages ?? 20
   for (let page = 0; page < maxPages; page++) {
-    const skip = page * 100
-    const data = await api<{ results: any[] }>(`/listings?limit=100&skip=${skip}&sort=-lastUpdatedAt${filter}`)
-    const results = data.results || []
-    const rows = results.map(mapListing)
+    if (opts.gentle && page > 0 && shouldYield(out.quota)) throw new GuestyBusy(`${out.quota.minute} requests left this minute`)
+    const data = await api<{ results: any[] }>(`/listings?limit=100&skip=${page * 100}&sort=-lastUpdatedAt`, undefined,
+      { yieldOn429: opts.gentle, onHeaders: h => { out.requests++; out.quota = readQuota(h) } })
+    const rows = (data.results || []).map(mapListing).filter(r => r.id)
     if (rows.length === 0) break
-    // Preserve StayBoard's locally-injected annotations (underscore-prefixed keys Guesty never returns,
-    // e.g. _lastOptimized, _lastRecreated, _photoScore). Without this, every sync overwrites `raw` with
-    // Guesty's copy and wipes them — which is why the "last optimized" date wasn't sticking.
-    try {
-      const ids = (rows as any[]).map(r => r.id).filter(Boolean)
-      if (ids.length) {
-        const { data: existing } = await sb.from('guesty_listings').select('id, raw, amenities, amenities_pushed_at').in('id', ids)
-        const annoById: Record<string, Record<string, any>> = {}
-        const protAmenById: Record<string, any[]> = {}
-        const PROT_MS = 30 * 60 * 1000
-        for (const e of (existing || []) as any[]) {
-          const er = e.raw
-          if (er && typeof er === 'object') {
-            const anno: Record<string, any> = {}
-            for (const k of Object.keys(er)) if (k.startsWith('_')) anno[k] = er[k]
-            if (Object.keys(anno).length) annoById[e.id] = anno
-          }
-          const pAt = e.amenities_pushed_at
-          if (pAt && (Date.now() - new Date(pAt).getTime()) < PROT_MS && Array.isArray(e.amenities)) protAmenById[e.id] = e.amenities
-        }
-        for (const r of rows as any[]) {
-          const anno = annoById[r.id]
-          if (anno && r.raw && typeof r.raw === 'object') r.raw = { ...r.raw, ...anno }
-          // Just-pushed amenities: keep the local set so a stale Guesty pull can't revert it before it propagates.
-          const pa = protAmenById[r.id]
-          if (pa) { r.amenities = pa; if (r.raw && typeof r.raw === 'object') r.raw = { ...r.raw, amenities: pa } }
-        }
+    // Half a page at a time keeps each write far inside the database's 8-second limit.
+    for (let i = 0; i < rows.length; i += 50) {
+      const { data: did, error } = await sb.rpc('guesty_listings_apply', { p_rows: rows.slice(i, i + 50), p_hold_minutes: opts.gentle ? HOLD_MINUTES : 0 })
+      if (error) throw new Error(`save listings: ${error.message}`)
+      for (const d of (did || []) as { listing_id: string; outcome: string; changed_keys: string[] | null }[]) {
+        if (d.outcome === 'new') out.fresh.push(d.listing_id)
+        else if (d.outcome === 'changed') out.changed.push({ id: d.listing_id, keys: d.changed_keys || [] })
+        else if (d.outcome === 'held') out.held.push(d.listing_id)
       }
-    } catch { /* best effort — if the merge fails, the sync still proceeds */ }
-    const { error } = await sb.from('guesty_listings').upsert(rows, { onConflict: 'id' })
-    if (error) throw new Error(`upsert listings: ${error.message}`)
-    total += rows.length
-    if (since && results.some((l: any) => (l.lastUpdatedAt || l.updatedAt) && new Date(l.lastUpdatedAt || l.updatedAt).getTime() < new Date(since).getTime())) break
+    }
+    out.total += rows.length
     if (rows.length < 100) break
   }
-  await recordSync('listings', total)
-  return total
+  // An empty answer is not a refresh: stamping it would tell every page the copy is current.
+  if (!out.total) throw new Error('Guesty returned no listings')
+  await recordSync('listings', out.total)
+  return out
 }
+
+export async function syncListings(maxPages = 20): Promise<number> {
+  return (await syncListingsDetailed({ maxPages })).total
+}
+
+/** When every listing was last re-read from Guesty, for the "Guesty as of" line on the pages. */
+export async function listingsRefreshedAt(): Promise<string | null> {
+  const { data } = await supabaseAdmin().from('guesty_sync_status').select('last_sync_at').eq('entity', 'listings').maybeSingle()
+  return data?.last_sync_at ? String(data.last_sync_at) : null
+}
+
+/** A failed listings pull. last_sync_at stays where it was, because the pages print it as the time of the copy. */
+export async function noteListingsError(msg: string): Promise<void> { await recordSyncError('listings', msg) }
 
 export async function syncCustomFields(): Promise<number> {
   const sb = supabaseAdmin()
@@ -1256,17 +1274,16 @@ export async function runFullSync(full = false, opts?: { catalogOnly?: boolean }
     try { set(await fn()) } catch (e: any) {
       const msg = `${label}: ${e.message || e}`
       errors.push(msg)
-      await recordSync(label, 0, msg).catch(() => {})
+      await (label === 'listings' ? noteListingsError(msg) : recordSync(label, 0, msg)).catch(() => {})
     }
   }
   const resSince = full ? null : await getSince('reservations')
   // Listings are always pulled in FULL (2026-10-30, Jon: "make sure Guesty sends Boynton Beach listing
   // properly to Lighthouse. We made changes"). The incremental filter keys on lastUpdatedAt, which
   // Guesty does not move for every edit (fees, financials, some content), so edits were being missed.
-  // The whole catalog is ~3 pages of 100 — cheap enough to take every time.
-  const lstSince = null
+  // The whole catalog is 4 pages of 100 — cheap enough to take every time.
   await safe('custom_fields', syncCustomFields,  v => result.custom_fields = v)
-  await safe('listings',      () => syncListings(20, lstSince),      v => result.listings      = v)
+  await safe('listings',      () => syncListings(20), v => result.listings      = v)
   if (opts?.catalogOnly) return result
   await safe('reservations',  () => syncReservations(40, resSince),  v => result.reservations  = v)
   await safe('conversations', syncConversations, v => result.conversations = v)

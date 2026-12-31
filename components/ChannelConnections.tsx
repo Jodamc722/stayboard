@@ -22,12 +22,13 @@ import Link from 'next/link'
 import { Loader2, RefreshCw, Download, ExternalLink, AlertTriangle, ChevronDown } from 'lucide-react'
 import { LeanHead, Tag, LeanTabs, LeanList, LeanRow, LeanEmpty, LeanPick, IconBtn } from '@/components/lean'
 import { Sheet } from '@/components/Sheet'
+import { GuestyAsOf } from '@/components/GuestyAsOf'
 import {
   CHANNELS, MAJOR_KEYS, VERDICT_LABEL, VERDICT_ORDER, isProblem, verdictRank,
   type Cell, type CellVerdict, type ChannelHealth, type ChannelKey, type ListingHealth, type OffMap,
 } from '@/lib/channel-types'
 
-type Data = ChannelHealth & { ok: boolean; snapshotAt: string | null; offOnPurpose?: OffMap; error?: string }
+type Data = ChannelHealth & { ok: boolean; snapshotAt: string | null; guestyAt?: string | null; offOnPurpose?: OffMap; error?: string }
 
 const PILL: Record<CellVerdict, string> = {
   live: 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -247,9 +248,10 @@ export function ChannelConnections({ canRun, embedded }: { canRun: boolean; embe
     <div className="space-y-3">
       {head(<>
         <span className="text-[12px] text-muted" title={'Data as of ' + (when(data.at) || '—')}>{total} active units · checked {when(data.snapshotAt) || 'never'}</span>
+        <GuestyAsOf at={data.guestyAt} />
         <IconBtn title="Download as CSV" onClick={csv}><Download size={13} /></IconBtn>
         {canRun ? (
-          <button onClick={runCheck} disabled={running} title="Re-check every listing now" className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:bg-app disabled:opacity-60">
+          <button onClick={runCheck} disabled={running} title="Re-read every listing from Guesty and check its connections now" className="inline-flex items-center gap-1 rounded-lg border border-line bg-white px-2.5 py-1 text-[12px] font-semibold text-ink hover:bg-app disabled:opacity-60">
             {running ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Refresh
           </button>
         ) : null}

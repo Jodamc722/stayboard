@@ -27,7 +27,7 @@ type Feed = { key: string; label: string; maxMin: number; silent?: boolean; titl
 type Ages = Record<string, { age: number | null; error: string | null }>
 const FEEDS: Feed[] = [
   { key: 'reservations', label: 'Bookings (Guesty)', maxMin: 20 },   // pulls every 5 min
-  { key: 'listings', label: 'Listings (Guesty)', maxMin: 24 * 60 },
+  { key: 'listings', label: 'Listings (Guesty)', maxMin: 60 },       // pulls every 10 min
   { key: 'reviews', label: 'Reviews (Guesty)', maxMin: 24 * 60 },
   // Judged from the job's own receipt, not max(synced_at) — see breezewayAge() below.
   { key: 'breezeway_tasks', label: 'Tasks (Breezeway)', maxMin: 60 }, // pulls every 30 min

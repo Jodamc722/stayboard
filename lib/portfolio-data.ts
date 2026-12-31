@@ -7,6 +7,7 @@ import { unitLabel, unitNumber } from '@/lib/unit-label'
 import { pageRows } from '@/lib/db-page'
 import { isTestListing } from '@/lib/segments'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { listingsRefreshedAt } from '@/lib/guesty'
 import { computeScore, rollupBuilding, ratingToStars, scoreGaps, lastOptimizedOf } from '@/lib/optimize-score'
 import type { UnitRow } from '@/components/UnitTable'
 import type { FixItem } from '@/components/FixNext'
@@ -25,7 +26,7 @@ export const getPortfolioData = unstable_cache(async (periodDays: number | null)
   // cache) took 10s+ and the page looked dead. Pull only the sub-fields computeScore reads.
   const [{ data: listingsAll }, workPage, revsPage] = await Promise.all([
     sb.from('guesty_listings')
-      .select("id, synced_at, title, nickname, building, unit, status, bedrooms, max_occupancy, address_city, amenities, pictures, last_optimized, createdAt:raw->>createdAt, pub:raw->publicDescription, pub2:raw->publicDescriptions, terms:raw->terms, integrations:raw->integrations, photoScore:raw->_photoScore, pidx:raw->_photoDigest, lastOptRaw:raw->>_lastOptimized, minN:raw->defaultListingMinNights, ib:raw->instantBookable, ib2:raw->instantBook, ci:raw->>defaultCheckInTime, ci2:raw->>checkInTime, co:raw->>defaultCheckOutTime, co2:raw->>checkOutTime, cancel:raw->>cancellationPolicy, prices:raw->prices, airbnbCancel:raw->airbnb->>cancellationPolicy, bookingCancel:raw->bookingcom->>cancellationPolicy")
+      .select("id, title, nickname, building, unit, status, bedrooms, max_occupancy, address_city, amenities, pictures, last_optimized, createdAt:raw->>createdAt, pub:raw->publicDescription, pub2:raw->publicDescriptions, terms:raw->terms, integrations:raw->integrations, photoScore:raw->_photoScore, pidx:raw->_photoDigest, lastOptRaw:raw->>_lastOptimized, minN:raw->defaultListingMinNights, ib:raw->instantBookable, ib2:raw->instantBook, ci:raw->>defaultCheckInTime, ci2:raw->>checkInTime, co:raw->>defaultCheckOutTime, co2:raw->>checkOutTime, cancel:raw->>cancellationPolicy, prices:raw->prices, airbnbCancel:raw->airbnb->>cancellationPolicy, bookingCancel:raw->bookingcom->>cancellationPolicy")
       .limit(1000), // deliberate cap: one row per listing, ~290
     // Open work per building is a COUNT, so it reads every open work order, paged by id — not an
     // unordered first 1,000.
@@ -175,8 +176,9 @@ export const getPortfolioData = unstable_cache(async (periodDays: number | null)
   // inactive listings (18 of them Waves). Every score and rating on this page is active units only,
   // so active is the number the page states; the inactive count rides along in the hover text.
   const totalUnits = (listings ?? []).length
-  // "as of" in the header: the newest listing sync (Lighthouse revamp PR 5).
-  const syncedAt = (listings ?? []).reduce((m: string, l: any) => (l.synced_at && String(l.synced_at) > m ? String(l.synced_at) : m), '')
+  // "Guesty as of" in the header: when every listing was last re-read. Not the newest row's own time, because one listing
+  // pushed from here would make the whole page look fresh.
+  const syncedAt = (await listingsRefreshedAt().catch(() => null)) || ''
   const testLeftOut = (listingsAll || []).length - (listings || []).length
   const portfolioAvg = allScores.length ? Math.round(allScores.reduce((s, n) => s + n, 0) / allScores.length) : null
   return {

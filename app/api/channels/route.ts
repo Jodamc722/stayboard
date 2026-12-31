@@ -18,6 +18,7 @@ import { buildChannelHealth, readSnapshot } from '@/lib/channel-health'
 import { CHANNELS_CACHE_TAG } from '@/lib/channel-check'
 import { isProblem, MAJOR_KEYS } from '@/lib/channel-types'
 import { getChannelOff, isOff } from '@/lib/channel-off'
+import { listingsRefreshedAt } from '@/lib/guesty'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 45
@@ -40,8 +41,8 @@ export async function GET(req: NextRequest) {
         })
       return NextResponse.json({ ok: true, at: health.at, total: health.listings.length, listings })
     }
-    const [health, snap, off] = await Promise.all([cachedHealth(), readSnapshot(), getChannelOff(true)])
-    return NextResponse.json({ ok: true, ...health, snapshotAt: snap ? snap.at : null, offOnPurpose: off })
+    const [health, snap, off, copyAt] = await Promise.all([cachedHealth(), readSnapshot(), getChannelOff(true), listingsRefreshedAt().catch(() => null)])
+    return NextResponse.json({ ok: true, ...health, snapshotAt: snap ? snap.at : null, offOnPurpose: off, guestyAt: copyAt })
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: String(e?.message || e) }, { status: 500 })
   }

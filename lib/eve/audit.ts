@@ -76,7 +76,7 @@ const hrs = (m: number) => m < 90 ? `${m} min` : m < 2880 ? `${Math.round(m / 60
  */
 const FEED_BUDGET_MIN: Record<string, { warn: number; critical: number; label: string }> = {
   reservations:  { warn: 30,    critical: 180,   label: 'Reservations' },
-  listings:      { warn: 1500,  critical: 4320,  label: 'Listings' },
+  listings:      { warn: 90,    critical: 720,   label: 'Listings' },
   conversations: { warn: 180,   critical: 720,   label: 'Guest conversations' },
   messages:      { warn: 120,   critical: 480,   label: 'Guest messages' },
   reviews:       { warn: 1500,  critical: 4320,  label: 'Reviews' },
