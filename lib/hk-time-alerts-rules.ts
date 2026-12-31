@@ -43,6 +43,14 @@ export type HtaTask = { id: string; kind: string; unit: string; name?: string; s
 export type HtaPerson = { name: string; market: string | null; clockIn: string | null; open: boolean; tasks: HtaTask[]; outside?: boolean }
 const ms = (x: string | null | undefined) => { const n = x ? Date.parse(x) : NaN; return Number.isFinite(n) ? n : null }
 const isDone = (t: HtaTask) => !!t.finished_at || /finish|complete|closed|approved/i.test(String(t.status || ''))
+/** A TAP (Hazel 12-31): a non-clean task started and finished within 2 minutes is not work, so it doesn't reset the
+ *  idle clock. A clean always counts, even with a very short timer (some people only tap at the end). */
+export const TAP_MIN = 2
+export function isTap(t: HtaTask): boolean {
+  if (t.kind === 'clean') return false
+  const s = ms(t.started_at), f = ms(t.finished_at)
+  return s != null && f != null && f - s < TAP_MIN * 60000
+}
 /** A timer left running: carried from before today, or a non-clean task over 4 h. Not activity (evening email only). */
 export function leftRunning(t: HtaTask, nowMs: number, dayStartMs: number, staleMin = HTA_LIMITS.staleMin): boolean {
   const s = ms(t.started_at)
@@ -88,8 +96,8 @@ export function notStarted(p: HtaPerson, nowMs: number, o: { dayStartMs: number;
   // The next clean: a known-vacant one first (moved or carried over), else the first unknown.
   const next = ready.find(t => o.vacancy[t.id] === 'vacant') || ready[0]
   const vacant = o.vacancy[next.id] === 'vacant'
-  // Activity = any Breezeway start or finish today, except a timer left running.
-  const acts = live.flatMap(t => [ms(t.started_at), ms(t.finished_at)]).filter((x): x is number => x != null && x >= o.dayStartMs && x <= nowMs)
+  // Activity = any Breezeway start or finish today, except a timer left running and a tap (non-clean task under 2 min).
+  const acts = live.filter(t => !isTap(t)).flatMap(t => [ms(t.started_at), ms(t.finished_at)]).filter((x): x is number => x != null && x >= o.dayStartMs && x <= nowMs)
   const lastAct = acts.length ? Math.max(...acts) : null
   const dep = o.departMin?.[next.id]
   const cleanStart = o.dayStartMs + Math.max(L.cleanStartMin, dep != null ? dep : 0) * 60000
@@ -214,4 +222,29 @@ export function withFuzzyNote(t: { en: string; es: string }, names: string[]): {
   if (!n.length) return t
   const list = n.join(', ')
   return { en: `${t.en}\nMatched by first name: ${list}. Check before acting.`, es: `${t.es}\nCoincidencia solo por nombre: ${list}. Verificar antes de actuar.` }
+}
+
+// ---- NO DOUBLE ALERT (Hazel 12-31) -----------------------------------------------------------------------------------
+/** When the "guest within 3 hours, clean not started" alert (slack-alerts late_cleans) already went to the SAME recipient
+ *  today naming the same clean, the not-started alert is held and logged with this reason. Only that alert counts. */
+export const COVERED_REASON = 'covered by arrival alert'
+export type ArrivalPost = { units: string[]; to: string[] }
+const unitKey = (u: string | null | undefined) => String(u || '').toLowerCase().replace(/[^a-z0-9]+/g, '')   // "17 West 409" = "17WEST 409", "1705 2" = "1705/2"
+/** late_cleans group keys: late_cleans:<area>[:<dept>]:<YYYY-MM-DD>:<8 hex>:<unit>|<unit>... Units only when the day matches. */
+export function arrivalUnits(groupKey: string, day: string): string[] | null {
+  const m = /^late_cleans:.*?:(\d{4}-\d{2}-\d{2}):[0-9a-f]{8}:(.*)$/.exec(String(groupKey || ''))
+  if (!m || m[1] !== day) return null
+  return m[2].split('|').map(x => x.trim()).filter(Boolean)
+}
+export function coveredByArrival(unit: string | null | undefined, recipient: string | null | undefined, posts: ArrivalPost[]): boolean {
+  const u = unitKey(unit)
+  if (!u || !recipient) return false
+  return posts.some(p => p.to.includes(recipient) && p.units.some(x => unitKey(x) === u))
+}
+/** For the log (Nico 12-31): did any arrival post today name this clean, and whom did it reach? null = none named it. */
+export function arrivalMatch(unit: string | null | undefined, posts: ArrivalPost[]): { tagged: string[] } | null {
+  const u = unitKey(unit)
+  if (!u) return null
+  const hits = posts.filter(p => p.units.some(x => unitKey(x) === u))
+  return hits.length ? { tagged: Array.from(new Set(hits.flatMap(p => p.to))) } : null
 }
