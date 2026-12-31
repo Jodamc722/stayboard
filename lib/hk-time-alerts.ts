@@ -17,7 +17,7 @@ import { JON_SLACK_ID } from './slack-rules'
 import { peopleToday } from './saver-inactivity'
 import { getTaskAutomation } from './auto-inspections'
 import { notFieldOf } from './expected-hours-rules'
-import { HTA_KEY, HTA_LIMITS, readHta, recipientFor, managerOf, notStarted, notStartedText, hoursCheck, hoursText, topRows, inWindow, hoursSlot, notStartedKey, hoursKey, underCap, bodyOf, heldKey, displayNames, hhmm, headAllowed, fuzzyAction, withFuzzyNote, FUZZY_REASON, type HtaSettings, type Vacancy, type HtaClean, type HoursRow } from './hk-time-alerts-rules'
+import { HTA_KEY, HTA_LIMITS, readHta, recipientFor, managerOf, notStarted, notStartedText, hoursCheck, hoursText, topRows, inWindow, hoursSlot, notStartedKey, hoursKey, underCap, bodyOf, heldKey, displayNames, hhmm, headAllowed, fuzzyAction, withFuzzyNote, FUZZY_REASON, COVERED_REASON, coveredByArrival, arrivalUnits, type ArrivalPost, type HtaSettings, type Vacancy, type HtaClean, type HoursRow } from './hk-time-alerts-rules'
 
 const LOG = 'hk_time_alerts_log'
 const str = (x: any) => (x == null ? '' : String(x).trim())
@@ -197,6 +197,20 @@ export async function htaPass(nowMs = Date.now()): Promise<{ ok: boolean; reason
     const j = await slackGet('users.info', { user: slackId }).catch(() => null)
     return (headOk[slackId] = headAllowed(j?.user?.profile?.email, headsKpi))
   }
+  // Today's sent 3-hour arrival alerts (late_cleans): the doors each named and who it reached (tagged or DM'd). Read once.
+  // A failed read = none (fail open: a second line is better than no line).
+  let arrivalCache: ArrivalPost[] | null = null
+  const arrivalPosts = async (): Promise<ArrivalPost[]> => {
+    if (arrivalCache) return arrivalCache
+    try {
+      const { data, error } = await db.from('slack_outbox').select('group_key,audience,dm_user_ids').eq('event_key', 'late_cleans').eq('status', 'sent')
+        .gte('sent_at', new Date(Date.now() - 24 * 3600_000).toISOString()).limit(200)
+      if (error) throw error
+      const ids = (v: any): string[] => (Array.isArray(v) ? v.map((x: any) => String(x)) : [])
+      arrivalCache = ((data || []) as any[]).map(x => ({ units: arrivalUnits(String(x.group_key || ''), day) || [], to: ids(x.audience).concat(ids(x.dm_user_ids)) })).filter(x => x.units.length)
+    } catch { arrivalCache = [] }
+    return arrivalCache
+  }
   const { draft } = await import('./slack-queue')
   for (const c of r.candidates.filter(c => c.send && c.text)) {
     if (claimed.has(c.key)) { why.push('already today'); continue }
@@ -211,6 +225,12 @@ export async function htaPass(nowMs = Date.now()): Promise<{ ok: boolean; reason
     if (!underCap(sentTo[capKey] || 0)) {
       await hold([{ day, key: heldKey(c.rule, c.key, 'daily cap'), rule: c.rule, manager: c.manager, mode: s.mode, sent: false, reason: 'daily cap (3 per manager)', inputs: c.inputs }])
       why.push('cap'); continue
+    }
+    // NO DOUBLE ALERT (Hazel 12-31): the 3-hour arrival alert already named this clean to this same person today.
+    if (c.rule === 'not_started' && coveredByArrival(c.inputs?.clean, to, await arrivalPosts())) {
+      why.push(COVERED_REASON)
+      await hold([{ day, key: heldKey(c.rule, c.key, 'covered'), rule: c.rule, manager: c.manager, mode: s.mode, sent: false, reason: COVERED_REASON, inputs: c.inputs }])
+      continue
     }
     // READ LIVE FIRST: the Breezeway copy can be 30 min old. The person's not-started tasks are read again: one now running or
     // finished means activity since → silent. Breezeway not answering → silent.
