@@ -1,30 +1,35 @@
 // ADMIN MORNING (Jon, 2026-11-19: "Let's also have an admin brief, this needs to be sent to Bernadette,
 // Suleman and Karla each day. This should show top issues, channels not connected, listing optimizations,
 // bad reviews we should attempt to remove based on smart understanding, meaning is it fightable, prep work
-// for statements"). Nothing new is measured: every line is assembled from what the app already keeps.
-//   top issues / channels / optimizations   lib/admin-desk (the same rows and work list /admin draws)
-//   reviews worth a removal request         lib/review-playbook removalGrounds, on the last 30 days' low reviews
-//   statement prep                          lib/owner-audit (the Owner audit page's month, totals and prep list)
+// for statements"). REBUILT 2026-12-31 as a to-do list in the Stay look: this file gathers the facts, and
+// lib/briefs/admin-brief-rules.ts (pure, tested) decides what is work today and draws the email.
+//   channels / fees / optimizations   lib/admin-desk (the same rows /admin draws)
+//   reviews                           guesty_reviews + review_drafts; removal requests judged below
+//   claims                            the claims board: deadlines, and money nobody confirmed
+//   statements                        lib/owner-audit (stays with no fees on the folio)
+// app_settings 'admin_brief': { who: { listings, reviews, claims, statements }, skipListings: [listingId] }.
+// A listing in skipListings is left out of every line (someone is handling it outside this email).
 import 'server-only'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { buildAdminDesk } from '@/lib/admin-desk'
-import { worklist, optimizeState, type WorkItem, type AdminRow } from '@/lib/admin-desk-shared'
+import { noCleaningFee, optimizeState, isTestListing, daysSince, NOT_FOR_SALE, type AdminRow } from '@/lib/admin-desk-shared'
 import { removalGrounds, type RemovalGround } from '@/lib/review-playbook'
 import { isLowReview } from '@/lib/review-scale'
-import { ACCENTS, T, esc, masthead, block, footer, pill, fit, unitShort, tileTable, type Line } from './ui'
-import { buildScorecards, briefTiles, topOfBoard, type Scorecards } from '@/lib/scorecards'
+import { isVendorManaged, unitLabel } from '@/lib/segments'
+import { getSetting } from '@/lib/app-settings'
+import { pageRows } from '@/lib/db-page'
+import { cleanText } from '@/lib/api-v1-text'
+import { noCodes } from './field-recap'
+import { buildScorecards, briefTiles, type Scorecards } from '@/lib/scorecards'
+import { buildAdminEmail, maskFacts, needsHold, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 const str = (v: any) => (v == null ? '' : String(v)).trim()
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').trim().split(/\s+/).length
-const niceDay = (ymd: string) => new Date(ymd + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
-const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
-const link = (label: string, path: string) => `<a href="${APP_URL}${path}" style="color:#0A175F">${esc(label)}</a>`
-const on = (label: string, path: string) => `on the ${link(label, path)}`
-const sevTone = (s: string): Line['tone'] => s === 'high' ? 'red' : s === 'medium' ? 'amber' : 'none'
-const shortDate = (iso: string) => { const d = new Date(str(iso).slice(0, 10) + 'T12:00:00Z'); return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) }
+const etDay = (iso: any) => { const d = new Date(str(iso)); return isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d) }
+const nameOf = (name: string, building?: string | null) => plainUnit(unitLabel(name, building))
 
-type Fightable = { id: string; unit: string; guest: string; rating: any; channel: string; date: string; strong: boolean; ground: string; quote: string; evidence: string; by: 'model' | 'keywords' }
+type Fightable = { id: string; listingId: string; unit: string; guest: string; rating: any; channel: string; date: string; strong: boolean; ground: string; quote: string; evidence: string; by: 'model' | 'keywords' }
 const chanName = (c: string) => /airbnb/i.test(c) ? 'Airbnb' : /booking/i.test(c) ? 'Booking.com' : /vrbo|homeaway/i.test(c) ? 'Vrbo' : /expedia/i.test(c) ? 'Expedia' : /google/i.test(c) ? 'Google' : (c || 'Direct')
 
 // IS IT FIGHTABLE (Jon, 2026-11-19: "bad reviews we should attempt to remove based on smart understanding,
@@ -57,12 +62,12 @@ async function removalCandidates(): Promise<{ list: Fightable[]; lowTotal: numbe
     .gte('created_at', since).order('created_at', { ascending: false }).limit(1000)
   const low = ((data || []) as any[]).filter(r => !r.dismissed && !r.removed_at && !r.excluded_from_score && isLowReview(r.rating, r.channel))
   const ids = Array.from(new Set(low.map(r => str(r.listing_id)).filter(Boolean)))
-  const nameOf: Record<string, string> = {}
+  const names: Record<string, string> = {}
   if (ids.length) {
     const { data: ls } = await sb.from('guesty_listings').select('id,nickname,title').in('id', ids.slice(0, 300))
-    for (const l of ((ls || []) as any[])) nameOf[str(l.id)] = str(l.nickname) || str(l.title)
+    for (const l of ((ls || []) as any[])) names[str(l.id)] = str(l.nickname) || str(l.title)
   }
-  const base = (r: any) => ({ id: str(r.id), unit: nameOf[str(r.listing_id)] || 'Unit', guest: str(r.guest_name) || 'Guest', rating: r.rating, channel: str(r.channel), date: str(r.created_at) })
+  const base = (r: any) => ({ id: str(r.id), listingId: str(r.listing_id), unit: names[str(r.listing_id)] || 'Unit', guest: str(r.guest_name) || 'Guest', rating: r.rating, channel: str(r.channel), date: str(r.created_at) })
   const sorted = (list: Fightable[]) => list.sort((a, b) => Number(b.strong) - Number(a.strong) || b.date.localeCompare(a.date))
 
   // The model's read, once a day.
@@ -71,7 +76,6 @@ async function removalCandidates(): Promise<{ list: Fightable[]; lowTotal: numbe
   const sig = today + ':' + withText.map(r => str(r.id)).join(',')
   let verdicts: Record<string, { verdict: string; ground: string; quote: string; evidence: string }> | null = null
   try {
-    const { getSetting } = await import('@/lib/app-settings')
     const saved = await getSetting<any>('admin_brief_removal', null)
     if (saved && saved.sig === sig && saved.verdicts) verdicts = saved.verdicts
   } catch { /* judge again */ }
@@ -127,203 +131,123 @@ async function statementPrep(): Promise<{ label: string; statements: number; rev
   return { label: str(d.label) || month, statements: Number(d.totals?.statements) || 0, review: Number(d.totals?.review) || 0, action: Number(d.totals?.action) || 0, prepOpen: open.length, signedOff: Number(d.totals?.signedOff) || 0, open }
 }
 
+const MAJORS = ['airbnb2', 'bookingCom', 'homeaway2', 'expedia'] as const
+const scoreOf = (rating: any, channel: string) => /booking/i.test(channel) ? `${Number(rating)}/10` : `${Number(rating)}-star`
+
+/** Nights of the next 14 with a confirmed stay, per listing. */
+async function bookedNext14(ids: string[], today: string): Promise<Record<string, number>> {
+  const out: Record<string, number> = {}
+  if (!ids.length) return out
+  const end = addDays(today, 14), sb = supabaseAdmin(), nights: Record<string, Set<string>> = {}
+  const { rows, truncated } = await pageRows<any>((a, b) => sb.from('guesty_reservations').select('id, listing_id, check_in, check_out')
+    .in('listing_id', ids).in('status', ['confirmed', 'checked_in']).lt('check_in', end).gt('check_out', today).order('id').range(a, b))
+  if (truncated) throw new Error('reservations: the read stopped early')
+  for (const id of ids) nights[id] = new Set()
+  for (const r of rows) {
+    const ci = str(r.check_in).slice(0, 10), co = str(r.check_out).slice(0, 10)
+    for (let d = ci > today ? ci : today; d < co && d < end; d = addDays(d, 1)) nights[str(r.listing_id)]?.add(d)
+  }
+  for (const id of ids) out[id] = nights[id].size
+  return out
+}
+
+/** Reviews of the last 30 days nobody has answered: the low ones with their words, the rest counted. */
+async function repliesOwed(rows: Map<string, AdminRow>): Promise<{ low: LowReply[]; hold: HoldReply[]; other: number }> {
+  const sb = supabaseAdmin()
+  const { data, error } = await sb.from('guesty_reviews').select('id, listing_id, rating, channel, content, created_at, dismissed, removed_at')
+    .eq('has_reply', false).gte('created_at', new Date(Date.now() - 30 * 86400000).toISOString()).order('created_at', { ascending: true }).limit(500)
+  if (error) throw new Error('reviews: ' + error.message)
+  const all = ((data || []) as any[]).filter(r => !r.dismissed && !r.removed_at && r.rating != null && rows.has(str(r.listing_id)))
+  const held = all.filter(r => needsHold(str(r.content))), owed = all.filter(r => !needsHold(str(r.content)))
+  const low = owed.filter(r => isLowReview(Number(r.rating), r.channel))
+  const drafts: Record<string, any> = {}
+  if (low.length) {
+    const { data: ds } = await sb.from('review_drafts').select('review_id, held_reason, posted_at').in('review_id', low.map(r => str(r.id)))
+    for (const d of (ds || []) as any[]) drafts[str(d.review_id)] = d
+  }
+  return {
+    other: owed.length - low.length,
+    hold: held.map(r => { const row = rows.get(str(r.listing_id)) as AdminRow; return { id: str(r.id), unit: nameOf(row.name, row.building), channel: chanName(str(r.channel)), score: scoreOf(r.rating, str(r.channel)), date: etDay(r.created_at) } }),
+    low: low.map(r => {
+      const row = rows.get(str(r.listing_id)) as AdminRow, d = drafts[str(r.id)]
+      return { id: str(r.id), unit: nameOf(row.name, row.building), channel: chanName(str(r.channel)), score: scoreOf(r.rating, str(r.channel)), date: etDay(r.created_at), quote: str(r.content), draft: !d ? 'none' as const : /jon/i.test(str(d.held_reason)) ? 'held' as const : 'ready' as const }
+    }),
+  }
+}
+
+async function claimsWork(skip: Set<string>): Promise<{ due: ClaimDue[]; unconfirmed: AdminFacts['claimsUnconfirmed'] }> {
+  const { data, error } = await supabaseAdmin().from('claims')
+    .select('id, stage, property, unit_no, listing_id, channel, summary, deadline_on, submitted_on, amount_paid, payment_verified, claim_items(receipt_url)')
+    .is('deleted_at', null).in('stage', ['draft', 'review', 'ready', 'settle']).limit(1000)
+  if (error) throw new Error('claims: ' + error.message)
+  const all = ((data || []) as any[]).filter(c => !skip.has(str(c.listing_id)))
+  const due = all.filter(c => c.stage !== 'settle' && str(c.deadline_on)).map(c => {
+    const items = Array.isArray(c.claim_items) ? c.claim_items : []
+    return { id: str(c.id), unit: nameOf([str(c.property), str(c.unit_no)].filter(Boolean).join(' ')).replace(/^the\s+/i, ''), channel: chanName(str(c.channel)), what: str(c.summary), deadline: str(c.deadline_on).slice(0, 10), receipt: items.length > 0 && items.every((i: any) => str(i.receipt_url)), approved: c.stage === 'ready' }
+  }).sort((a, b) => a.deadline.localeCompare(b.deadline))
+  const paid = all.filter(c => c.stage === 'settle' && Number(c.amount_paid) > 0 && c.payment_verified !== true)
+  return { due, unconfirmed: { n: paid.length, total: paid.reduce((s, c) => s + Number(c.amount_paid), 0), oldest: paid.map(c => str(c.submitted_on).slice(0, 10)).filter(Boolean).sort()[0] || null } }
+}
+
 export async function buildAdminBrief(): Promise<{ subject: string; html: string; words: number; counts: Record<string, number> }> {
-  const A = ACCENTS.ops
-  const [desk, rem, prep, cards] = await Promise.all([
-    buildAdminDesk(),
-    removalCandidates().catch(() => ({ list: [] as Fightable[], lowTotal: 0, by: 'keywords' as const })),
-    statementPrep().catch(() => null),
-    // SCORECARDS (Jon, 2026-11-20: "In the admin report that gets sent should show what was completed the
-    // other day. Optimized listing, new connected units, reviews responded etc. Like a KPI."). Capped: a
-    // slow read drops the two blocks and the rest of the brief still sends.
+  const unread: string[] = []
+  const safe = async <X,>(what: string, p: Promise<X>, empty: X): Promise<X> => { try { return await p } catch { unread.push(what); return empty } }
+  // Read straight, not through getSetting (it falls back quietly): without this row a listing someone asked to
+  // keep out of the email could be in it, so a failed read stops the send and the route reports it.
+  const { data: cfgRows, error: cfgErr } = await supabaseAdmin().from('app_settings').select('value').eq('key', 'admin_brief').limit(1)
+  if (cfgErr) throw new Error('admin_brief setting: ' + cfgErr.message)
+  const cfgRaw: any = (cfgRows || [])[0]?.value
+  const cfg = ((typeof cfgRaw === 'string' ? JSON.parse(cfgRaw) : cfgRaw) || {}) as { who?: Partial<Who>; skipListings?: string[] }
+  const skip = new Set((Array.isArray(cfg.skipListings) ? cfg.skipListings : []).map(str))
+  const desk = await buildAdminDesk()
+  const today = etDay(new Date().toISOString())
+  // Ours to sell: active, not the test unit, not Botanica (its guests live in Cloudbeds, and a vendor runs it).
+  const live = (desk.rows as AdminRow[]).filter(r => r.active && !isTestListing(r.name) && !isVendorManaged(r.building, r.name) && !skip.has(r.id))
+  const byId = new Map(live.map(r => [r.id, r] as const))
+  const isSold = (r: AdminRow) => (r.perf?.bookings90 || 0) > 0 || MAJORS.some(k => !!r.channels[k]?.lastBookingAt)
+
+  const offRows = live.filter(r => MAJORS.some(k => r.channels[k] && NOT_FOR_SALE.indexOf(r.channels[k].verdict) >= 0))
+  const never = live.filter(r => isSold(r) && optimizeState(r, today) === 'never')
+  const NO_PREP = null as Awaited<ReturnType<typeof statementPrep>>
+  const [booked, replies, claims, prep, rem, filed, cards] = await Promise.all([
+    safe('nights booked', bookedNext14(Array.from(new Set(offRows.concat(never).map(r => r.id))), today), null as Record<string, number> | null),
+    safe('review replies', repliesOwed(byId), { low: [], hold: [], other: 0 } as { low: LowReply[]; hold: HoldReply[]; other: number }),
+    safe('claims', claimsWork(skip), { due: [], unconfirmed: { n: 0, total: 0, oldest: null } } as Awaited<ReturnType<typeof claimsWork>>),
+    safe('statement fees', statementPrep(), NO_PREP),
+    safe('review removals', removalCandidates(), { list: [] as Fightable[], lowTotal: 0, by: 'keywords' as const } as Awaited<ReturnType<typeof removalCandidates>>),
+    safe('removal requests already filed', (async () => {
+      const { data, error } = await supabaseAdmin().from('review_cases').select('review_id').not('removal_filed_at', 'is', null).limit(1000)
+      if (error) throw error
+      return new Set(((data || []) as any[]).map(r => str(r.review_id)))
+    })(), new Set<string>()),
+    // A slow read drops yesterday's numbers and the rest still sends.
     Promise.race([buildScorecards().catch(() => null), new Promise<null>(r => setTimeout(() => r(null), 40_000))]) as Promise<Scorecards | null>,
   ])
-  const today = desk.today
-  const rows = desk.rows as AdminRow[]
-  const work = worklist(rows, today)
-  const itemLine = (w: WorkItem): Line => ({
-    tone: sevTone(w.severity),
-    html: `${w.name && w.name !== 'Portfolio' ? `<b>${esc(unitShort(w.name))}</b> — ` : ''}${esc(w.title)}`,
-    sub: `${esc(w.why)} · <a href="${APP_URL}${w.href}" style="color:#0A175F">${esc(w.verb)}</a>`,
-  })
-
-  // CHANNELS, GROUPED. Ninety lines of "Vrbo — failed" are one line per kind of fault with the units named.
-  const chanAll = work.filter(w => w.kind === 'channel')
-  const sinceOf = (w: WorkItem) => (str(w.why).match(/since (\d{4}-\d{2}-\d{2})/) || [])[1] || ''
-  const dayBefore = new Date(Date.parse(today + 'T12:00:00Z') - 2 * 86400000).toISOString().slice(0, 10)
-  const groups = new Map<string, WorkItem[]>()
-  for (const w of chanAll) { const k = w.name === 'Portfolio' ? 'P|' + w.title : str(w.title); const g = groups.get(k) || []; g.push(w); groups.set(k, g) }
-  const SEV: Record<string, number> = { high: 0, medium: 1, low: 2 }
-  const chanLines: Line[] = Array.from(groups.entries())
-    .sort((a, b) => SEV[a[1][0].severity] - SEV[b[1][0].severity] || b[1].length - a[1].length)
-    .map(([k, g]) => {
-      const w = g[0]
-      if (k.startsWith('P|')) return { tone: 'none' as const, html: esc(w.title), sub: `${esc(w.why)} · <a href="${APP_URL}${w.href}" style="color:#0A175F">${esc(w.verb)}</a>` }
-      const fresh = g.filter(x => sinceOf(x) >= dayBefore).length
-      const names = g.map(x => unitShort(x.name))
-      return {
-        tone: sevTone(w.severity),
-        html: `<b style="float:right;margin-left:12px">${g.length}</b><b>${esc(w.title)}</b>${fresh ? ' ' + pill(`${fresh} new`, 'red') : ''}`,
-        sub: `${esc(names.slice(0, 8).join(' · '))}${names.length > 8 ? ` · +${names.length - 8} more` : ''} · <a href="${APP_URL}${w.channel ? '/channels?channel=' + encodeURIComponent(w.channel) + '&problems=1' : '/channels?problems=1'}" style="color:#0A175F">Open</a>`,
-      }
-    })
-  // Units that WERE selling on a major channel and stopped (failed, removed, suspended, disconnected).
-  const notForSale = new Set(chanAll.filter(w => w.name !== 'Portfolio' && w.severity === 'high').map(w => w.listingId || w.name)).size
-  const neverOn = new Set(chanAll.filter(w => w.name !== 'Portfolio' && w.severity !== 'high').map(w => w.listingId || w.name)).size
-  // OPTIMIZATION: never optimized first, then low score, then stale. (The "underperforming" refresh
-  // list stays on the Admin desk: it reads a unit listed last week as 100% under its peers.)
-  const opt = work.filter(w => w.kind === 'optimize')
-  const live = rows.filter(r => r.active)
-  const st = { never: 0, low: 0, stale: 0 }
-  for (const r of live) { const s = optimizeState(r, today); if (s !== 'ok') st[s]++ }
-  const owed = live.reduce((s, r) => s + (r.reviews?.owed || 0), 0)
-  const owedLow = live.reduce((s, r) => s + (r.reviews?.owedLow || 0), 0)
-
-  const stars = (f: Fightable) => /booking/i.test(f.channel) ? `${f.rating}/10` : `${f.rating}★`
-  const remLines: Line[] = rem.list.map(f => ({
-    tone: f.strong ? 'red' as const : 'amber' as const,
-    html: `${pill(f.strong ? 'worth filing' : 'only with proof', f.strong ? 'red' : 'amber')} <b>${esc(unitShort(f.unit))}</b> — ${esc(f.guest)} · ${esc(stars(f))} · ${esc(chanName(f.channel))} · ${esc(shortDate(f.date))}`,
-    sub: `<b>${esc(f.ground.replace(/\.$/, ''))}.</b> ${f.quote ? `“${esc(f.quote.slice(0, 170))}” ` : ''}${f.evidence ? `Attach: ${esc(f.evidence.replace(/\.$/, ''))}.` : ''}`,
-  }))
-
-  const prepLines: Line[] = prep ? prep.open.map((p: any) => ({
-    tone: p.noFees ? 'red' as const : 'amber' as const,
-    html: `<b>${esc(unitShort(str(p.unit)))}</b> — ${esc(str(p.guest) || 'Guest')} · ${esc(shortDate(p.checkIn))} to ${esc(shortDate(p.checkOut))} · ${esc(str(p.source))}`,
-    sub: `${p.noFees ? 'No fees on the folio: the cleaning and repair fees were never set up.' : 'Cleaning and repair split not entered.'} ${esc(str(p.ownerName))}`,
-  })) : []
-
-  // TOP ISSUES: a handful of one-liners, each a thing to do first, never the long lists again.
-  const newChan = chanAll.filter(w => w.name !== 'Portfolio' && w.severity === 'high' && sinceOf(w) >= dayBefore)
-  const lowOwed = live.filter(r => (r.reviews?.owedLow || 0) > 0)
-  const noFees = prep ? prep.open.filter((p: any) => p.noFees) : []
-  const strongRem = rem.list.filter(f => f.strong)
-  const names = (xs: string[], n = 5) => `${xs.slice(0, n).map(x => esc(unitShort(x))).join(' · ')}${xs.length > n ? ` · +${xs.length - n} more` : ''}`
-  const top: Line[] = []
-  // NO CLEANING FEE (Jon, 2026-11-24: "that should be red urgent"): first, whenever there is one.
-  const noFee = work.filter(w => w.kind === 'fee')
-  if (noFee.length) top.push({ tone: 'red', html: `<b>${plural(noFee.length, 'property', 'properties')} with no cleaning fee</b>`, sub: `${names(noFee.map(w => w.name))} · ${link('Admin desk', '/admin')}` })
-  if (newChan.length) top.push({ tone: 'red', html: `<b>${plural(newChan.length, 'listing')} stopped selling on a channel in the last two days</b>`, sub: `${names(newChan.map(w => `${w.name} (${str(w.title).split(' — ')[0]})`))} · ${link('Channels', '/channels?problems=1')}` })
-  if (lowOwed.length) top.push({ tone: 'red', html: `<b>${plural(owedLow, 'low review')} waiting for a reply</b>`, sub: `${names(lowOwed.map(r => r.name))} · ${link('Reviews', '/reviews')}` })
-  if (strongRem.length) top.push({ tone: 'red', html: `<b>${plural(strongRem.length, 'review')} worth a removal request today</b>`, sub: `${names(strongRem.map(f => f.unit))} · details below` })
-  if (noFees.length) top.push({ tone: 'red', html: `<b>${plural(noFees.length, 'reservation')} with no fees on the folio</b> for ${esc(prep!.label)} statements`, sub: `${names(noFees.map((p: any) => str(p.unit)))} · ${link('Owner audit, Prep', '/owner-audit')}` })
-  if (st.never) top.push({ tone: 'amber', html: `<b>${plural(st.never, 'live listing')} never optimized</b>`, sub: `${names(live.filter(r => optimizeState(r, today) === 'never').map(r => r.name))} · ${link('Admin desk', '/admin')}` })
-  if (notForSale - newChan.length > 0) top.push({ tone: 'amber', html: `<b>${plural(notForSale, 'unit')} stopped selling on a channel</b> and ${neverOn} more were never connected to one`, sub: `Grouped by fault below.` })
-
-  // ---- THE LOOK (Jon, 2026-11-19, on the first cut: "looks so ugly"). It was a wall: every unit on its own
-  // line, the same sentence forty times, grey notes under everything. Now it is four numbers, a short
-  // numbered "do first" list, and one quiet count table per subject with a single link out. Unit names
-  // appear only where a person needs them to act (the reviews to dispute).
-  const SERIF = 'Helvetica,Arial,sans-serif'
-  const INK = '#142143', MUTED = '#6D7480', FAINT = '#6D7480', RULE = '#E6E1D6', RED = '#B42318'
-  type Row = { label: string; sub?: string; value?: string | number; red?: boolean }
-  const table = (rows: Row[]) => `<table width="100%" cellspacing="0" cellpadding="0">${rows.map((r, i) => `<tr>
-      <td style="padding:10px 12px 10px 0;${i ? `border-top:1px solid ${RULE};` : ''}font-size:14px;line-height:1.45;color:${INK}">${r.label}${r.sub ? `<div style="margin-top:2px;font-size:12px;line-height:1.5;color:${MUTED}">${r.sub}</div>` : ''}</td>
-      <td align="right" valign="top" style="padding:8px 0 0;${i ? `border-top:1px solid ${RULE};` : ''}font-family:${SERIF};font-size:20px;line-height:1.3;white-space:nowrap;color:${r.red ? RED : INK}">${r.value ?? ''}</td>
-    </tr>`).join('')}</table>`
-  const more = (label: string, path: string) => `<p style="margin:10px 0 0;font-size:12.5px"><a href="${APP_URL}${path}" style="color:#0A175F;font-weight:600;text-decoration:none">${esc(label)} →</a></p>`
-  const few = (xs: string[], n = 4) => `${xs.slice(0, n).map(x => esc(unitShort(x))).join(', ')}${xs.length > n ? ` and ${xs.length - n} more` : ''}`
-  const bldOf = (name: string) => str(name).split(/\s+-\s+|\s+\d|\//)[0].trim() || str(name)
-
-  // The four numbers.
-  const numbers = tileTable([
-    { label: 'Stopped selling', value: String(notForSale), note: newChan.length ? `${newChan.length} new in 2 days` : 'on a channel', tone: notForSale ? 'red' : 'none' },
-    { label: 'Low reviews to reply', value: String(owedLow), note: `${owed} to reply in all`, tone: owedLow ? 'red' : 'none' },
-  ]) + tileTable([
-    { label: 'Worth disputing', value: String(strongRem.length), note: `of ${rem.lowTotal} low reviews`, tone: 'none' },
-    { label: 'Statement prep open', value: String(prep ? prep.prepOpen : 0), note: prep ? prep.label : '', tone: 'none' },
-  ])
-
-  // COMPLETED YESTERDAY (Jon, 2026-11-20: "should show what was completed the other day… Like a KPI").
-  // The same numbers as the Scorecards page (lib/scorecards); a tile whose source could not be read is
-  // left out, never drawn as a zero. Then the week by person: the top five and what each completed.
-  // Only the top of the board goes in an email; the full table is on the page.
-  const cap = (text: string) => `<p style="margin:10px 0 0;font-size:10.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#0A175F">${esc(text)}</p>`
-  const yTiles = cards ? briefTiles(cards.yesterday.teams.admin, ['optimized', 'answered', 'channels', 'guidebooks', 'claims'], { optimized: 'Listings optimised', answered: 'Reviews answered', channels: 'Channels connected', guidebooks: 'Guidebooks approved', claims: 'Claims filed' }).map(t => ({ ...t, note: t.note && t.note.length <= 24 ? t.note : undefined })) : []
-  const doneHtml = yTiles.length ? cap(`Completed yesterday · ${cards!.yesterday.label}`) + tileTable(yTiles) + cap('Open now') : ''
-  const leaders = cards ? topOfBoard(cards.week.teams.admin.leaderboard, 5) : []
-  const leadersHtml = leaders.length
-    ? table(leaders.map(r => ({ label: `<b>${esc(r.name)}</b>`, sub: esc(r.secondary.join(' · ')), value: r.kpi })))
-      + `<p style="margin:8px 0 0;font-size:12px;line-height:1.5;color:${FAINT}">Last 7 days, ${esc(cards!.week.label)}. The number is everything a person completed.</p>` + more('Open Scorecards', '/scoreboard?team=admin&period=week')
-    : ''
-
-  // Do first: at most five, each one sentence and one link.
-  const todo: string[] = []
-  const a = (label: string, path: string) => `<a href="${APP_URL}${path}" style="color:#0A175F;text-decoration:none;font-weight:600">${esc(label)}</a>`
-  if (noFee.length) todo.push(`<b>Set a cleaning fee on ${few(noFee.map(w => w.name))}.</b> Guests are charged nothing for the clean until it is set. ${a('Admin desk', '/admin')}`)
-  if (newChan.length) {
-    const byTitle = new Map<string, number>()
-    for (const w of newChan) byTitle.set(str(w.title), (byTitle.get(str(w.title)) || 0) + 1)
-    const [t, n] = Array.from(byTitle.entries()).sort((x, y) => y[1] - x[1])[0]
-    todo.push(`<b>Check ${plural(n, 'listing')}: ${esc(t.replace(' — ', ', '))}</b> in the last two days. ${a('Channels', '/channels?problems=1')}`)
+  // A combined home closes when a half sells, so its own calendar says nothing (admin-desk-shared isCombined).
+  const nights = (r: AdminRow): number | null => r.perf?.combined || !booked ? null : booked[r.id] ?? null
+  const off: OffUnit[] = offRows.flatMap(r => MAJORS.filter(k => r.channels[k] && NOT_FOR_SALE.indexOf(r.channels[k].verdict) >= 0).map(k => ({
+    id: r.id, unit: nameOf(r.name, r.building), channel: k, verdict: r.channels[k].verdict as OffUnit['verdict'],
+    since: r.channels[k].since ? etDay(r.channels[k].since) || null : null, booked14: nights(r), combined: !!r.perf?.combined, sold: isSold(r),
+  })))
+  // Worth a line: a clear breach until it is filed; one that needs proof only while it is new, so the same
+  // review is never the news ten mornings running (it was, through December).
+  const disputes = rem.list.filter(d => byId.has(d.listingId) && !filed.has(d.id) && !replies.hold.some(h => h.id === d.id) && !needsHold(d.quote) && (d.strong || (rem.by === 'model' && (daysSince(d.date, today) ?? 99) <= 2)))
+  const facts: AdminFacts = {
+    today, site: APP_URL, off,
+    noCleaningFee: live.filter(noCleaningFee).map(r => nameOf(r.name, r.building)),
+    lowReplies: replies.low, holdReplies: replies.hold, otherReplies: replies.other,
+    claims: claims.due, claimsUnconfirmed: claims.unconfirmed,
+    noFeeStays: prep ? prep.open.filter((p: any) => p.noFees).map((p: any) => ({ unit: nameOf(str(p.unit)), guest: str(p.guest), checkIn: str(p.checkIn), checkOut: str(p.checkOut), channel: chanName(str(p.source)) })) : [],
+    statementMonth: prep ? prep.label.replace(/\s+\d{4}$/, '') : '',
+    disputes: disputes.map(d => ({ id: d.id, unit: nameOf(d.unit), score: scoreOf(d.rating, d.channel), channel: chanName(d.channel), date: etDay(d.date), ground: d.ground, quote: d.quote, evidence: d.evidence })),
+    refresh: {
+      // A unit in today's list is already in hand; the emptiest calendars have the most to gain.
+      next: never.filter(r => !offRows.includes(r)).map(r => ({ unit: nameOf(r.name, r.building), booked14: nights(r) })).sort((a, b) => (a.booked14 ?? 99) - (b.booked14 ?? 99) || a.unit.localeCompare(b.unit)).slice(0, 5),
+      never: never.length, due: live.filter(r => ['low', 'stale'].indexOf(optimizeState(r, today)) >= 0).length,
+    },
+    done: cards ? briefTiles(cards.yesterday.teams.admin, ['optimized', 'answered', 'channels', 'claims', 'removals', 'guidebooks'], { optimized: 'Listings refreshed', answered: 'Reviews answered', channels: 'Channels connected', claims: 'Claims filed', removals: 'Removals requested', guidebooks: 'Guidebooks approved' }).filter(t => /^\d+$/.test(t.value)).map(t => ({ label: t.label, value: t.value })) : [],
+    unread,
   }
-  if (owedLow) todo.push(`<b>Reply to ${plural(owedLow, 'low review')}.</b> Drafts are waiting on each one. ${a('Reviews', '/reviews')}`)
-  if (strongRem.length) todo.push(`<b>File ${plural(strongRem.length, 'removal request')}.</b> Details below. ${a('Reviews', '/reviews')}`)
-  if (noFees.length) todo.push(`<b>Set up fees on ${plural(noFees.length, 'reservation')}</b> before ${esc(prep!.label)} statements. ${a('Owner audit', '/owner-audit')}`)
-  if (st.never) todo.push(`<b>Optimize ${plural(st.never, 'listing')} that never has been.</b> ${a('Admin desk', '/admin')}`)
-  const todoHtml = todo.length
-    ? `<table width="100%" cellspacing="0" cellpadding="0">${todo.slice(0, 5).map((t, i) => `<tr><td valign="top" style="width:26px;padding:8px 0;font-family:${SERIF};font-size:18px;line-height:1.2;color:#0A175F">${i + 1}</td><td style="padding:8px 0;font-size:14px;line-height:1.5;color:${INK}">${t}</td></tr>`).join('')}</table>`
-    : `<p style="margin:2px 0 0;font-size:14px;${T.green}">Nothing urgent today.</p>`
-
-  // Channels: one row per fault, counts on the right.
-  const stopped: Row[] = [], never: Row[] = []
-  let rollout = ''
-  for (const [k, g] of Array.from(groups.entries()).sort((x, y) => y[1].length - x[1].length)) {
-    const w = g[0]
-    if (k.startsWith('P|')) { rollout = esc(w.title); continue }
-    const fresh = g.filter(x => sinceOf(x) >= dayBefore).length
-    const label = esc(str(w.title).replace(' — ', ' · '))
-    if (w.severity === 'high') stopped.push({ label: `<b>${label}</b>`, sub: `${few(g.map(x => x.name))}${fresh ? ` · <span style="color:${RED}">${fresh} new</span>` : ''}`, value: g.length, red: true })
-    else never.push({ label, value: g.length })
-  }
-  const chanHtml = (stopped.length ? `<p style="margin:0 0 2px;font-size:12px;color:${MUTED}">Was selling and stopped</p>${table(stopped)}` : `<p style="margin:0;font-size:14px;${T.green}">Nothing that was selling has stopped.</p>`)
-    + (never.length ? `<p style="margin:16px 0 2px;font-size:12px;color:${MUTED}">Never connected</p>${table(never)}` : '')
-    + (rollout ? `<p style="margin:10px 0 0;font-size:12px;line-height:1.5;color:${FAINT}">${rollout}: a rollout to decide, not a fault.</p>` : '')
-    + more('Open Channels', '/channels?problems=1')
-
-  // Reviews to dispute: the only place a unit gets its own card.
-  const noGround = Math.max(0, rem.lowTotal - rem.list.length)
-  const remHtml = rem.list.length
-    ? rem.list.slice(0, 5).map((f, i) => `<div style="padding:${i ? '14px' : '2px'} 0 12px;${i ? `border-top:1px solid ${RULE}` : ''}">
-        <p style="margin:0;font-size:14px;line-height:1.4;color:${INK}"><b>${esc(unitShort(f.unit))}</b> <span style="font-size:12px;color:${MUTED}">· ${esc(stars(f))} · ${esc(chanName(f.channel))} · ${esc(shortDate(f.date))}</span></p>
-        <p style="margin:4px 0 0;font-size:13px;line-height:1.5;color:${INK}">${pill(f.strong ? 'file it' : 'needs proof', f.strong ? 'red' : 'amber')} &nbsp;${esc(f.ground.replace(/\.$/, ''))}</p>
-        ${f.quote ? `<p style="margin:6px 0 0;padding-left:10px;border-left:2px solid #E7E4DD;font-family:${SERIF};font-style:italic;font-size:13.5px;line-height:1.5;color:#3A3B40">“${esc(f.quote.slice(0, 180))}”</p>` : ''}
-        ${f.evidence ? `<p style="margin:6px 0 0;font-size:12px;line-height:1.5;color:${MUTED}">Attach: ${esc(f.evidence.replace(/\.$/, ''))}</p>` : ''}
-      </div>`).join('')
-      + `<p style="margin:2px 0 0;font-size:12px;line-height:1.5;color:${FAINT}">${noGround ? `The other ${noGround} are fair complaints: reply and fix. ` : ''}${rem.by === 'model' ? '' : 'Keyword match only today, so read each one first. '}</p>` + more('Open Reviews', '/reviews')
-    : `<p style="margin:2px 0 0;font-size:14px;color:${MUTED}">${rem.lowTotal ? `None of the ${plural(rem.lowTotal, 'low review')} from the last 30 days breaks a channel rule. Reply and fix.` : 'No low reviews in the last 30 days.'}</p>`
-
-  // Listing optimization: by building.
-  const needs = live.filter(r => optimizeState(r, today) !== 'ok')
-  const byB = new Map<string, { never: number; other: number }>()
-  for (const r of needs) { const k = str(r.building) || bldOf(r.name); const g = byB.get(k) || { never: 0, other: 0 }; if (optimizeState(r, today) === 'never') g.never++; else g.other++; byB.set(k, g) }
-  const optRows: Row[] = Array.from(byB.entries()).sort((x, y) => (y[1].never * 2 + y[1].other) - (x[1].never * 2 + x[1].other)).slice(0, 6)
-    .map(([k, g]) => ({ label: `<b>${esc(k)}</b>`, sub: [g.never ? `${g.never} never optimized` : '', g.other ? `${g.other} low or older than 90 days` : ''].filter(Boolean).join(' · '), value: g.never + g.other }))
-  const optHtml = needs.length ? table(optRows) + (byB.size > 6 ? `<p style="margin:8px 0 0;font-size:12px;color:${FAINT}">and ${byB.size - 6} more buildings</p>` : '') + more('Open Admin desk', '/admin') : `<p style="margin:2px 0 0;font-size:14px;${T.green}">Every live listing is current.</p>`
-
-  // Statement prep: by owner.
-  let prepHtml = ''
-  if (prep) {
-    const byO = new Map<string, { n: number; noFees: number; first: string }>()
-    for (const p of prep.open as any[]) { const k = str(p.ownerName) || 'No owner'; const g = byO.get(k) || { n: 0, noFees: 0, first: str(p.checkIn) }; g.n++; if (p.noFees) g.noFees++; byO.set(k, g) }
-    const rowsO: Row[] = Array.from(byO.entries()).sort((x, y) => y[1].n - x[1].n).slice(0, 6)
-      .map(([k, g]) => ({ label: `<b>${esc(k)}</b>`, sub: `${g.noFees ? `<span style="color:${RED}">${g.noFees} with no fees</span> · ` : ''}oldest check-in ${esc(shortDate(g.first))}`, value: g.n }))
-    prepHtml = prep.open.length
-      ? `<p style="margin:0 0 2px;font-size:12px;color:${MUTED}">Reservations that still need the cleaning and repair split</p>` + table(rowsO) + (byO.size > 6 ? `<p style="margin:8px 0 0;font-size:12px;color:${FAINT}">and ${byO.size - 6} more owners</p>` : '') + more('Open Owner audit, Prep', '/owner-audit')
-      : `<p style="margin:2px 0 0;font-size:14px;${T.green}">Prep is clear.</p>`
-  }
-
-  const parts = [
-    { html: masthead(A, 'Admin morning', 'Channels, reviews, listings and statements', niceDay(today)) },
-    { html: `<div style="background:#F3EADB;padding:8px 22px 10px">${doneHtml}${numbers}</div>` },
-    { html: leadersHtml ? block('This week, by person', leadersHtml, A) : '', optional: true },
-    { html: block('Do first', todoHtml, A) },
-    { html: block('Channels', chanHtml, A) },
-    { html: block('Reviews worth disputing', remHtml, A, rem.list.length || null) },
-    { html: block('Listings to optimize', optHtml, A, needs.length || null) },
-    { html: prep ? block(`Statement prep · ${prep.label}`, prepHtml, A, prep.prepOpen || null) : '', optional: true },
-    { html: footer(`<a href="${APP_URL}/scoreboard?team=admin" style="color:#6b7280">Scorecards</a><br>Admin morning · 7:01 every morning`) },
-  ]
-  const { html } = fit(parts, 90_000)
-  const subject = `Admin morning · ${niceDay(today)} · ${notForSale} off a channel · ${owed} to reply${remLines.length ? ` · ${remLines.length} to dispute` : ''}`
-  return { subject, html, words: words(html), counts: { top: top.length, channels: chanAll.length, notForSale, removal: remLines.length, lowReviews: rem.lowTotal, optimize: st.never + st.low + st.stale, prepOpen: prep ? prep.prepOpen : 0, repliesOwed: owed } }
+  const e = buildAdminEmail(maskFacts(facts, s => noCodes(cleanText(s) || '')), { ...WHO, ...(cfg.who || {}) })
+  return { subject: e.subject, html: e.html, words: words(e.html), counts: { todo: e.todo, fresh: e.fresh, off: off.length, lowReplies: replies.low.length, claims: claims.due.length, noFees: facts.noFeeStays.length, unread: unread.length } }
 }
