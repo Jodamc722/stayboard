@@ -134,6 +134,7 @@ const SHELL_EXEMPT = [
                                        // mid-auth there is nothing to navigate to
   'app/doorcode/[token]/page.tsx',     // one-time door-code release reached from a Slack DM or Eve:
                                        // a no-JS server page with POST forms, by design
+  'app/given/[token]/page.tsx',        // one task Jon gave to one teammate, reached from Slack; same pattern
 ]
 // Does a layout between this page and app/ render <Shell>?
 function layoutShell(pageFile) {

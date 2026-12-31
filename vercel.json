@@ -269,6 +269,10 @@
       "schedule": "7 0,11-23 * * *"
     },
     {
+      "path": "/api/cron/gm-check",
+      "schedule": "57 0,11-23 * * *"
+    },
+    {
       "path": "/api/cron/cos-mail",
       "schedule": "4,34 * * * *"
     },

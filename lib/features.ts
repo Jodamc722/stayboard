@@ -449,7 +449,9 @@ export function isOpenPath(path: string): boolean {
 // email in app_settings timecard_review), so it needs no role setting; managers reach it from the morning email link.
 // '/inventory' (2026-12-15): supplies kits, property hubs, shelf. Admin only: the pages and /api/supplies check admin
 // themselves (Ivy's spec), so no role can grant it.
-export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account', '/timecards', '/inventory', '/market', '/team-add', '/ops', '/fixes']
+// '/given' (2026-12-31): one task Jon gave to one teammate, reached from the Slack message about it. Login required, and the
+// page itself checks that the signed-in person is the one it was given to; it shows that one task and nothing else.
+export const UNGATED_PAGES = ['/', '/users', '/private', '/stay-window', '/welcome/password', '/doorcode', '/front-desk', '/projects', '/leadership', '/account', '/timecards', '/inventory', '/market', '/team-add', '/ops', '/fixes', '/given']
 
 // ---- Permission LEVELS (2026-08-04). Each DB role (app_roles) assigns one level per feature. ----
 // off  = hidden + middleware-blocked (like the old toggle-off)
