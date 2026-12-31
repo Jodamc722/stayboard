@@ -59,6 +59,8 @@ export async function POST(req: NextRequest) {
       const patch: any = {}
       if (body.cleaning && typeof body.cleaning === 'object') patch.cleaning = body.cleaning
       for (const k of ['plugMax', 'revenuePct', 'autoTax', 'taxMethod']) if (body[k] != null) patch[k] = body[k]
+      // Booking-fee line (Elser, 12-31): null turns it off; anything that does not clean is dropped (off).
+      if (body.bookingFee !== undefined) patch.bookingFee = body.bookingFee
       const r = await saveSplitSettings(patch, who)
       return NextResponse.json(r, { status: r.ok ? 200 : 500 })
     }

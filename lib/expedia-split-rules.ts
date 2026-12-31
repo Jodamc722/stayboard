@@ -74,7 +74,12 @@ export type SplitSettings = {
   revenuePct: number
   autoTax: AutoTaxRule
   taxMethod: TaxMethod
+  /** BOOKING FEE (Bernadette 12-30, Jon 12-30 "split out as a resort fee"): for the listed buildings, when the cleaning
+   *  remainder equals a tier's `when`, it is written as that tier's cleaning plus a separate fee line (Elser $158 =
+   *  $140 cleaning + $18 Elser booking fee). Off (null) unless set: the fee type and the tiers are a person's call. */
+  bookingFee: BookingFee | null
 }
+export type BookingFee = { buildings: string[]; title: string; normalType: string; secondIdentifier: string | null; tiers: { when: number; cleaning: number; fee: number }[] }
 /** Park Towers, from Jon (2026-12-16): Studio $130, 1BR $150. Everything else waits for a person to set it.
  *  Keys use the building as Lighthouse rolls it up (lib/segments buildingOf: "PT 205 - Studio" → "Park Towers"). */
 export const DEFAULT_CLEANING: Record<string, number> = { 'Park Towers|0': 130, 'Park Towers|1': 150 }
@@ -114,7 +119,31 @@ export function cleanSettings(v: any): SplitSettings {
     // 'zero' by default since 2026-12-23 (net rule): Expedia's own tax lines keep Expedia's amounts.
     autoTax: o.autoTax === 'reverse-service' ? 'reverse-service' : 'zero',
     taxMethod: o.taxMethod === 'add-line' ? 'add-line' : 'adjust',
+    bookingFee: cleanBookingFee(o.bookingFee),
   }
+}
+/** The booking-fee setting, or null when anything in it is off (then the split stays two lines). */
+export function cleanBookingFee(v: any): BookingFee | null {
+  if (!v || typeof v !== 'object') return null
+  const buildings = (Array.isArray(v.buildings) ? v.buildings : []).map(str).filter(Boolean)
+  const title = str(v.title), normalType = str(v.normalType).toUpperCase(), secondIdentifier = str(v.secondIdentifier).toUpperCase() || null
+  if (!buildings.length || !title || title.length > 60 || /[<>]/.test(title) || /^(revenue\s*fee|cleaning\s*fee|service)$/i.test(title)) return null
+  if (!/^[A-Z_]{2,30}$/.test(normalType) || TAX_TYPES.indexOf(normalType) >= 0 || ['AF', 'CF', 'PCM', 'MAR'].indexOf(normalType) >= 0) return null
+  if (secondIdentifier && (!/^[A-Z_]{2,40}$/.test(secondIdentifier) || ['SERVICE', 'GUEST_SERVICE'].indexOf(secondIdentifier) >= 0)) return null
+  const tiers: BookingFee['tiers'] = []
+  for (const t of Array.isArray(v.tiers) ? v.tiers : []) {
+    const when = Number(t?.when), cleaning = Number(t?.cleaning), fee = Number(t?.fee)
+    if (![when, cleaning, fee].every(n => Number.isFinite(n) && n > 0 && n < 2000)) return null
+    if (!same(cents(cleaning + fee), cents(when)) || cleaning < MIN_CLEANING) return null
+    if (tiers.some(x => same(x.when, when))) return null
+    tiers.push({ when: cents(when), cleaning: cents(cleaning), fee: cents(fee) })
+  }
+  return tiers.length ? { buildings, title, normalType, secondIdentifier, tiers } : null
+}
+/** The tier that applies to this booking, if any. */
+export function bookingFeeTier(bf: BookingFee | null, building: string, cleaning: number): BookingFee['tiers'][number] | null {
+  if (!bf || !bf.buildings.some(b => b.toLowerCase() === str(building).toLowerCase())) return null
+  return bf.tiers.find(t => same(t.when, cleaning)) || null
 }
 
 // ─── THE FOLIO ──────────────────────────────────────────────────────────────────────────────────
@@ -208,6 +237,8 @@ export type Plan = {
   ok: true
   id: string; code: string; checkIn: string; unitType: string
   service: number; fare: number; markup: number; hostFee: number; net: number; revenueFee: number; cleaning: number
+  /** The booking-fee line (0 = none): cleaning already excludes it. */
+  bookingFee: number; bookingFeeTitle: string | null
   /** The sanity check on the cleaning fee (the remainder): the table's value, the listing's Guesty fee, and a flag
    *  when the remainder is more than CHECK_TOL away from both (flagged, never blocked). */
   check: { table: number | null; guesty: number | null; flag: string | null }
@@ -284,15 +315,21 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
   const { fare, markup, hostFee, net } = netOf(lines)
   if (!(net > 0)) return no('mismatch', 'no accommodation fare to take the Revenue Fee from')
   const ns = netSplit(service, net, s.revenuePct)
-  const cleaning = ns.cleaning, revenueFee = ns.revenueFee
+  const revenueFee = ns.revenueFee
+  // Elser (Bernadette 12-30): the $158 remainder is $140 cleaning + the $18 booking fee on its own line.
+  const tier = bookingFeeTier(s.bookingFee, r.building, ns.cleaning)
+  const bf = tier && s.bookingFee ? s.bookingFee : null
+  const fee = tier ? tier.fee : 0
+  const cleaning = tier ? tier.cleaning : ns.cleaning
   if (!(revenueFee > 0)) return no('no_remainder', 'the Service ($' + service.toFixed(2) + ') does not hold a Revenue Fee on the net ($' + net.toFixed(2) + ')')
   if (cleaning < MIN_CLEANING) return no('small_service', 'the Service ($' + service.toFixed(2) + ') is too small to hold a clean: after 2% of the net it leaves $' + Math.max(0, cleaning).toFixed(2) + '; a person decides')
   const check = cleaningCheck(cleaning, s.cleaning[unitType] ?? null, r.guestyCleaningFee ?? null)
+  if (bf && lines.some(l => !l.isTax && l.title.toLowerCase() === bf.title.toLowerCase())) return no('already_split', 'the folio already has a ' + bf.title + ' line')
 
   // The taxes Guesty will move. Every tax that touches Service, the Revenue Fee or the Cleaning fee must be a
   // plain exclusive percentage, or the arithmetic below is not Guesty's.
   const rules = taxRules(m.settingsSnapshot)
-  const moved: { code: string; amount: number }[] = [{ code: 'SERVICE', amount: -service }, { code: 'GUEST_SERVICE', amount: revenueFee }, { code: 'CF', amount: cleaning }]
+  const moved: { code: string; amount: number }[] = [{ code: 'SERVICE', amount: -service }, { code: 'GUEST_SERVICE', amount: revenueFee }, { code: 'CF', amount: cleaning }, ...(bf ? [{ code: feeCode(bf.normalType, bf.secondIdentifier), amount: fee }] : [])]
   const hit = rules.filter(t => moved.some(x => applies(t, x.code)))
   for (const t of hit) if (t.pct == null || t.inclusive) return no('tax_setup', 'tax "' + t.name + '" is not a plain exclusive percentage; split it in Guesty')
   const autoPredicted: Record<string, number> = {}
@@ -309,7 +346,7 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
   if (tt.length !== 1) return no('no_tt', tt.length ? 'more than one Expedia Tourism Tax line' : 'no Expedia Tourism Tax line to carry the difference')
 
   const totalPaid = cents(num(m.totalPaid))
-  const nonTaxAfter = cents(lines.filter(l => !l.isTax).reduce((t, l) => t + (isService(l) ? 0 : l.amount), 0) + revenueFee + cleaning)
+  const nonTaxAfter = cents(lines.filter(l => !l.isTax).reduce((t, l) => t + (isService(l) ? 0 : l.amount), 0) + revenueFee + cleaning + fee)
   const taxesBefore = cents(lines.filter(l => l.isTax).reduce((t, l) => t + l.amount, 0))
   const autoSum = cents(Object.keys(autoFinal).reduce((t, k) => t + autoFinal[k], 0))
   const plug = cents(totalPaid - (nonTaxAfter + taxesBefore + autoSum))
@@ -322,6 +359,7 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
   for (const l of lines) if (!l.isTax) after.push(row(l, isService(l) ? 0 : l.amount))
   after.push({ title: REV_TITLE, normalType: 'AFE', secondIdentifier: 'GUEST_SERVICE', origin: 'MANUAL', before: null, after: revenueFee })
   after.push({ title: CF_TITLE, normalType: 'CF', secondIdentifier: null, origin: 'MANUAL', before: null, after: cleaning })
+  if (bf) after.push({ title: bf.title, normalType: bf.normalType, secondIdentifier: bf.secondIdentifier, origin: 'MANUAL', before: null, after: fee })
   const ruleFor = (l: Line) => hit.find(t => t.name.toLowerCase() === l.title.toLowerCase()) || hit.find(t => t.normalType === l.normalType) || null
   for (const l of lines) if (l.isTax) after.push(row(l, l === tt[0] && s.taxMethod === 'adjust' ? cents(l.amount + plug) : l.amount))
   for (const t of hit) {
@@ -343,6 +381,8 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
       body: { title: REV_TITLE, normalType: 'AFE', secondIdentifier: 'GUEST_SERVICE', amount: revenueFee, description: REV_TITLE, realizationDates: realize } },
     { step: 3, kind: 'add', label: 'Add Cleaning fee $' + cleaning.toFixed(2), path: ADD_PATH(r.id),
       body: { title: CF_TITLE, normalType: 'CF', amount: cleaning, description: CF_TITLE, realizationDates: realize } },
+    ...(bf ? [{ step: 3, kind: 'add' as const, label: 'Add ' + bf.title + ' $' + fee.toFixed(2), path: ADD_PATH(r.id),
+      body: { title: bf.title, normalType: bf.normalType, ...(bf.secondIdentifier ? { secondIdentifier: bf.secondIdentifier } : {}), amount: fee, description: bf.title, realizationDates: realize } }] : []),
     { step: 4, kind: 'adjust', label: 'Set Service to $0 (adjust by -$' + service.toFixed(2) + ')', path: ADJ_PATH, lineId: svc[0].id,
       body: { reservationId: r.id, priceAdjustments: [{ normalType: 'AFE', secondIdentifier: 'SERVICE', amount: -service, description: 'Expedia fee split: Service moved to Cleaning fee and Revenue Fee', realizationDates: realize, ...(svc[0].id ? { parentInvoiceItemId: svc[0].id } : {}) }] } },
   ]
@@ -359,7 +399,7 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
 
   return {
     ok: true, id: r.id, code: r.code, checkIn: r.checkIn, unitType,
-    service, fare, markup, hostFee, net, revenueFee, cleaning, check, autoPredicted, autoFinal, plug, totalPaid, expectedTotal,
+    service, fare, markup, hostFee, net, revenueFee, cleaning, bookingFee: fee, bookingFeeTitle: bf ? bf.title : null, check, autoPredicted, autoFinal, plug, totalPaid, expectedTotal,
     before, after, ops,
     fingerprint: fp([r.id, r.checkIn, lines.map(l => [l.title.toLowerCase(), l.normalType, l.secondIdentifier, l.origin, l.amount]), totalPaid, cents(num(m.balanceDue)), s.revenuePct, s.plugMax, s.autoTax, s.taxMethod, ops.map(o => [o.kind, o.label])]),
   }
@@ -407,6 +447,10 @@ export function checkFees(plan: Plan, liveItems: any[]): string[] {
   if (rf.length !== 1 || !same(rf[0].amount, plan.revenueFee)) out.push('Revenue Fee reads ' + (rf.map(l => l.amount.toFixed(2)).join(', ') || 'nothing') + ', expected ' + plan.revenueFee.toFixed(2))
   const cf = ls.filter(isCleaning)
   if (cf.length !== 1 || !same(cf[0].amount, plan.cleaning)) out.push('Cleaning fee reads ' + (cf.map(l => l.amount.toFixed(2)).join(', ') || 'nothing') + ', expected ' + plan.cleaning.toFixed(2))
+  if (plan.bookingFeeTitle) {
+    const t = plan.bookingFeeTitle.toLowerCase(), bfl = ls.filter(l => !l.isTax && l.title.toLowerCase() === t)
+    if (bfl.length !== 1 || !same(bfl[0].amount, plan.bookingFee)) out.push(plan.bookingFeeTitle + ' reads ' + (bfl.map(l => l.amount.toFixed(2)).join(', ') || 'nothing') + ', expected ' + plan.bookingFee.toFixed(2))
+  }
   return out
 }
 
