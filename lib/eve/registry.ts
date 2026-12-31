@@ -73,7 +73,7 @@ const SYSTEM: EveDomain = { ...SYSTEM_DOMAIN, blurb: SYSTEM_DOMAIN.blurb + ', an
 // and the published guidebook — are core, beside the documents, so a "can they / does it have / what
 // is the wifi" question never spends a turn opening the property drawer. Same new-object pattern as
 // above; the rest of the drawer (property_look, look_at_unit, channel_health) stays behind it.
-const FAST_GUEST = ['faq_search', 'house_rules', 'guest_guidebook']
+const FAST_GUEST = ['faq_search', 'house_rules', 'building_rules', 'guest_guidebook']
 const GUEST_ANSWER_TOOLS: EveTool[] = PROPERTY_DOMAIN.tools.filter(t => FAST_GUEST.indexOf(t.name) >= 0)
 const PROPERTY: EveDomain = { ...PROPERTY_DOMAIN, blurb: 'What each unit physically contains — she can LOOK AT the photos directly, plus amenities and the room-by-room FF&E inventory (property_look, look_at_unit) — and which channels each listing is actually connected to (channel_health). The FAQ bank, house rules, guidebook, property_card, access_info and area_guide are already in your core tools: no need to open this for a policy, a unit fact, a way in or "what does the guest see" question.', tools: PROPERTY_DOMAIN.tools.filter(t => FAST_GUEST.indexOf(t.name) < 0) }
 

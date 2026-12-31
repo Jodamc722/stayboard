@@ -8,6 +8,7 @@ import { GmDesk, Completed, Style, SimpleStyle } from '@/components/GmDesk'
 import { SECTIONS, AREAS, OLD_DAYS, dueChoices, filterBoard, etDay, plusDays, draftBlanks, fillBlanks, type Act } from '@/lib/gm-board-rules'
 import { TODO_SECTIONS, REPEATS, subtaskLine, eveTop, type TodoItem, type TodoSection, type Subtask } from '@/lib/gm-todo-rules'
 import { readLine } from '@/lib/gm-desk-rules'
+import { whenET } from '@/lib/gm-check-rules'
 import { Columns, ColumnStyle, GivePanel, LooksDone, Sheet, type CheckState, type ClosedRow, type Mate } from '@/components/GmColumns'
 import { safetyLine, type SafetyFeed } from '@/lib/gm-safety-rules'
 
@@ -68,7 +69,7 @@ export function GmBoard() {
   const [team, setTeam] = useState<Mate[]>([])
   const [closed, setClosed] = useState<ClosedRow[]>([])
   const [check, setCheck] = useState<CheckState>(null)
-  const [checkOff, setCheckOff] = useState(false)      // migration 266 is not in yet: no hand-over to people, no check
+  const [checkOff, setCheckOff] = useState(false)      // migration 268 is not in yet: no hand-over to people, no check
   const [checking, setChecking] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [give, setGive] = useState<{ it: BoardItem; to?: string } | null>(null)
@@ -236,7 +237,7 @@ export function GmBoard() {
               <span className="gb-go">Open</span>
             </button>
             {strip.archived ? <button type="button" className="gd-text gb-arch" onClick={() => setView('email')}>{strip.archived} archived email{strip.archived === 1 ? '' : 's'} with no reply</button> : null}
- <div className="gk-seg" role="group" aria-label="Layout">
+            <div className="gk-seg" role="group" aria-label="Layout">
               {([['when', 'Board'], ['who', 'By person'], ['list', 'List']] as [Layout, string][]).map(([k, n]) => <button key={k} type="button" aria-pressed={layout === k} onClick={() => setLayout(k)}>{n}</button>)}
             </div>
             <button type="button" className="gb-filt" aria-expanded={filterOpen} aria-pressed={!!(owner || area)} onClick={() => setFilterOpen(x => !x)}>Filter{owner || area ? ` (${(owner ? 1 : 0) + (area ? 1 : 0)})` : ''}</button>
@@ -246,11 +247,10 @@ export function GmBoard() {
             <label><span>Area</span><select value={area} onChange={e => setArea(e.target.value)}><option value="">All areas</option>{areas.map(a => <option key={a} value={a}>{a}</option>)}</select></label>
           </div> : null}
           {!items ? <p className="gs-empty">Loading…</p> : null}
-          {items ? <div className="gk-stat">
+          {items ? <LooksDone items={maybe} status={<>
             <span>{checkOff ? 'The hourly check is not switched on yet.' : check ? <><b>Last checked {new Date(check.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}</b>: {check.closed} closed, {check.asked} to confirm. {check.problems.length ? check.problems.join('. ') + '. ' : ''}Runs every hour, 7 AM to 8 PM.</> : 'Breezeway, Slack and email are checked every hour, 7 AM to 8 PM. The first check has not run yet.'}</span>
             <span>{checkOff ? null : <button type="button" className="gd-text" disabled={checking} onClick={checkNow}>{checking ? 'Checking…' : 'Check now'}</button>} <a className="gd-text" href={ROADMAP} target="_blank" rel="noopener noreferrer">Long-term projects</a></span>
-          </div> : null}
-          <LooksDone items={maybe} busy={busyKey} onYes={it => answer(it, true)} onNo={it => answer(it, false)} onOpen={it => setOpenKey(it.key)} />
+          </>} busy={busyKey} onYes={it => answer(it, true)} onNo={it => answer(it, false)} onOpen={it => setOpenKey(it.key)} /> : null}
           {items && !shown.length ? <div className="gs-empty"><h2>Nothing here</h2><p>{owner || area ? 'Nothing matches these filters.' : 'New asks land here when they need you.'}</p></div> : null}
           {safe?.problem ? <section className="gb-safe" aria-label="Guest safety now">
             <h3 className="gb-red">Guest safety now</h3>
@@ -393,11 +393,12 @@ function Row({ it, n, ...rp }: RowProps & { it: BoardItem; n?: number }) {
         <div className="gs-act">
           {replying ? <button type="button" className="gd-main gs-big" disabled={busy || !reply.trim()} onClick={sendReply}>Send to the agent</button>
             : blanks.length ? <button type="button" className="gd-main gs-big" disabled={busy || filled === null} onClick={() => go({ id: 'copy_open', label: 'Copy reply and open Gmail', will: '', text: filled || '' } as Act)}>{filled === null ? `Fill in ${left} blank${left === 1 ? '' : 's'}` : 'Copy reply and open Gmail'}</button>
-            : it.main && !withMate ? <button type="button" className="gd-main gs-big" disabled={busy} onClick={() => go(it.main!)}>{it.main.label}</button> : null}
+            : it.main && !withMate ? <button type="button" className="gd-main gs-big" disabled={busy} onClick={() => go(it.main!)}>{it.main.label}</button>
+            : doneAct ? <button type="button" className="gd-main gs-big" disabled={busy} onClick={() => go(doneAct)}>{doneAct.label}</button> : null}
           {act && !(withMate && !picked) ? <p className="gb-will">{blanks.length && filled !== null && !picked ? 'Copies the reply and opens the thread in Gmail, where you paste and send it. Nothing is sent from here.' : act.will}</p> : null}
           {!notReady ? <Checklist list={it.subtasks || []} busy={busy} onSave={l => setField({ subtasks: l }, 'Subtasks saved.')} /> : null}
           <div className="gs-pair">
-            {it.more.map(a => <button key={a.id} type="button" className="gd-text" disabled={busy} onMouseEnter={() => !replying && setPicked(a)} onFocus={() => !replying && setPicked(a)} onMouseLeave={() => !replying && setPicked(null)} onBlur={() => !replying && setPicked(null)} onClick={() => go(a)}>{a.label}</button>)}
+            {it.more.filter(a => replying || !(a === doneAct && (!it.main || withMate) && !blanks.length)).map(a => <button key={a.id} type="button" className="gd-text" disabled={busy} onMouseEnter={() => !replying && setPicked(a)} onFocus={() => !replying && setPicked(a)} onMouseLeave={() => !replying && setPicked(null)} onBlur={() => !replying && setPicked(null)} onClick={() => go(a)}>{a.label}</button>)}
             {replying ? <button type="button" className="gd-text" onClick={() => { setReplying(false); setPicked(null) }}>Cancel</button> : null}
             {legal ? null : <button type="button" className="gd-text" disabled={busy} onClick={() => onGive(it)}>{it.given || it.owner !== 'jon' ? 'Give to someone else' : 'Give to someone'}</button>}
             {it.given || (it.owner !== 'jon' && [it, ...it.also].some(m => m.source === 'task')) ? <button type="button" className="gd-text" disabled={busy} onClick={takeBack}>Take it back</button> : null}
@@ -405,6 +406,7 @@ function Row({ it, n, ...rp }: RowProps & { it: BoardItem; n?: number }) {
           </div>
         </div>
         {it.given ? <p className="gb-eve"><b>{it.given.name} has this.</b> {it.given.told === 'slack' ? 'Told in Slack' : 'Saved, not messaged'} {new Date(it.given.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' })}: "{it.given.words}"{it.given.reply ? ` They said: ${it.given.reply.state === 'done' ? 'done' : 'working on it'}${it.given.reply.note ? ', "' + it.given.reply.note + '"' : ''}.` : ' No answer yet.'}</p> : null}
+        {it.since ? <p className="gs-soft">Raised in Slack {whenET(it.since)}.</p> : null}
         {it.rankReason ? <p className="gb-eve"><b>Why it is here:</b> {it.rankReason}</p> : null}
         {changing ? <div className="gb-meta">
           <div className="gb-chips" role="group" aria-label="Due date">

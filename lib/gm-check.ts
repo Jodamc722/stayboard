@@ -127,7 +127,7 @@ async function askVerdict(c: Ctx, id: string): Promise<{ v: Verdict; needs: bool
 /** `dry` reads everything and writes nothing: it returns what it would do. */
 export async function runCheck(opts: { by: string; dry?: boolean }): Promise<CheckResult> {
   const started = Date.now(), db = supabaseAdmin(), email = ownerEmail()
-  if (!opts.dry && !(await migrated())) return { ok: false, error: 'The hourly check needs migration 266.' }
+  if (!opts.dry && !(await migrated())) return { ok: false, error: 'The hourly check needs migration 268.' }
   const b = await readBoard(email)
   const flat = (b.items as BoardItem[]).flatMap(i => (i.kids?.length ? i.kids : [i])).filter(i => isKey(i.key) && !i.title.startsWith(LEGAL_PREFIX))
   const legal = await readLegalIds(() => db.from('app_settings').select('value').eq('key', LEGAL_IDS_KEY).limit(1))

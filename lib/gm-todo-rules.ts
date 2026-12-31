@@ -36,7 +36,7 @@ export type Meta = {
   rank_reason: string
   ranked_at: string | null
   set_by_jon: string[]
-  /** Migration 266: who Jon gave it to, a proof waiting for Jon's tap, and proofs he said no to. */
+  /** Migration 268: who Jon gave it to, a proof waiting for Jon's tap, and proofs he said no to. */
   given: Given | null
   looks_done: Proof | null
   kept: string[]

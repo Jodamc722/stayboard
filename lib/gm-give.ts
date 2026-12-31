@@ -16,7 +16,7 @@ import { siteOrigin } from './site-origin'
 import { ownerEmail } from './access'
 import { metaOf, saveMeta, setTodo } from './gm-todo'
 import { cleanGiven, isKey, metaFromRow, type Given } from './gm-todo-rules'
-import { giveText, WORDS_MAX } from './gm-check-rules'
+import { GIVE_LINK, giveText, WORDS_MAX } from './gm-check-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const low = (v: unknown) => str(v).trim().toLowerCase()
@@ -118,12 +118,12 @@ async function giveMate(key: string, members: M[], email: string, words: string,
   const lock = before.set_by_jon.includes('section') ? before.set_by_jon : [...before.set_by_jon, 'section']
   // Saved first, so the page behind the link is there when they open it. Undo and Take back both work from this record.
   const s = await saveMeta(before, { ...before, section: 'waiting', set_by_jon: lock, given, looks_done: null }, before.section === 'waiting' ? [] : [{ field: 'section', before: before.section, after: 'waiting' }], 'Jon', { given, looks_done: null }).catch(() => null)
-  if (!s) return { ok: false, error: 'Giving work to people needs migration 266. Nothing was sent.' }
+  if (!s) return { ok: false, error: 'Giving work to people needs migration 268. Nothing was sent.' }
   if (!s.ok) return s
   if (due) await dueItem(ownerEmail(), members, due)
   if (!tell) return { ok: true, line: `${mate.name} has it. Nobody was messaged.` }
   const { dmUser } = await import('./slack')
-  const text = giveText({ name: mate.name, words, due, link: mate.login ? siteOrigin(null) + '/given/' + given.token : null })
+  const text = giveText({ name: mate.name, words, due, link: mate.login ? `<${siteOrigin(null)}/given/${given.token}|${GIVE_LINK}>` : null })
   const r = await dmUser(str(slack), text, undefined, { agent: 'GM desk' }).catch(() => ({ ok: false } as any))
   const at = await metaOf(key)
   if (!r.ok) {

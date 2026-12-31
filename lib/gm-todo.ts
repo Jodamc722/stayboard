@@ -47,7 +47,7 @@ export async function metaOf(key: string): Promise<Meta> {
   return data ? metaFromRow(data) : emptyMeta(key)
 }
 /** Save a meta row and its version. The write lands only if the row still has the updated_at we read. `extra` holds the
- *  migration 266 columns, written only when a caller sets them, so everything else works before it is applied. */
+ *  migration 268 columns, written only when a caller sets them, so everything else works before it is applied. */
 export async function saveMeta(before: Meta, next: Meta, changes: MetaChange[], by: string, extra: { given?: Given | null; looks_done?: Proof | null; kept?: string[] } = {}): Promise<Res<{ meta: Meta }>> {
   const db = supabaseAdmin()
   const at = nowIso()

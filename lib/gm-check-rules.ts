@@ -138,9 +138,11 @@ export function inWorkday(now: Date = new Date()): boolean {
 
 // ── Giving a row to someone ──────────────────────────────────────────────────────────────────────────────────────
 export const WORDS_MAX = 600
+/** The words of the link in that message; the preview on the board shows the same words. */
+export const GIVE_LINK = 'Open your page for this task'
 /** Exactly what the teammate gets in Slack; the page shows this same text before Jon sends it. */
 export function giveText(o: { name: string; words: string; due: string | null; link: string | null }): string {
   const first = str(o.name).split(/\s+/)[0]
   const due = o.due ? new Date(o.due + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }) : ''
-  return [`Hi ${first}, Jon gave you this:`, str(o.words).trim(), due ? `Due ${due}.` : '', o.link ? `When it's finished, or if you need something, open this page: ${o.link}` : `Tell Jon when it's finished.`].filter(Boolean).join('\n')
+  return [`Hi ${first}, Jon gave you this:`, str(o.words).trim(), due ? `Due ${due}.` : '', o.link ? `When it's finished, or if you need something: ${o.link}` : `Tell Jon when it's finished.`].filter(Boolean).join('\n')
 }

@@ -123,6 +123,25 @@ export const PROPERTY_TOOLS: EveTool[] = [
   },
 
   {
+    name: 'building_rules',
+    description: 'WHAT EACH BUILDING ASKS (the Building rules tab on the Property FAQ). Pass name (a home or a building), optionally query, and for. for = "team" when a colleague asks what the building needs from US: approval documents, registrations, insurance, fees we pay, fobs and team access, what a listing may say, and what was needed the last time a home came on there. for = "guest" (the default) for ANY words that may reach a guest, a reply, a draft, an FAQ answer: it returns only confirmed rules meant for guests. Never copy a "team" answer into a guest message.',
+    input_schema: obj({ name: S.str, query: S.str, for: { type: 'string', enum: ['guest', 'team'] } }),
+    run: async (input: any) => {
+      const { rulesBuilding, rulesFor } = await import('../building-rules')
+      const { audience, rowsFor, matches, gaps, categoryLabel, todoText } = await import('../building-rules-shape')
+      const who = audience(input?.for), team = who === 'team'
+      const building = input?.name ? rulesBuilding(String(input.name)) : null
+      if (input?.name && !building) return { error: 'no building found for that name' }
+      const r = await rulesFor(building)
+      if (!r.ok) return { error: r.error }
+      const rows = rowsFor(r.rows, who).filter(x => matches(x, String(input?.query || '')))
+      const c = cap(rows.map(x => ({ building: x.building, about: categoryLabel(x.category), rule: x.rule, ...(team ? { for: x.applies_to, confirmed: x.status === 'confirmed', needed_at_onboarding: x.onboarding ? todoText(x) : null, source: x.source, learned_on: x.learned_on } : { for: x.applies_to }) })), 60)
+      return { building, for: who, count: rows.length, truncated: c.truncated, rules: c.rows, still_to_ask: team && building ? gaps(r.rows).map(g => g.ask) : undefined,
+        note: 'Only rules with for = guests may be told to a guest. ' + (team ? 'A rule with confirmed false was seen but not confirmed by the building: say so. ' : '') + 'Nothing here means nobody wrote it down, not that there is no rule.' }
+    },
+  },
+
+  {
     name: 'faq_search',
     description: 'THE ANSWERS WE ACTUALLY GIVE GUESTS. Searches listing_faq — the per-unit question-and-answer bank the team has built up, where every row exists because a real guest asked. Search by keyword across the whole portfolio ("wifi", "parking", "early check-in"), or pass name/id for one unit, or category. This is the FIRST place to look when answering anything a guest might ask: our own written answer beats anything you would compose, because it is what the team has already agreed to say. If nothing matches, say so — an unanswered question is a gap worth naming, not a gap to fill with invention.',
     input_schema: obj({ query: S.str, name: S.str, id: S.str, category: S.str, limit: S.num }),
