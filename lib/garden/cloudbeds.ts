@@ -94,11 +94,22 @@ export async function cbGet<T = any>(endpoint: string, params: Record<string, st
 /** The Accounting API (getTransactions was retired: "use /accounting/v1.0/transactions"). JSON in and out, the
  *  property goes in the X-Property-ID header. Read calls only; a POST here is a search, never a write. */
 const ACCOUNTING_BASE = process.env.CLOUDBEDS_ACCOUNTING_BASE || 'https://api.cloudbeds.com/accounting/v1.0'
-export async function cbAccounting<T = any>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+/** The Accounting API needs the property id in a header. CLOUDBEDS_PROPERTY_ID wins; without it, the key's own hotel
+ *  (getHotelDetails, a single-property key) is used and kept for the life of the server instance. */
+let cbPropertyIdCache: string | null = null
+export async function accountingPropertyId(): Promise<string> {
   const cfg = cloudbedsConfig()
-  if (!cfg.propertyId) throw new Error('Cloudbeds accounting: CLOUDBEDS_PROPERTY_ID is not set')
+  if (cfg.propertyId) return cfg.propertyId
+  if (cbPropertyIdCache) return cbPropertyIdCache
+  const id = (await getHotel()).id.trim()
+  if (!/^\d+$/.test(id)) throw new Error('Cloudbeds accounting: no property id (set CLOUDBEDS_PROPERTY_ID)')
+  cbPropertyIdCache = id
+  return id
+}
+export async function cbAccounting<T = any>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const propertyId = await accountingPropertyId()
   const r = await fetch(`${ACCOUNTING_BASE}/${path.replace(/^\//, '')}`, {
-    method, headers: { accept: 'application/json', 'x-property-id': cfg.propertyId, ...(body != null ? { 'content-type': 'application/json' } : {}), ...(await authHeaders()) },
+    method, headers: { accept: 'application/json', 'x-property-id': propertyId, ...(body != null ? { 'content-type': 'application/json' } : {}), ...(await authHeaders()) },
     body: body != null ? JSON.stringify(body) : undefined, cache: 'no-store', signal: AbortSignal.timeout(CB_TIMEOUT_MS),
   })
   const j: any = await r.json().catch(() => ({}))
