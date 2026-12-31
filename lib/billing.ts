@@ -19,7 +19,7 @@ import { getEmployeeNames, nameMatchesRoster } from './homebase'
 import { getSetting, setSetting, getOpsPresets } from './app-settings'
 import { classify, loadModel, type Billable } from './billable-model'
 import { isExteriorCleanName, isDeepOrPressureWash } from './billing-engineer-rules'
-import { judgeTask, cleanTitle, readRulesSetting, underRules, RULES_KEY, RULE_FLAG_LABEL, type RuleView } from './billing-rules'
+import { judgeTask, cleanTitle, readRulesSetting, underRules, neverBillHit, RULES_KEY, RULE_FLAG_LABEL, type RuleView } from './billing-rules'
 
 // key identifies a line item across pulls ('cost:<breezewayId>' / 'supply:<id>' / 'extra:<idx>').
 // originalAmount is set when OUR override replaced the Breezeway amount (the override wins in
@@ -798,6 +798,7 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
         itemsOwner: ownerItems(t), excluded: t.excluded, routine: !!t.routine || isDepartureCleanName(t.name),
         evidence: t.evidence ? { photos: Number(t.evidence.photos) || 0, words: Number(t.evidence.words) || 0, answered: Number(t.evidence.answered) || 0, items: Number(t.evidence.items) || 0 } : null,
         legacyFlags: f, hasOwner: !!t.ownerId,
+        neverBilled: neverBillHit([t.unit, t.building], rulesSetting.neverBill),
       })
       t.billedAmount = t.excluded ? 0 : t.rule.amount
     }
