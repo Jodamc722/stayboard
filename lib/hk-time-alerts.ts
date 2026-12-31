@@ -17,7 +17,7 @@ import { JON_SLACK_ID } from './slack-rules'
 import { peopleToday } from './saver-inactivity'
 import { getTaskAutomation } from './auto-inspections'
 import { notFieldOf } from './expected-hours-rules'
-import { HTA_KEY, HTA_LIMITS, readHta, recipientFor, managerOf, notStarted, notStartedText, hoursCheck, hoursText, topRows, inWindow, hoursSlot, notStartedKey, hoursKey, underCap, bodyOf, heldKey, displayNames, hhmm, headAllowed, fuzzyAction, withFuzzyNote, FUZZY_REASON, COVERED_REASON, coveredByArrival, arrivalUnits, type ArrivalPost, type HtaSettings, type Vacancy, type HtaClean, type HoursRow } from './hk-time-alerts-rules'
+import { HTA_KEY, HTA_LIMITS, readHta, recipientFor, managerOf, notStarted, notStartedText, hoursCheck, hoursText, topRows, inWindow, hoursSlot, notStartedKey, hoursKey, underCap, bodyOf, heldKey, displayNames, hhmm, headAllowed, fuzzyAction, withFuzzyNote, FUZZY_REASON, COVERED_REASON, coveredByArrival, arrivalUnits, arrivalMatch, type ArrivalPost, type HtaSettings, type Vacancy, type HtaClean, type HoursRow } from './hk-time-alerts-rules'
 
 const LOG = 'hk_time_alerts_log'
 const str = (x: any) => (x == null ? '' : String(x).trim())
@@ -245,6 +245,8 @@ export async function htaPass(nowMs = Date.now()): Promise<{ ok: boolean; reason
         continue
       }
     }
+    // For the audit (Nico 12-31): note when an arrival post already named this clean, and whom it tagged (Slack ids only).
+    if (c.rule === 'not_started') { const am = arrivalMatch(c.inputs?.clean, await arrivalPosts()); if (am) c.inputs = { ...c.inputs, arrivalAlert: am } }
     // CLAIM FIRST: a conflict means another run already has it; any other error stops the run.
     const { error: ce } = await db.from(LOG).insert({ day, key: c.key, rule: c.rule, manager: c.manager, mode: s.mode, sent: true, reason: c.reason, inputs: c.inputs })
     if (ce) {

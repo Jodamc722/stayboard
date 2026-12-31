@@ -241,3 +241,10 @@ export function coveredByArrival(unit: string | null | undefined, recipient: str
   if (!u || !recipient) return false
   return posts.some(p => p.to.includes(recipient) && p.units.some(x => unitKey(x) === u))
 }
+/** For the log (Nico 12-31): did any arrival post today name this clean, and whom did it reach? null = none named it. */
+export function arrivalMatch(unit: string | null | undefined, posts: ArrivalPost[]): { tagged: string[] } | null {
+  const u = unitKey(unit)
+  if (!u) return null
+  const hits = posts.filter(p => p.units.some(x => unitKey(x) === u))
+  return hits.length ? { tagged: Array.from(new Set(hits.flatMap(p => p.to))) } : null
+}
