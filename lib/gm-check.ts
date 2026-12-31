@@ -111,7 +111,7 @@ async function deskVerdict(c: Ctx, id: string): Promise<Verdict> {
   if (raw.some(m => isPrivateMail(hdr(m, 'From'), subject, c.mail!.priv))) return KEEP
   const msgs: MailFact[] = raw.map(m => ({ id: str(m.id), at: Number(m.internalDate) || 0, sent: (m.labelIds || []).includes('SENT'), draft: (m.labelIds || []).includes('DRAFT') }))
   const draft = d.draft && typeof d.draft === 'object' ? d.draft : null
-  return mailVerdict(msgs, { threadId, replyWritten: d.kind === 'email' && !!str(draft?.body).trim() && !!draft?.at, draftAt: draft?.at ? str(draft.at) : null, due: d.due ? str(d.due).slice(0, 10) : null }, d.link ? str(d.link) : null, c.today, c.now)
+  return mailVerdict(msgs, { threadId, replyWritten: d.kind === 'email' && !!str(draft?.body).trim() && !!draft?.at, draftAt: draft?.at ? str(draft.at) : null, due: d.due ? str(d.due).slice(0, 10) : null, waiting: d.bucket === 'waiting', readTo: d.last_msg_at ? str(d.last_msg_at) : null }, d.link ? str(d.link) : null, c.today, c.now)
 }
 
 async function askVerdict(c: Ctx, id: string): Promise<{ v: Verdict; needs: boolean }> {
@@ -138,7 +138,7 @@ export async function runCheck(opts: { by: string; dry?: boolean }): Promise<Che
     const p = await db.from('gm_desk_items').select('id').in('id', deskIds.slice(i, i + 200)).eq('private', true)
     if (p.error) return { ok: false, error: 'Private emails could not be told apart, so nothing was checked.' }
     for (const r of (p.data || []) as any[]) priv.add(str(r.id))
-    const d = await db.from('gm_desk_items').select('id,kind,source_key,draft,due,amount,link').in('id', deskIds.slice(i, i + 200)).eq('private', false)
+    const d = await db.from('gm_desk_items').select('id,kind,bucket,source_key,draft,due,amount,link,last_msg_at').in('id', deskIds.slice(i, i + 200)).eq('private', false)
     if (d.error) return { ok: false, error: 'The email desk could not be read.' }
     for (const r of (d.data || []) as any[]) desk.set(str(r.id), r)
   }

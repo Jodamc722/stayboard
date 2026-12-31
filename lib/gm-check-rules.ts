@@ -76,16 +76,22 @@ export type MailFact = { id: string; at: number; sent: boolean; draft: boolean }
 export const QUIET_DAYS = 3
 /**
  * One email row and its thread. Only a SENT message is proof (a draft never is), and only when it is the newest message.
- *   the row was a reply to send, and the reply went out  → close: that step is done (a new message brings the row back);
+ *   the row was a reply to send, and the reply went out  → close: that step is done (a new message brings the row back).
+ *     Not while the sorter says it waits on them, and not before the sorter has read what was sent: a question Jon asked is
+ *     still open work (12-31, first live run). If they wrote after the draft, what was sent may be something else → ask;
  *   Jon wrote last and nobody answered for QUIET_DAYS     → ask;
  *   anything else                                        → keep.
  */
-export function mailVerdict(msgs: MailFact[], row: { threadId: string; replyWritten: boolean; draftAt: string | null; due: string | null }, link: string | null, today: string, now: Date = new Date()): Verdict {
+export function mailVerdict(msgs: MailFact[], row: { threadId: string; replyWritten: boolean; draftAt: string | null; due: string | null; waiting: boolean; readTo: string | null }, link: string | null, today: string, now: Date = new Date()): Verdict {
   const real = msgs.filter(m => !m.draft).sort((a, b) => a.at - b.at)
   const last = real[real.length - 1]
   if (!last || !last.sent) return KEEP
   const at = new Date(last.at).toISOString(), ref = `mail:${row.threadId}:${last.id}`
-  if (row.replyWritten && last.at > ms(row.draftAt)) return V('close', ref, `You replied ${whenET(at, now)}, after this was written.`, link, at)
+  if (row.replyWritten && !row.waiting && last.at > ms(row.draftAt)) {
+    if (ms(row.readTo) < last.at) return KEEP
+    const stale = real.some(m => !m.sent && m.at > ms(row.draftAt))
+    return V(stale ? 'ask' : 'close', ref, `You replied ${whenET(at, now)}, after this was written.`, link, at)
+  }
   if (row.due && row.due > today) return KEEP
   const days = Math.floor((now.getTime() - last.at) / 86400_000)
   return days >= QUIET_DAYS ? V('ask', ref, `You wrote last, ${whenET(at, now)}, and nobody has written back since.`, link, at) : KEEP
