@@ -3,7 +3,7 @@
 //   calendar   centralized multi-calendar: room type × date → available, rate, min stay, closed
 //              (Cloudbeds API v1.2 getRatePlans with detailedRates)
 //   channels   calendar synchronization: which channels Cloudbeds pushes to (getSources)
-//   payments   Cloudbeds Payments: charges, deposits, refunds (getTransactions, v1.2 accounting)
+//   payments   Cloudbeds Payments: charges, deposits, refunds (Accounting API v1.0 transactions; getTransactions retired)
 //   messaging  integrated guest messaging — NO public read endpoint confirmed yet; the adapter is
 //              here so a webhook or the endpoint, once confirmed, fills garden_threads/messages.
 //
@@ -11,7 +11,8 @@
 // page shows exactly which feed is live. Nothing here writes back to Cloudbeds.
 import 'server-only'
 import { supabaseAdmin } from '../supabase-admin'
-import { cbGet, cloudbedsConfigured } from './cloudbeds'
+import { cbGet, cbAccounting, cloudbedsConfigured } from './cloudbeds'
+import { paymentKind, maskDigits, type CbCode } from './payments-rules'
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 async function mark(entity: string, ok: { count?: number } | { error: string }) {
@@ -47,16 +48,43 @@ export async function pullChannels(): Promise<number> {
   return rows.length
 }
 
-/** Cloudbeds Payments: the last `days` of transactions. */
+/** Cloudbeds Payments: the last `days` of payment transactions, from the Accounting API (getTransactions is gone).
+ *  Only transactions tied to a payment (externalRelationKind PAYMENT) are kept; the kind comes from Cloudbeds' own
+ *  internal code list. Amounts are stored as positive numbers, the kind carries the direction (as before). */
 export async function pullPayments(days = 45): Promise<number> {
-  const { data } = await cbGet<any[]>('getTransactions', { resultsFrom: ymd(new Date(Date.now() - days * 86400000)), resultsTo: ymd(new Date()), pageSize: 500 })
-  const rows = (Array.isArray(data) ? data : []).filter((t: any) => /payment|refund|deposit|authoriz|void/i.test(String(t.transactionType || t.transactionCategory || ''))).map((t: any) => ({
-    id: String(t.transactionID), reservation_id: t.reservationID ? String(t.reservationID) : null, guest_name: t.guestName || null,
-    kind: /refund/i.test(t.transactionType) ? 'refund' : /void/i.test(t.transactionType) ? 'void' : /auth/i.test(t.transactionType) ? 'authorization' : /deposit/i.test(t.transactionType || t.description || '') ? 'deposit' : 'charge',
-    method: t.paymentMethod || t.description || null, amount: Number(t.amount) || 0, currency: t.currency || 'USD', status: t.status || null,
-    paid_at: t.transactionDateTime || t.transactionDate || null, note: t.notes || null, synced_at: new Date().toISOString(),
-  }))
-  if (rows.length) await supabaseAdmin().from('garden_payments').upsert(rows, { onConflict: 'id' })
+  const codes: Record<string, CbCode> = {}
+  const cl = await cbAccounting<any>('GET', 'internal-transaction-codes').catch(() => null)
+  for (const c of (Array.isArray(cl?.content) ? cl.content : [])) if (c?.code) codes[String(c.code)] = { code: String(c.code), description: String(c.description || ''), group: String(c.group || '') }
+  const from = new Date(Date.now() - days * 86400000).toISOString().slice(0, 19) + 'Z', to = new Date(Date.now() + 60000).toISOString().slice(0, 19) + 'Z'
+  const tx: any[] = []
+  let pageToken: string | undefined
+  for (let page = 0; page < 30; page++) {
+    const j = await cbAccounting<any>('POST', 'transactions', {
+      filters: { and: [{ field: 'transaction_datetime', operator: 'greater_than_or_equal', value: from }, { field: 'transaction_datetime', operator: 'less_than', value: to }] },
+      sort: [{ field: 'transaction_datetime', direction: 'asc' }], limit: 1000, ...(pageToken ? { pageToken } : {}),
+    })
+    tx.push(...(Array.isArray(j?.transactions) ? j.transactions : []))
+    pageToken = j?.nextPageToken || undefined
+    if (!pageToken) break
+  }
+  const pays = tx.filter((t: any) => String(t?.externalRelationKind || '').toUpperCase() === 'PAYMENT' || codes[String(t?.internalTransactionCode || '')]?.group === 'PAYMENT')
+  // Guest names come from our own reservation mirror (the Accounting API carries only a customer id).
+  const resIds = Array.from(new Set(pays.filter(t => t.sourceKind === 'RESERVATION' && t.sourceIdentifier).map(t => String(t.sourceIdentifier))))
+  const names: Record<string, string> = {}
+  for (let i = 0; i < resIds.length; i += 200) {
+    const { data } = await supabaseAdmin().from('garden_reservations').select('id,guest_name').in('id', resIds.slice(i, i + 200))
+    for (const r of (data || []) as any[]) if (r.guest_name) names[String(r.id)] = r.guest_name
+  }
+  const rows = pays.filter((t: any) => t?.id).map((t: any) => {
+    const res = t.sourceKind === 'RESERVATION' && t.sourceIdentifier ? String(t.sourceIdentifier) : null
+    return {
+      id: String(t.id), reservation_id: res, guest_name: res ? names[res] || null : null,
+      kind: paymentKind(t, codes[String(t.internalTransactionCode || '')]), method: maskDigits(t.description),
+      amount: Math.abs(Number(t.amount) || 0), currency: t.currency || 'USD', status: t.isDeleted ? 'deleted' : null,
+      paid_at: t.transactionDatetime || t.createdAt || null, note: maskDigits(t.notes), synced_at: new Date().toISOString(),
+    }
+  })
+  for (let i = 0; i < rows.length; i += 500) { const { error } = await supabaseAdmin().from('garden_payments').upsert(rows.slice(i, i + 500), { onConflict: 'id' }); if (error) throw new Error(error.message) }
   return rows.length
 }
 

@@ -34,7 +34,6 @@ function defs(): Def[] {
     { key: 'sources', label: 'Sources (channels)', area: 'distribution', endpoint: 'getSources', mirrored: 'garden_channels', note: 'Every booking channel: OTAs, direct, walk-in, website.' },
     { key: 'ratePlans', label: 'Rate plans & availability (30 days)', area: 'distribution', endpoint: 'getRatePlans', params: { startDate: today, endDate: ymd(new Date(Date.now() + 30 * day)), detailedRates: true }, mirrored: 'garden_calendar', note: 'Rates, availability and restrictions by type and date.' },
     { key: 'dashboard', label: 'Dashboard (today)', area: 'revenue', endpoint: 'getDashboard', mirrored: null, note: 'Cloudbeds’ own today numbers: occupancy, arrivals, departures, in-house.' },
-    { key: 'transactions', label: 'Transactions (90 days)', area: 'revenue', endpoint: 'getTransactions', params: { resultsFrom: ymd(new Date(Date.now() - 90 * day)), resultsTo: today, pageSize: 5 }, mirrored: 'garden_payments', note: 'Payments, refunds and charges — the money actually collected.' },
     { key: 'payments', label: 'Payment methods', area: 'revenue', endpoint: 'getPaymentMethods', mirrored: null, note: 'Which payment types the property takes.' },
     { key: 'taxes', label: 'Taxes & fees', area: 'revenue', endpoint: 'getTaxesAndFees', mirrored: null, note: 'Separates room revenue from tax and fees.' },
     { key: 'housekeeping', label: 'Housekeeping status', area: 'operations', endpoint: 'getHousekeepingStatus', mirrored: 'garden_rooms.hk_status', note: 'Room condition — drives cleans.' },
