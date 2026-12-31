@@ -191,6 +191,14 @@ export function cleanLegalHolds(v: any): string[] {
 }
 /** Is this stay's confirmation code on the legal-hold list? Exact match (codes are case-sensitive). */
 export const onLegalHold = (code: string | null | undefined, codes: string[]) => !!code && codes.includes(String(code).trim())
+/** The legal-hold verdict for one review (Vic 12-31: fail closed per review). With holds set, a review whose stay can't
+ *  be matched to a code is 'unknown' and is skipped this run (no held_reason written). No holds set = always clear. */
+export function legalVerdict(code: string | null | undefined, codes: string[]): 'held' | 'unknown' | 'clear' {
+  if (!codes.length) return 'clear'
+  const c = String(code ?? '').trim()
+  if (!c) return 'unknown'
+  return codes.includes(c) ? 'held' : 'clear'
+}
 
 /** Should autopost skip this draft because an earlier post attempt failed or may have gone through? A person clears
  *  held_reason (or posts it) to release it. Older rows held for a plain rate limit are released, since a 429 means

@@ -13,7 +13,7 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { lintReply, styleFlags } from './review-playbook'
 import { postReviewReply } from './review-reply'
 import { codeNearDigits, looksLikeDoorCode } from './eve/redact'
-import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, retryable, unknownOutcome, blockedByEarlierPost, POST_FAILED, POST_UNKNOWN, LEGAL_HOLD, LEGAL_HOLDS_KEY, cleanLegalHolds, onLegalHold, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
+import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, retryable, unknownOutcome, blockedByEarlierPost, POST_FAILED, POST_UNKNOWN, LEGAL_HOLD, LEGAL_HOLDS_KEY, cleanLegalHolds, legalVerdict, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
 // PER RUN (Remi 2026-12-13): the run is once a day now (16:46 UTC, Jon 12-12 "once a day"), so a per-run cap below the
@@ -108,7 +108,9 @@ async function autopostLocked(opts: { origin: string; budgetMs?: number }): Prom
     const id = str(d.review_id)
     const r = reviews.get(id)
     if (!r || r.has_reply || r.dismissed || r.removed_at) continue        // answered or closed elsewhere
-    if (holdCodes.length && onLegalHold(codeOf.get(str(r.res_id)), holdCodes)) {
+    const lv = legalVerdict(codeOf.get(str(r.res_id)), holdCodes)
+    if (lv === 'unknown') { held++; continue }                            // holds set but this stay can't be matched: skip this run
+    if (lv === 'held') {
       held++
       if (!str(d.held_reason).startsWith(LEGAL_HOLD)) {
         await db.from('review_drafts').update({ held_reason: LEGAL_HOLD + 'no automatic reply', held_noted_at: now() }).eq('review_id', id)
