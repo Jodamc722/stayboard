@@ -102,16 +102,16 @@ export function GuestInfoEditor({ listingId }: { listingId: string }) {
   const missing = cur ? keys.filter(k => !cur[k].trim()) : []
   return (
     <div id="guest-info" className="rounded-2xl border border-line bg-white overflow-hidden scroll-mt-20">
-      <div className="px-3 py-2 bg-app border-b border-line flex items-center gap-2">
-        <Wifi size={12} className="text-muted" />
-        <span className="text-[10px] font-bold uppercase tracking-wider text-muted flex-1">Guest info · Wi-Fi, manual, trash, parking, house rules</span>
+      <div className="px-4 py-2.5 border-b border-line flex items-center gap-2">
+        <Wifi size={13} className="text-muted" />
+        <h3 className="text-[13px] font-bold text-ink flex-1">Wi-Fi &amp; guest info</h3>
         {cur && !edit ? <button onClick={() => { setEdit(true); setMsg(null) }} className="text-[11.5px] font-semibold inline-flex items-center gap-1 text-brand-700 hover:text-brand-800"><Pencil size={11} /> Edit</button> : null}
         {edit ? <span className="inline-flex items-center gap-2">
           <button onClick={save} disabled={busy} className="text-[11.5px] font-semibold rounded-md bg-brand-600 text-white px-2 py-0.5 disabled:opacity-50 inline-flex items-center gap-1">{busy ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />} Save to Guesty</button>
           <button onClick={() => { setEdit(false); if (cur) setVal(cur) }} className="text-[11.5px] text-muted">Cancel</button>
         </span> : null}
       </div>
-      <div className="p-3 text-[12.5px]">
+      <div className="px-4 py-3 text-[13px]">
         {!cur && !loadErr ? <p className="text-muted inline-flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> Reading Guesty…</p> : null}
         {loadErr ? <p className="text-rose-700">Could not read Guesty: {loadErr} <button onClick={load} className="underline ml-1">Retry</button></p> : null}
         {cur && edit ? <GuestInfoFields value={val} onChange={setVal} hint="Clearing a box clears it on Guesty." /> : null}

@@ -22,7 +22,7 @@ import { otaLinksFrom } from '@/lib/ota-links'
 import { PhotoOrganizer } from '@/components/PhotoOrganizer'
 import { PhotoOrderPanel } from '@/components/PhotoOrderPanel'
 import { PhotoKitButton } from '@/components/PhotoKitButton'
-import { getAccess } from '@/lib/access'
+import { getAccess, canSeeMoney } from '@/lib/access'
 import { picUrls } from '@/lib/pic-url'
 import { HeroCollage } from '@/components/HeroCollage'
 import { ListingReviews } from '@/components/ListingReviews'
@@ -38,6 +38,7 @@ import { AreaFacts } from '@/components/AreaFacts'
 import { GuidebookLauncher } from '@/components/GuidebookLauncher'
 import { ListingWorkspace, type WorkTab } from '@/components/ListingWorkspace'
 import { ListingRegenerate } from '@/components/ListingRegenerate'
+import { PricingCard, DetailCard, DetailRow, CopyId, type Prices } from '@/components/ListingDetails'
 import { ContentTable } from '@/components/ContentTable'
 import { BrandLines } from '@/components/BrandLines'
 import { bookedNightly, sisterUnits, unitStrategy, typeLabel } from '@/lib/listing-strategy'
@@ -46,7 +47,7 @@ import {
   lastOptimizedOf, scoreGaps, type Factor, type Gap,
 } from '@/lib/optimize-score'
 import {
-  Building2, ArrowLeft, Check, X,
+  Building2, ArrowLeft, Check, X, ChevronDown,
   AlertTriangle, Image as ImageIcon, CalendarClock, Ban, Zap, FileText, Tag,
   PlusCircle, ShieldAlert, ExternalLink, ArrowRight, ChevronRight,
 } from 'lucide-react'
@@ -104,8 +105,10 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
   const supabase = createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
-  // Photo kit is admin-only (the route checks again).
-  const canKit = await getAccess().then(a => a.role === 'admin', () => false)
+  // Photo kit is admin-only (the route checks again). Rates and fees on the Details tab follow the money rule.
+  const access = await getAccess().catch(() => null)
+  const canKit = access?.role === 'admin'
+  const showMoney = access ? canSeeMoney(access) : false
 
   const sb = supabaseAdmin()
   // SPEED (Jon, 2026-11-20): the listing, its reviews, the open-work count and the booked rate were
@@ -247,7 +250,7 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
 
   // Which panel fixes which gap — the factor rows in "What to fix" are links, not just labels.
   const PANEL_FOR: Record<Gap['pillar'], string> = {
-    title: 'content', description: 'content', photos: 'photos', amenities: 'amenities', settings: 'settings-panel',
+    title: 'content', description: 'content', photos: 'photos', amenities: 'amenities', settings: 'details',
   }
   // The fix rows now say WHERE they go. "Quantified location → Content" is a route; a bare label
   // with an arrow was a promise the reader had to guess at.
@@ -265,6 +268,25 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
     title: 'Content', description: 'Content', photos: 'Photos', amenities: 'Amenities', settings: 'Settings',
   }
 
+  // THE DETAILS TAB'S NUMBERS (Jon, 2026-12-18). Read from the listing Guesty already synced; money only for
+  // whoever may see it, decided here so the amounts never reach the browser otherwise.
+  const pr: any = raw?.prices || {}
+  const numOrNull = (v: any) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
+  const prices: Prices | null = showMoney ? {
+    currency: String(pr.currency || 'USD'),
+    base: numOrNull(pr.basePrice), weekend: numOrNull(pr.weekendBasePrice), cleaning: numOrNull(pr.cleaningFee),
+    extraPerson: numOrNull(pr.extraPersonFee), guestsIncluded: numOrNull(pr.guestsIncludedInRegularFee),
+    deposit: numOrNull(pr.securityDepositFee), weeklyFactor: numOrNull(pr.weeklyPriceFactor), monthlyFactor: numOrNull(pr.monthlyPriceFactor),
+  } : null
+  const guestyHref = `https://app.guesty.com/properties/${listing.id}/property/v2`
+  const sqft = numOrNull(raw?.areaSquareFeet)
+  const propertyType = [raw?.propertyType, listing.room_type].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ')
+  const facts = [
+    listing.bedrooms != null ? (Number(listing.bedrooms) === 0 ? 'Studio' : `${listing.bedrooms} bd`) : null,
+    listing.bathrooms != null ? `${listing.bathrooms} ba` : null,
+    listing.max_occupancy != null ? `sleeps ${listing.max_occupancy}` : null,
+  ].filter(Boolean).join(' \u00b7 ')
+
   return (
     <Shell>
       <Link href={`/buildings/${buildingSlug(buildingName)}`} className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink mb-4"><ArrowLeft size={15} /> Back to {buildingName}</Link>
@@ -275,52 +297,60 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
           then a score chip AGAIN inside "What to fix" a few hundred pixels later. Two lines now,
           with the score beside the name where it belongs and the OTA links (previously a whole
           right-rail panel of their own) as three small buttons. */}
-      <header className="mb-3">
-        <div className="flex items-start gap-3 flex-wrap">
+      {/* ── HEADER (clean-up, Jon 2026-12-18: "a bit messy and noisy") ──────────────────────────────
+          Was: name, score, then a meta row of up to seven pipe-separated facts (city, rooms, photo count, rating,
+          optimized date, the full street address) and six buttons side by side, followed by a full-width
+          Regenerate banner. Now the name and score, one short line of facts, and the actions grouped: the
+          booking sites in one menu, Regenerate as a button that opens its tool in a dialog. The address, photo
+          count and the rest live on the Details and Photos tabs. */}
+      <header className="mb-5">
+        <div className="flex items-start gap-4 flex-wrap">
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] uppercase tracking-[0.16em] text-muted font-semibold inline-flex items-center gap-1.5">
-              {/* CLEAN-UP (Jon, 2026-11-20): "Arya 1704/1 · Arya 1704" under "Back to Arya" named the
-                  building three times. The building is added only when the unit's name does not carry it. */}
+            <p className="text-[11px] uppercase tracking-[0.14em] text-muted font-semibold inline-flex items-center gap-1.5">
+              {/* CLEAN-UP (Jon, 2026-11-20): the building is added only when the unit's name does not carry it. */}
               <Building2 size={12} /> {unitLabel(listing)}{showBuilding ? ` \u00b7 ${buildingName}` : ''}
             </p>
-            <div className="flex items-baseline gap-2.5 flex-wrap mt-0.5">
+            <div className="flex items-center gap-3 flex-wrap mt-1">
               <h1 className="text-[22px] font-bold text-ink tracking-tight break-words">{name}</h1>
-              <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg ring-1 ${opt.ring}`} title={`Optimize score \u2014 ${opt.label}`}>
-                <span className="text-[13px] font-black tabular-nums leading-none">{optimizeScore}</span>
-                <span className="text-[10px] font-bold uppercase tracking-wide">Optimize</span>
-              </span>
-              <ScoreDelta listingId={listing.id} score={optimizeScore} />
               {dead && (
                 <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-amber-100 text-amber-800">{String(listing.status)} in Guesty</span>
               )}
             </div>
-            <div className="text-[12.5px] text-muted mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-              {place && !addressHasPlace && <span>{place}</span>}
-              {place && !addressHasPlace && (listing.bedrooms != null || listing.bathrooms != null || listing.max_occupancy != null) && <span className="text-line">|</span>}
-              <span>
-                {[listing.bedrooms != null ? `${listing.bedrooms} bd` : null,
-                  listing.bathrooms != null ? `${listing.bathrooms} ba` : null,
-                  listing.max_occupancy != null ? `sleeps ${listing.max_occupancy}` : null].filter(Boolean).join(' \u00b7 ')}
+            <div className="text-[13px] text-muted mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg ring-1 ${opt.ring}`} title={`Optimize score \u2014 ${opt.label}. Out of 100; the Fix next tab lists what would raise it.`}>
+                <span className="text-[13px] font-black tabular-nums leading-none">{optimizeScore}</span>
+                <span className="text-[10px] font-bold uppercase tracking-wide">Optimize</span>
               </span>
-              <span className="text-line">|</span><span>{photoCount} {photoCount === 1 ? 'photo' : 'photos'}</span>
-              {avgRating != null && <><span className="text-line">|</span><span title={`${rated.length} rated${reviewTotal !== rated.length ? ` of ${reviewTotal}` : ''}, all time`}>{avgRating}★ · {reviewTotal} {reviewTotal === 1 ? 'review' : 'reviews'}</span></>}
-              <span className="text-line">|</span>
-              <span className={lastOptimized ? 'text-emerald-700 font-semibold' : 'text-muted'}>
+              <ScoreDelta listingId={listing.id} score={optimizeScore} />
+              {facts && <span>{facts}</span>}
+              {avgRating != null && <span title={`${rated.length} rated${reviewTotal !== rated.length ? ` of ${reviewTotal}` : ''}, all time`}>{avgRating}★ <span className="text-muted/80">({reviewTotal})</span></span>}
+              <span className={lastOptimized ? 'text-emerald-700' : ''} title={lastOptimized ? 'Last time the listing copy was written to Guesty from here' : undefined}>
                 {lastOptimized ? `Optimized ${lastOptimized}` : 'Never optimized'}
               </span>
-              {streetAddress && <><span className="text-line">|</span><span className="truncate max-w-[260px]" title={streetAddress}>{streetAddress}</span></>}
             </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0 lh-actions">
-            {otaLinks.map(l => (
-              <a key={l.name} href={l.url} target="_blank" rel="noopener noreferrer"
-                className="text-[11.5px] font-semibold rounded-lg border border-line bg-white text-muted px-2.5 py-1.5 hover:text-ink hover:bg-app">{l.name}</a>
-            ))}
-            {/* Guidebook sits with the OTA links rather than five panels down inside Ops — it is a
-                thing you open ABOUT this listing, which is exactly what this row is for. */}
+          <div className="flex items-center gap-1.5 shrink-0 lh-actions flex-wrap">
+            {otaLinks.length > 0 && (
+              <details className="relative">
+                <summary className="list-none cursor-pointer text-[11.5px] font-semibold rounded-lg border border-line bg-white text-ink px-2.5 py-1.5 hover:bg-app inline-flex items-center gap-1">
+                  View live <ChevronDown size={12} />
+                </summary>
+                <div className="absolute right-0 mt-1 z-30 min-w-[170px] rounded-xl border border-line bg-white shadow-lg p-1 flex flex-col">
+                  {otaLinks.map(l => (
+                    <a key={l.name} href={l.url} target="_blank" rel="noopener noreferrer"
+                      className="text-[12.5px] font-medium px-2.5 py-2 rounded-lg hover:bg-app text-ink inline-flex items-center justify-between gap-2">
+                      {l.name} <ExternalLink size={11} className="text-muted" />
+                    </a>
+                  ))}
+                </div>
+              </details>
+            )}
+            {/* Guidebook sits with the listing's actions rather than five panels down inside Ops. */}
             <GuidebookLauncher listingId={listing.id} name={name} compact />
             {canKit && <PhotoKitButton listingId={String(listing.id)} count={picUrls(listing.pictures).length} />}
-            <a href={`https://app.guesty.com/properties/${listing.id}/property/v2`} target="_blank" rel="noopener noreferrer"
+            {/* REGENERATE THE WHOLE LISTING (Jon, 2026-11-05) stays at the listing level, now as a button. */}
+            <ListingRegenerate listingId={listing.id} name={name} compact />
+            <a href={guestyHref} target="_blank" rel="noopener noreferrer"
               className="text-[11.5px] font-semibold rounded-lg border border-line bg-white text-brand-700 px-2.5 py-1.5 hover:bg-brand-50 inline-flex items-center gap-1">
               <ExternalLink size={11} /> Guesty
             </a>
@@ -333,101 +363,96 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
           One tool at a time, each tab carrying the number that says whether it needs you. This
           replaces five stacked accordions sitting under ~1,400px of diagnosis — see the header of
           components/ListingWorkspace for why that arrangement was the actual complaint. */}
-      {/* REGENERATE THE WHOLE LISTING (Jon, 2026-11-05) — at the listing level, above the tabs. */}
-      <div className="mb-4"><ListingRegenerate listingId={listing.id} name={name} /></div>
-      <ListingWorkspace storeKey={`stay:listing-tab`} tabs={[
+      <ListingWorkspace storeKey={`stay:listing-tab`} anchors={{ 'settings-panel': 'details', 'guest-info': 'details', pricing: 'details' }} tabs={[
         {
           id: 'fix', label: 'Fix next',
           badge: gaps.length ? String(gaps.length) : 'clear',
           tone: gaps.length === 0 ? 'good' : gaps[0].severity === 'bad' ? 'bad' : 'warn',
           panel: (
-            <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">
+            // FIX NEXT, CALMER (Jon, 2026-12-18). One list of what to do, biggest win first, and a small "score by
+            // area" panel beside it that says where the points are. The rest is folded: outside-the-score notes,
+            // optional amenity ideas and the full breakdown. Booking rules and guest info moved to Details.
+            <div className="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-4 items-start">
               <div className="min-w-0 space-y-3">
-                {strategy.length > 0 && (
-                  <div className="rounded-2xl border border-line bg-white overflow-hidden">
-                    <div className="px-3 py-2 bg-app border-b border-line flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-muted">Before the copy</span>
-                      <span className="text-[11px] text-muted">what a rewrite will not fix · not part of the score</span>
-                    </div>
-                    <div className="divide-y divide-line">
-                      {strategy.map(f => (
-                        <Link key={f.key} href={f.href} prefetch={false} className="px-3 py-2 flex items-center gap-3 hover:bg-app/50 transition-colors group">
-                          <span className="min-w-0 flex-1">
-                            <span className={`block text-[12.5px] font-bold ${f.severity === 'bad' ? 'text-rose-700' : 'text-ink'}`}>{f.label}</span>
-                            <span className="block text-[11.5px] text-muted leading-snug">{f.note}</span>
-                          </span>
-                          <span className="text-[11px] font-semibold text-muted group-hover:text-brand-600 shrink-0 inline-flex items-center gap-0.5">{f.action} <ArrowRight size={11} /></span>
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                )}
                 {gaps.length === 0 ? (
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] text-emerald-800 inline-flex items-center gap-2">
-                    <Check size={14} /> Nothing left on the checklist — every scored factor on this unit is full marks.
+                    <Check size={14} /> Nothing left to fix. Every scored factor on this unit is at full marks.
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-line bg-white overflow-hidden">
-                    <div className="px-3 py-2 bg-app border-b border-line flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-muted">Biggest wins first</span>
-                      <span className="text-[11px] text-muted">points the Optimize score would gain</span>
-                      {res.reviewSignal && (
-                        <span className="text-[11px] text-muted ml-auto">review signal {res.reviewSignal.score}/100 · 14% of the score</span>
-                      )}
-                    </div>
+                  <DetailCard title="What to fix" action={
+                    <span className="text-[11.5px] text-muted" title="Optimize Score points available if every item below is closed">
+                      +{Math.round(gaps.reduce((t, g) => t + g.points, 0))} pts available
+                    </span>
+                  }>
                     <div className="divide-y divide-line">
                       {gaps.slice(0, 8).map((g, i) => (
                         <a key={i} href={`#${PANEL_FOR[g.pillar]}`}
-                          className="px-3 py-2 flex items-center gap-3 hover:bg-app/50 transition-colors group">
-                          <span className={`shrink-0 tabular-nums text-[12px] font-bold px-2 py-0.5 rounded-md w-[46px] text-center ${g.severity === 'bad' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'}`}>+{g.points.toFixed(1)}</span>
+                          className="px-4 py-2.5 flex items-center gap-3 hover:bg-app/60 transition-colors group">
+                          <span className={`shrink-0 tabular-nums text-[12px] font-bold w-[44px] text-center rounded-md py-0.5 ${g.severity === 'bad' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`}>+{g.points.toFixed(1)}</span>
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[12.5px] font-bold text-ink">{g.label}</span>
-                            <span className="block text-[11.5px] text-muted leading-snug">{g.note}</span>
+                            <span className="block text-[13px] font-semibold text-ink">{g.label}</span>
+                            <span className="block text-[12px] text-muted leading-snug truncate" title={g.note}>{g.note}</span>
                           </span>
-                          <span className="text-[11px] font-semibold text-muted group-hover:text-brand-600 shrink-0 inline-flex items-center gap-0.5">
-                            {ACTION_FOR(g)} <ArrowRight size={11} />
+                          <span className="text-[12px] font-semibold text-muted group-hover:text-brand-600 shrink-0 inline-flex items-center gap-0.5">
+                            {ACTION_FOR(g)} <ArrowRight size={12} />
                           </span>
                         </a>
                       ))}
                     </div>
                     {gaps.length > 8 && (
-                      <div className="px-3 py-1.5 border-t border-line text-[11px] text-muted">
-                        +{gaps.length - 8} smaller {gaps.length - 8 === 1 ? 'gap' : 'gaps'} — see the breakdown below.
-                      </div>
+                      <p className="px-4 py-2 border-t border-line text-[12px] text-muted">
+                        +{gaps.length - 8} smaller {gaps.length - 8 === 1 ? 'item' : 'items'} in the score breakdown below.
+                      </p>
                     )}
-                  </div>
+                  </DetailCard>
+                )}
+
+                {strategy.length > 0 && (
+                  <DetailCard title="Outside the score" action={<span className="text-[11.5px] text-muted">a rewrite will not fix these</span>}>
+                    <div className="divide-y divide-line">
+                      {strategy.map(f => (
+                        <Link key={f.key} href={f.href} prefetch={false} className="px-4 py-2.5 flex items-center gap-3 hover:bg-app/60 transition-colors group">
+                          <span className="min-w-0 flex-1">
+                            <span className={`block text-[13px] font-semibold ${f.severity === 'bad' ? 'text-rose-700' : 'text-ink'}`}>{f.label}</span>
+                            <span className="block text-[12px] text-muted leading-snug">{f.note}</span>
+                          </span>
+                          <span className="text-[12px] font-semibold text-muted group-hover:text-brand-600 shrink-0 inline-flex items-center gap-0.5">{f.action} <ArrowRight size={12} /></span>
+                        </Link>
+                      ))}
+                    </div>
+                  </DetailCard>
                 )}
 
                 {recs.length > 0 && (
-                  <div className="rounded-2xl border border-line bg-white overflow-hidden">
-                    <div className="px-3 py-2 bg-app border-b border-line flex items-center gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-muted">Recommended</span>
-                      <span className="text-[11px] text-muted">optional — add if the unit really has it, or ✕ it on the Amenities tab</span>
+                  // Fixes vs ideas (Jon, 2026-10-31): optional amenities are not faults, so they stay folded.
+                  <details className="rounded-2xl border border-line bg-white overflow-hidden group/recs">
+                    <summary className="px-4 py-2.5 text-[13px] font-semibold text-ink cursor-pointer select-none list-none flex items-center gap-1.5 hover:bg-app/60">
+                      <ChevronRight size={13} className="text-muted group-open/recs:rotate-90 transition-transform" />
+                      {recs.length} optional amenity {recs.length === 1 ? 'idea' : 'ideas'}
+                      <span className="ml-auto text-[11.5px] font-normal text-muted">add only if the unit has it</span>
+                    </summary>
+                    <div className="divide-y divide-line border-t border-line">
+                      {recs.map((g, i) => (
+                        <a key={i} href="#amenities" className="px-4 py-2 flex items-center gap-3 hover:bg-app/60 transition-colors group">
+                          <span className="shrink-0 tabular-nums text-[12px] font-bold w-[44px] text-center rounded-md py-0.5 bg-sky-50 text-sky-700">+{g.points.toFixed(1)}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13px] font-semibold text-ink">{g.label}</span>
+                            <span className="block text-[12px] text-muted leading-snug">{g.note}</span>
+                          </span>
+                          <span className="text-[12px] font-semibold text-muted group-hover:text-brand-600 shrink-0 inline-flex items-center gap-0.5">Review <ArrowRight size={12} /></span>
+                        </a>
+                      ))}
                     </div>
-                    {recs.map((g, i) => (
-                      <a key={i} href="#amenities" className="px-3 py-2 flex items-center gap-3 hover:bg-app/50 transition-colors group">
-                        <span className="shrink-0 tabular-nums text-[12px] font-bold px-2 py-0.5 rounded-md w-[46px] text-center bg-sky-50 text-sky-700">+{g.points.toFixed(1)}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[12.5px] font-bold text-ink">{g.label}</span>
-                          <span className="block text-[11.5px] text-muted leading-snug">{g.note}</span>
-                        </span>
-                        <span className="text-[11px] font-semibold text-muted group-hover:text-brand-600 shrink-0 inline-flex items-center gap-0.5">Review <ArrowRight size={11} /></span>
-                      </a>
-                    ))}
-                  </div>
+                  </details>
                 )}
 
-                {/* THE FIVE SCORE CARDS ARE REFERENCE, NOT ACTION. They restate the very factors the
-                    ranked list above is derived from, so printing both meant reading "Quantified
-                    location +4.0" and then scrolling past "Quantified location 4/15" a few hundred
-                    pixels later. Folded: still one click away when somebody wants to audit the
-                    number, no longer a wall of grades between the diagnosis and the tools. */}
-                <details className="rounded-2xl border border-line bg-white overflow-hidden group">
-                  <summary className="px-3 py-2 bg-app border-b border-line text-[11px] font-bold uppercase tracking-wider text-muted cursor-pointer select-none hover:text-ink list-none flex items-center gap-1.5">
-                    <ChevronRight size={12} className="group-open:rotate-90 transition-transform" />
-                    Score breakdown — how the {optimizeScore} is built
+                {/* THE FIVE SCORE CARDS ARE REFERENCE, NOT ACTION: folded, one click away for auditing the number. */}
+                <details className="rounded-2xl border border-line bg-white overflow-hidden group/bd">
+                  <summary className="px-4 py-2.5 text-[13px] font-semibold text-ink cursor-pointer select-none list-none flex items-center gap-1.5 hover:bg-app/60">
+                    <ChevronRight size={13} className="text-muted group-open/bd:rotate-90 transition-transform" />
+                    How the score of {optimizeScore} is built
                   </summary>
-                  <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="p-3 grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-line">
                     <ScoreCard title="Title" weight="15%" score={res.title.score} factors={res.title.factors} Icon={Tag} />
                     <ScoreCard title="Description" weight="22%" score={res.description.score} factors={res.description.factors} Icon={FileText} />
                     <ScoreCard title="Photos" weight="25%" score={res.photos.score} factors={res.photos.factors} Icon={ImageIcon} />
@@ -437,18 +462,62 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
                 </details>
               </div>
 
-              <div className="space-y-3">
-                {/* ONE copy of the booking settings. There were two adjacent: a scored card listing
-                    Cancellation / Minimum stay / Instant Book / Check-in-out, and this panel listing
-                    the same five fields as values. Four of five rows were the same fields twice. The
-                    scored version now lives in the breakdown; this one shows what they are set to. */}
+              <DetailCard title="Score by area">
+                <div className="divide-y divide-line">
+                  {([
+                    ['Photos', '25%', res.photos.score, 'photos'],
+                    ['Description', '22%', res.description.score, 'content'],
+                    ['Amenities', '20%', res.amenities.score, 'amenities'],
+                    ['Booking rules', '18%', res.settings.score, 'details'],
+                    ['Title', '15%', res.title.score, 'content'],
+                  ] as [string, string, number, string][]).map(([label, w, sc, tab]) => (
+                    <a key={label} href={`#${tab}`} className="block px-4 py-2 hover:bg-app/60 transition-colors">
+                      <span className="flex items-baseline gap-2 text-[12.5px]">
+                        <span className="font-semibold text-ink flex-1">{label}</span>
+                        <span className="text-[11px] text-muted">{w}</span>
+                        <span className={`tabular-nums font-bold w-7 text-right ${sc >= 80 ? 'text-ink' : sc >= 60 ? 'text-amber-800' : 'text-rose-700'}`}>{sc}</span>
+                      </span>
+                      <span className="mt-1 block h-1 rounded-full bg-line/70 overflow-hidden">
+                        <span className={`block h-full rounded-full ${sc >= 80 ? 'bg-emerald-500' : sc >= 60 ? 'bg-amber-400' : 'bg-rose-500'}`} style={{ width: `${Math.max(2, Math.min(100, sc))}%` }} />
+                      </span>
+                    </a>
+                  ))}
+                  {res.reviewSignal && (
+                    <div className="px-4 py-2 text-[12px] text-muted" title="Rating and review count; part of the score but not something copy can change">
+                      Reviews {res.reviewSignal.score}/100 · 14% of the score
+                    </div>
+                  )}
+                </div>
+              </DetailCard>
+            </div>
+          ),
+        },
+        {
+          // LISTING DETAILS (Jon, 2026-12-18): the Guesty fields in one place. Pricing (money access only),
+          // booking rules, Wi-Fi and guest info, and the property facts. See components/ListingDetails.
+          id: 'details', label: 'Details',
+          badge: null,
+          tone: 'muted',
+          panel: (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+              <div className="space-y-4 min-w-0">
+                <div id="pricing" className="scroll-mt-20"><PricingCard listingId={listing.id} prices={prices} guestyHref={guestyHref} /></div>
                 <SettingsEditor listingId={listing.id} meta={res.settings.meta} />
-                {/* Guest info — Wi-Fi, house manual, trash, parking, additional house rules (2026-11-05). */}
+                <DetailCard title="Property">
+                  <dl className="divide-y divide-line">
+                    {propertyType && <DetailRow label="Type">{propertyType}</DetailRow>}
+                    <DetailRow label="Layout">{[facts, listing.beds != null ? `${listing.beds} ${Number(listing.beds) === 1 ? 'bed' : 'beds'}` : null].filter(Boolean).join(' \u00b7 ') || '\u2014'}</DetailRow>
+                    {sqft != null && sqft > 0 && <DetailRow label="Size">{Math.round(sqft).toLocaleString('en-US')} sq ft</DetailRow>}
+                    {(streetAddress || place) && <DetailRow label="Address">{streetAddress || place}</DetailRow>}
+                    {listing.nickname && <DetailRow label="Guesty nickname">{listing.nickname}</DetailRow>}
+                    <DetailRow label="Photos">{photoCount}</DetailRow>
+                    <DetailRow label="Guesty ID"><CopyId id={String(listing.id)} /></DetailRow>
+                  </dl>
+                </DetailCard>
+              </div>
+              <div className="space-y-4 min-w-0">
+                {/* Guest info: Wi-Fi name and password, house manual, trash, parking, house rules (2026-11-05). */}
                 <GuestInfoEditor listingId={listing.id} />
-                <p className="text-[11px] text-muted leading-snug px-0.5">
-                  Title and description sync to <b className="text-ink">Airbnb</b> and <b className="text-ink">Vrbo</b> once written to Guesty.
-                  {' '}<b className="text-ink">Booking.com</b> writes its own description — there the lever is amenities and settings.
-                </p>
               </div>
             </div>
           ),
@@ -492,6 +561,10 @@ export default async function ListingDetailPage({ params }: { params: { id: stri
                 </div>
                 <ContentTable rows={contentRows} />
               </div>
+              <p className="text-[11.5px] text-muted leading-snug px-0.5">
+                Title and description sync to <b className="text-ink">Airbnb</b> and <b className="text-ink">Vrbo</b> once written to Guesty.
+                {' '}<b className="text-ink">Booking.com</b> writes its own description; there the lever is amenities and settings.
+              </p>
             </div>
           ),
         },
