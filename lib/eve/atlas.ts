@@ -54,7 +54,7 @@ export function appAtlas(): string {
     + desks
     + '\nSETTINGS: ' + SETTINGS.join('. ') + '.'
     + '\nALWAYS-ON ANSWERS: a unit or building — property_card; getting in / door or access code — access_info (never a code); '
-    + 'nearby — area_guide; guest questions — faq_search, house_rules, guest_guidebook; what a building asks of us — building_rules; handbook / policy — doc_search; '
+    + 'nearby — area_guide; guest questions — faq_search, house_rules, guest_guidebook; what a building asks of us — building_rules with for team (for guest in anything a guest may read); handbook / policy — doc_search; '
     + 'staffing — schedule_plan; one unit or building in depth — unit_360 / building_360. OWNERS & REVENUE (money drawer): owner_360, measure by owner.'
     + '\nTOOL DRAWERS (open_domain):\n'
     + drawers

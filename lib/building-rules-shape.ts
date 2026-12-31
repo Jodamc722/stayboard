@@ -45,6 +45,11 @@ const ALIAS: [RegExp, string][] = [
 ]
 export const aliasBuilding = (name?: string | null): string | null => ALIAS.find(a => a[0].test(String(name || '')))?.[1] || null
 
+/** Who the answer is for. Anything but an explicit 'team' is a guest: only confirmed rules for guests, never ours or the owner's. */
+export const audience = (v: unknown): 'guest' | 'team' => v === 'team' ? 'team' : 'guest'
+export const rowsFor = <T extends Pick<Rule, 'applies_to' | 'status'>>(rows: T[], who: 'guest' | 'team'): T[] =>
+  who === 'team' ? rows : rows.filter(r => r.applies_to === 'guests' && r.status === 'confirmed')
+
 const order = new Map<string, number>(CATEGORIES.map((c, i) => [c[0], i]))
 export const byOrder = (a: Pick<Rule, 'category' | 'sort' | 'rule'>, b: Pick<Rule, 'category' | 'sort' | 'rule'>) =>
   (order.get(a.category) ?? 99) - (order.get(b.category) ?? 99) || a.sort - b.sort || a.rule.localeCompare(b.rule)
