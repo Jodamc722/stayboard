@@ -6,6 +6,7 @@
 //   - desk:  gm_desk_items (the email desk; only what needs Jon or waits on others)
 //   - card:  Jon's own board_cards (his personal board)
 //   - task:  agent_desk_tasks (what agents ask of Jon, or are doing)
+//   - loop:  eve_slack_items (an open issue somebody raised in Slack; Jon 12-31: "see all of the different things we're doing")
 // One thing = one item. Sources are joined on EXACT keys only: a card that follows an agent task (thread_id
 // 'agent:<id>' or agent_task), the same Gmail thread link, or a pair Jon joined himself with "Same as" (stored in
 // app_settings gm_board_merge). Fuzzy titles never merge on their own: that would hide a real ask.
@@ -16,7 +17,7 @@ import { deskTab, deskTitle, deskSentence, deskView, isArchivedRow, isLegalRow, 
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
-export type Source = 'desk' | 'card' | 'task'
+export type Source = 'desk' | 'card' | 'task' | 'loop'
 export type Section = 'urgent' | 'today' | 'week' | 'later' | 'waiting' | 'old'
 export const SECTIONS: { id: Section; name: string }[] = [
   { id: 'urgent', name: 'Urgent' },
@@ -31,11 +32,11 @@ export type Area = typeof AREAS[number]
 
 /** One button: its label, what it does (said to Jon before he presses), and the action the page runs. */
 export type Act = { id: ActId; label: string; will: string }
-export type ActId = 'use_fresh' | 'copy_open' | 'fill_blanks' | 'open_gmail' | 'group_done' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply'
+export type ActId = 'use_fresh' | 'copy_open' | 'fill_blanks' | 'open_gmail' | 'group_done' | 'desk_done' | 'desk_ready' | 'desk_later' | 'card_done' | 'task_done' | 'task_reply' | 'loop_done' | 'open_slack'
 
 export type Member = { source: Source; id: string; title: string; link: string | null; updated_at: string }
 export type BoardItem = {
-  key: string                // primary member, 'desk:<id>' | 'card:<id>' | 'task:<id>'
+  key: string                // primary member, 'desk:<id>' | 'card:<id>' | 'task:<id>' | 'loop:<id>'
   source: Source
   id: string
   title: string
@@ -54,6 +55,7 @@ export type BoardItem = {
   link: string | null
   also: Member[]             // the same thing on the other sources
   updated_at: string
+  since?: string             // a Slack issue: when it was raised
   hot?: boolean              // a waiting row past its date or with news: shows above the Waiting fold
   kids?: BoardItem[]         // a group row (same person, or time cards, alerts...): the rows inside it
 }
@@ -61,6 +63,9 @@ export type BoardItem = {
 // ── Raw rows (only the columns the board reads) ──────────────────────────────────────────────────────────────────
 export type CardRow = { id: string; title: string; summary: string | null; notes?: string | null; due_on: string | null; done: boolean; priority: string | null; area: string | null; assignees: string[] | null; links: any; thread_id: string | null; agent_task: string | null; src: string | null; updated_at: string; created_at: string }
 export type TaskRow = { id: string; title: string; detail: string | null; agent: string | null; state: string; area: string | null; priority: string | null; due: string | null; link: string | null; source: string | null; updated_at: string; created_at: string }
+
+/** An open Slack issue (eve_slack_items, kept by the hourly Slack watch). */
+export type LoopRow = { id: string; kind: string; summary: string; channel: string; channel_name: string | null; msg_ts: string; thread_ts: string | null; owner_name: string | null; unit: string | null; urgent: boolean; due_at: string | null; tracked_in: string | null; first_seen: string; last_seen: string; taskId: string; matchedBy: string }
 
 // ── Dates ────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const etDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
@@ -92,7 +97,7 @@ function cardLinks(links: unknown): string[] {
 }
 /** Jon's own "Same as" pairs, cleaned: ['desk:<uuid>', 'card:<uuid>'] … at most 500. */
 export function cleanMerges(v: unknown): [string, string][] {
-  const ok = (k: unknown) => typeof k === 'string' && /^(desk|card|task):[0-9a-f-]{36}$/i.test(k)
+  const ok = (k: unknown) => typeof k === 'string' && /^(desk|card|task|loop):[0-9a-f-]{36}$/i.test(k)
   return (Array.isArray(v) ? v : []).filter((p: any) => Array.isArray(p) && p.length === 2 && ok(p[0]) && ok(p[1]) && p[0] !== p[1]).slice(-500) as [string, string][]
 }
 
@@ -209,11 +214,32 @@ export function taskActs(state: string, alsoDesk: boolean): { main: Act; more: A
   return state === 'needs' ? { main: reply, more: [done] } : { main: done, more: [] }
 }
 
+export const LOOP_DONE: Act = { id: 'loop_done', label: 'Mark done', will: 'Closes this issue here and stops Eve following it up. Nothing is posted in Slack and Breezeway is not touched.' }
+const OPEN_SLACK: Act = { id: 'open_slack', label: 'Open in Slack', will: 'Opens the message in Slack. ' + NOT_SENT }
+/** Where the message is in Slack. */
+export function loopLink(l: Pick<LoopRow, 'channel' | 'msg_ts' | 'thread_ts'>): string | null {
+  if (!/^[CG][A-Z0-9]{6,20}$/.test(l.channel) || !/^\d+\.\d+$/.test(l.msg_ts)) return null
+  const t = str(l.thread_ts)
+  return `https://slack.com/archives/${l.channel}/p${l.msg_ts.replace('.', '')}${t && t !== l.msg_ts ? `?thread_ts=${t}&cid=${l.channel}` : ''}`
+}
+/** The Breezeway task an issue is certainly about: linked in the message or worked out by Eve, never a guess from the words. */
+export function loopTask(l: Pick<LoopRow, 'taskId' | 'matchedBy'>): string {
+  return /^\d{6,12}$/.test(l.taskId) && /^(linked|eve investigated)/i.test(l.matchedBy) ? l.taskId : ''
+}
+/** Who has a Slack issue: Jon, a named person, or the team when nobody is named. */
+export function loopOwner(name: unknown): { key: string; name: string } {
+  const n = str(name).replace(/[.\s]+$/, '').replace(/\s+/g, ' ').trim()
+  if (/^jon( mcgill)?$/i.test(n)) return { key: 'jon', name: 'Jon' }
+  if (!n) return { key: 'team', name: 'The team' }
+  return { key: 'p:' + n.toLowerCase(), name: n }
+}
+
 // ── The merge ────────────────────────────────────────────────────────────────────────────────────────────────────
 export type Inputs = {
   desk: DeskItem[]
   cards: CardRow[]
   tasks: TaskRow[]
+  loops?: LoopRow[]
   merges: [string, string][]
   mailbox: string
   agentName: (key: string) => string
@@ -226,7 +252,7 @@ function groups(keys: string[], pairs: [string, string][]): Map<string, string> 
   for (const [a, b] of pairs) if (parent.has(a) && parent.has(b)) { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(rb, ra) }
   const out = new Map<string, string>(); for (const k of keys) out.set(k, find(k)); return out
 }
-const PRIMARY: Record<Source, number> = { desk: 0, card: 1, task: 2 }
+const PRIMARY: Record<Source, number> = { desk: 0, card: 1, task: 2, loop: 3 }
 
 /** A desk row whose reply is written and has no blanks left: it always shows, archived or not (GM thread 12-26). */
 export function finishedDraft(it: Pick<DeskItem, 'draft' | 'private'>): boolean {
@@ -245,7 +271,7 @@ export const NEWS_HOURS = 24
 export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: number; archived: number; worth: number } } {
   const now = x.now || new Date(), today = etDay(now)
   const strip = { forYou: 0, archived: 0, worth: 0 }
-  const desk = new Map<string, DeskItem>(), cards = new Map<string, CardRow>(), tasks = new Map<string, TaskRow>()
+  const desk = new Map<string, DeskItem>(), cards = new Map<string, CardRow>(), tasks = new Map<string, TaskRow>(), loops = new Map<string, LoopRow>()
   const deskTabOf = new Map<string, string>()
   for (const it of x.desk) {
     if (it.status !== 'open' && it.status !== 'failed') continue
@@ -263,6 +289,7 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
   }
   for (const c of x.cards) if (!c.done) cards.set(c.id, c)
   for (const t of x.tasks) if (t.state !== 'done' && t.state !== 'dropped') tasks.set(t.id, t)
+  for (const l of x.loops || []) if (l.kind !== 'decision') loops.set(l.id, l)
 
   // Exact joins.
   const pairs: [string, string][] = [...x.merges]
@@ -273,7 +300,10 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
     for (const u of cardLinks(c.links)) { const d = byThread.get(gmailThreadOf(u)); if (d) pairs.push([d, 'card:' + id]) }
   })
   tasks.forEach((t, id) => { const d = byThread.get(gmailThreadOf(t.link)); if (d) pairs.push([d, 'task:' + id]) })
-  const keys = [...Array.from(desk.keys()).map(k => 'desk:' + k), ...Array.from(cards.keys()).map(k => 'card:' + k), ...Array.from(tasks.keys()).map(k => 'task:' + k)]
+  // Slack issues about the same Breezeway task (by its id) are one thing; newest message leads.
+  const byTask = new Map<string, string>()
+  loops.forEach((l, id) => { const t = loopTask(l); if (!t) return; const had = byTask.get(t); if (had) pairs.push(['loop:' + had, 'loop:' + id]); else byTask.set(t, id) })
+  const keys = [...Array.from(desk.keys()).map(k => 'desk:' + k), ...Array.from(cards.keys()).map(k => 'card:' + k), ...Array.from(tasks.keys()).map(k => 'task:' + k), ...Array.from(loops.keys()).map(k => 'loop:' + k)]
   const root = groups(keys, pairs)
   const members = new Map<string, string[]>()
   for (const k of keys) { const r = root.get(k)!; const l = members.get(r) || []; l.push(k); members.set(r, l) }
@@ -286,6 +316,7 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       const [s, id] = k.split(':') as [Source, string]
       if (s === 'desk') { const d = desk.get(id)!; return { source: s, id, title: deskTitle(d), link: d.link, updated_at: d.updated_at } }
       if (s === 'card') { const c = cards.get(id)!; return { source: s, id, title: c.title, link: null, updated_at: c.updated_at } }
+      if (s === 'loop') { const l = loops.get(id)!; return { source: s, id, title: l.summary, link: loopLink(l), updated_at: l.last_seen || l.first_seen } }
       const t = tasks.get(id)!; return { source: s, id, title: t.title, link: t.link, updated_at: t.updated_at }
     }
     const also = list.slice(1).map(memberOf)
@@ -329,6 +360,20 @@ export function buildBoard(x: Inputs): { items: BoardItem[]; strip: { forYou: nu
       }
       item.waitKind = waiting ? 'agents' : ''
       item.section = sectionOf({ text, due, waiting, touched, created: card.created_at }, today)
+    } else if (ps === 'loop') {
+      const l = loops.get(pid)!
+      const own = loopOwner(l.owner_name), mine = own.key === 'jon'
+      const due = l.due_at ? etDay(new Date(l.due_at)) : null
+      const link = loopLink(l), found = areaOf('', l.summary)
+      const where = [l.channel_name ? 'Slack, ' + l.channel_name : 'Slack', loopTask(l) ? 'Breezeway task ' + loopTask(l) : ''].filter(Boolean).join(' · ')
+      item = {
+        key: list[0], source: 'loop', id: l.id, title: oneLine(l.summary), why: l.summary.length > 180 ? l.summary + ' (' + where + ')' : where, area: found === 'Other' ? 'Ops' : found,
+        owner: own.key, ownerName: own.name, due, section: 'waiting', overdue: false, waitingOn: mine ? '' : own.name, waitKind: mine ? '' : 'people',
+        main: LOOP_DONE, more: link ? [OPEN_SLACK] : [], draft: null, link, also, updated_at: touched, since: l.first_seen,
+      }
+      // Jon's own go in his list; everyone else's stay with them. Never folded as old: the Slack watch lets them go itself.
+      if (mine) item.section = sectionOf({ text: l.summary, due, waiting: false, touched: now.toISOString(), priority: l.urgent ? 'urgent' : '' }, today)
+      else if (l.urgent) item.hot = true
     } else {
       const t = tasks.get(pid)!
       const acts = taskActs(t.state, list.some(k => k.startsWith('desk:')))
@@ -386,7 +431,7 @@ export function groupRows(items: BoardItem[], desk: Map<string, DeskItem>, mailb
       if (gk) { key = 'g:' + gk; title = n => groupTitle(gk, n, d.sender) }
       else if (rk) { const who = d.title.match(/sent to\s+([^:;(\n]+?)\s*(?:[-–:;(]|$)/i)?.[1] || nameOf(reminderTo); key = 'r:' + rk; title = n => `Reminders to ${who}: ${n}`.slice(0, 60) }
       else if (pk) { key = pk; title = n => `${nameOf(d.sender)}: ${n} emails`.slice(0, 60) }
-    } else if (it.section === 'waiting' && it.source !== 'desk') {
+    } else if (it.section === 'waiting' && it.source !== 'desk' && it.source !== 'loop') {
       key = 'same:' + sameTitle(it.title); const t0 = it.title; title = n => `${t0} (${n})`.slice(0, 70)
     }
     if (!key) { out.push(it); continue }
@@ -447,5 +492,3 @@ export function dueChoices(today: string): { label: string; day: string }[] {
   const friday = plusDays(today, ((5 - dow + 7) % 7) || 7)
   return [{ label: 'Today', day: today }, { label: 'Tomorrow', day: plusDays(today, 1) }, { label: 'Friday', day: friday }, { label: 'In 30 days', day: plusDays(today, 30) }]
 }
-/** Owner picker: Jon or an agent only until step 4 (a teammate would not be told). */
-export const OWNER_NOTE = 'Agents and you only for now. Team members can be picked once they are told automatically.'

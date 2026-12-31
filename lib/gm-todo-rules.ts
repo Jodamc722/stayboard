@@ -36,7 +36,25 @@ export type Meta = {
   rank_reason: string
   ranked_at: string | null
   set_by_jon: string[]
+  /** Migration 268: who Jon gave it to, a proof waiting for Jon's tap, and proofs he said no to. */
+  given: Given | null
+  looks_done: Proof | null
+  kept: string[]
   updated_at: string
+}
+/** Something that says a row is finished: a stable id for it, the line Jon reads, where to look, and when it happened. */
+export type Proof = { ref: string; line: string; link: string | null; at: string | null }
+export type GivenReply = { state: 'done' | 'working'; note: string; at: string }
+/** A row Jon gave to a teammate. `token` opens the teammate's own page; it never leaves the server. */
+export type Given = { email: string; name: string; words: string; due: string | null; at: string; told: 'slack' | 'no'; token: string; reply: GivenReply | null }
+export function cleanProof(v: any): Proof | null {
+  return v && typeof v === 'object' && str(v.ref) && str(v.line) ? { ref: str(v.ref), line: str(v.line), link: /^https:\/\//.test(str(v.link)) ? str(v.link) : null, at: v.at ? str(v.at) : null } : null
+}
+export function cleanGiven(v: any): Given | null {
+  if (!v || typeof v !== 'object' || !str(v.email) || !str(v.name)) return null
+  const r = v.reply
+  return { email: str(v.email), name: str(v.name), words: str(v.words), due: v.due ? str(v.due) : null, at: str(v.at), told: v.told === 'slack' ? 'slack' : 'no', token: str(v.token),
+    reply: r && (r.state === 'done' || r.state === 'working') ? { state: r.state, note: str(r.note), at: str(r.at) } : null }
 }
 /** The fields the task panel may change. rank, rank_reason and ranked_at are Eve's (step B), never the page's. */
 export const JON_FIELDS = ['section', 'area', 'repeat', 'subtasks', 'comments'] as const
@@ -50,11 +68,11 @@ export const MAX_COMMENTS = 100
 export const SUBTASK_MAX = 200
 export const COMMENT_MAX = 2000
 
-export const KEY_RE = /^(desk|card|task):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const KEY_RE = /^(desk|card|task|loop):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const isKey = (k: unknown): k is string => KEY_RE.test(str(k))
 
 export function emptyMeta(key: string): Meta {
-  return { key, section: null, area: null, repeat: null, subtasks: [], comments: [], rank: null, rank_reason: '', ranked_at: null, set_by_jon: [], updated_at: '' }
+  return { key, section: null, area: null, repeat: null, subtasks: [], comments: [], rank: null, rank_reason: '', ranked_at: null, set_by_jon: [], given: null, looks_done: null, kept: [], updated_at: '' }
 }
 
 const newId = () => Math.random().toString(36).slice(2, 10)
@@ -74,6 +92,9 @@ export function metaFromRow(r: any): Meta {
     rank_reason: str(r?.rank_reason),
     ranked_at: r?.ranked_at ? str(r.ranked_at) : null,
     set_by_jon: Array.isArray(r?.set_by_jon) ? r.set_by_jon.map(str).filter(Boolean) : [],
+    given: cleanGiven(r?.given),
+    looks_done: cleanProof(r?.looks_done),
+    kept: Array.isArray(r?.kept) ? r.kept.map(str).filter(Boolean) : [],
     updated_at: str(r?.updated_at),
   }
 }
@@ -190,6 +211,8 @@ export type TodoItem = Omit<BoardItem, 'kids'> & {
   rank: number | null
   rankReason: string
   setByJon: string[]
+  given: Omit<Given, 'token'> | null
+  looksDone: Proof | null
 }
 
 /**
@@ -202,8 +225,12 @@ export function placeTodo(items: BoardItem[], metas: Map<string, Meta>): TodoIte
     const group = !!it.kids?.length
     const m = group ? null : metas.get(it.key) || null
     const { kids, ...rest } = it
+    const g = m?.given || null
+    const { token: _t, ...given } = g || ({} as Given)
     return {
       ...rest,
+      // Given to a teammate: they have it, whatever the source says.
+      ...(g ? { owner: 'p:' + g.name.toLowerCase(), ownerName: g.name, waitingOn: g.name, waitKind: 'people' as const } : {}),
       ...(kids ? { kids: kids.map(k => lay(k, true)) } : {}),
       autoSection: it.section,
       // A row inside a group stays with its group; the group keeps the board's place.
@@ -215,6 +242,8 @@ export function placeTodo(items: BoardItem[], metas: Map<string, Meta>): TodoIte
       rank: m?.rank ?? null,
       rankReason: m?.rank_reason || '',
       setByJon: m?.set_by_jon || [],
+      given: g ? given : null,
+      looksDone: m?.looks_done || null,
     }
   }
   const out = items.map((it, i) => ({ t: lay(it, false), i }))

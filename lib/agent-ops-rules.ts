@@ -160,6 +160,10 @@ export type GlPatch = { isListed?: boolean; bedrooms?: number; bathrooms?: numbe
   /** Jon 12-17 (onboarding launch): a starting nightly base rate and the guest cleaning fee, whole dollars. Real prices
    *  come from PriceLabs later. The runner refuses unless the calendar default is BLOCKED (already, or in this row). */
   basePrice?: number; cleaningFee?: number
+  /** Jon 12-31 ("if there's some things that we can get done, let's just do it", the ops by-hand list): the unit's size in
+   *  square feet, the default check-in time ("16:00") and the Wi-Fi NETWORK NAME. Never the Wi-Fi password: a secret is
+   *  never written by an op, so a password stays a person's job in Guesty. */
+  areaSquareFeet?: number; defaultCheckInTime?: string; wifiName?: string
   address?: { full: string; street: string; apt?: string; city: string; state: string; zipcode: string; country: string } }
 /** Does Guesty's copy now show every patched field? Returns the fields that still differ. */
 export function glPatchMismatch(p: GlPatch, l: any): string[] {
@@ -169,6 +173,9 @@ export function glPatchMismatch(p: GlPatch, l: any): string[] {
   if (p.calendarBlocked && l?.calendarRules?.defaultAvailability !== 'BLOCKED') out.push('calendarBlocked')
   if (p.basePrice !== undefined && Number(l?.prices?.basePrice) !== p.basePrice) out.push('basePrice')
   if (p.cleaningFee !== undefined && Number(l?.prices?.cleaningFee) !== p.cleaningFee) out.push('cleaningFee')
+  if (p.areaSquareFeet !== undefined && Number(l?.areaSquareFeet) !== p.areaSquareFeet) out.push('areaSquareFeet')
+  if (p.defaultCheckInTime !== undefined && String(l?.defaultCheckInTime || '').slice(0, 5) !== p.defaultCheckInTime) out.push('defaultCheckInTime')
+  if (p.wifiName !== undefined && String(l?.wifiName || '') !== p.wifiName) out.push('wifiName')
   return out
 }
 /** Guesty PUT /listings/{id}/availability-settings body that makes nights nobody opened stay closed. Only this one key
@@ -737,12 +744,21 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       }
       if (o.basePrice !== undefined) { const v = num(o.basePrice); if (!Number.isInteger(v) || v < GL_MIN_BASE || v > GL_MAX_BASE) return { ok: false, error: `basePrice must be whole dollars ${GL_MIN_BASE}-${GL_MAX_BASE}` }; patch.basePrice = v }
       if (o.cleaningFee !== undefined) { const v = num(o.cleaningFee); if (!Number.isInteger(v) || v < 0 || v > GL_MAX_CLEANING) return { ok: false, error: `cleaningFee must be whole dollars 0-${GL_MAX_CLEANING}` }; patch.cleaningFee = v }
+      if (o.areaSquareFeet !== undefined) { const v = num(o.areaSquareFeet); if (!Number.isInteger(v) || v < 100 || v > 20000) return { ok: false, error: 'areaSquareFeet must be a whole number 100-20000' }; patch.areaSquareFeet = v }
+      if (o.defaultCheckInTime !== undefined) {
+        const v = s(o.defaultCheckInTime)
+        const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(v)
+        if (!m || Number(m[1]) < 12 || Number(m[1]) > 22) return { ok: false, error: 'defaultCheckInTime must be HH:MM between 12:00 and 22:59 (24-hour, e.g. 16:00)' }
+        patch.defaultCheckInTime = v
+      }
+      if (o.wifiPassword !== undefined) return { ok: false, error: 'wifiPassword is never set by an op; a person enters it in Guesty' }
+      if (o.wifiName !== undefined) { const v = s(o.wifiName).replace(/\s+/g, ' '); if (!v || v.length > 60 || !GL_TEXT.test(v)) return { ok: false, error: 'wifiName is empty, over 60 characters, or has unusual characters' }; patch.wifiName = v }
       if (o.active !== undefined) {
         if (o.active !== false) return { ok: false, error: 'active may only be false (archive); turning a listing on is done by a person' }
         if (Object.keys(patch).length) return { ok: false, error: 'an archive row changes nothing else; send active:false alone' }
         patch.active = false
       }
-      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, nickname, bedrooms, bathrooms, accommodates, address, calendarBlocked:true, basePrice, cleaningFee or active:false' }
+      if (!Object.keys(patch).length) return { ok: false, error: 'nothing to change: give isListed, nickname, bedrooms, bathrooms, accommodates, address, calendarBlocked:true, basePrice, cleaningFee, areaSquareFeet, defaultCheckInTime, wifiName or active:false' }
       return { ok: true, args: { op, listingId, patch } }
     }
     case 'onboard_link_listing': {
