@@ -46,7 +46,7 @@ import { linkedSets } from './linked-units'
 import { pendingForUnits, stampDescription, type PendingTask } from './pending-work'
 import { isLiveStay } from './stay-status'
 import {
-  CADENCE_KEY, resolveCadences, cadenceRe, daysBetween, matchOrder,
+  CADENCE_KEY, resolveCadences, cadenceRe, daysBetween, matchOrder, orderForUnit,
   type CadenceCfg, type CadenceDef, skipsBuilding, inBuildingList,
 } from './cadences'
 import { acTypeMap, equipmentMatches } from './unit-equipment'
@@ -577,10 +577,12 @@ export async function buildSuggestions(date: string): Promise<SuggestionRun> {
   const stalled: { unit: string; label: string; since: string }[] = []
   const overdue: { id: string; name: string; since: string; key: string; hasCurrent: boolean }[] = []
   const current = new Set<string>()   // `${listing}|${cadence}` with an open task dated today or later
-  const res = liveRes
+  const resOf: Record<string, typeof liveRes> = {}
   for (const t of hist.rows) {
     const lid = String(t.reference_property_id)
     if (!lmap[lid]) continue
+    // A program scoped to this unit's building reads its tasks first (lib/cadences orderForUnit).
+    const res = (resOf[lid] = resOf[lid] || orderForUnit(liveRes, x => x.c, lid, [lmap[lid].bucket, lmap[lid].building, lmap[lid].name]))
     const st = str(t.status)
     if (GONE.test(st)) continue
     const nm = str(t.name)
@@ -636,6 +638,10 @@ export async function buildSuggestions(date: string): Promise<SuggestionRun> {
 
     for (const c of live) {
       considered++
+      // An automatic job that rides the departure is booked by lib/pm-recurrence, for a day that suits
+      // the unit's stays. This run files things for TODAY, so making it here as well put a second,
+      // early copy on the board.
+      if (c.mode === 'auto' && c.ridesDeparture) { drop('booked at the checkout, not from here'); continue }
       if (openCadenceTask[lid]?.has(c.key) || openAny[lid]?.has(c.key)) { drop('already scheduled'); continue }
 
       // HISTORY FLOWS DOWN FROM THE WHOLE UNIT. A deep clean logged against "3316 Full" cleaned
@@ -942,7 +948,7 @@ export async function createFromSuggestion(s: Suggestion, by: string | null, opt
     let teamIds: { id: number; name: string }[] = []
     if ((opts.assignee === undefined || opts.assignee === null) && cad) {
       const { teamFor } = await import('./cadences')
-      const team = teamFor(cad, s.listingId, s.building)
+      const team = teamFor(cad, s.listingId, s.building, s.unit)
       if (team) for (const n of team) { try { const id = await matchBreezewayPerson(n); if (id != null && Number.isFinite(id) && !teamIds.some(t => t.id === id)) teamIds.push({ id, name: n }) } catch { /* skip */ } }
     }
     if (teamIds.length) {

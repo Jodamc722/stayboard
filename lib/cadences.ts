@@ -146,18 +146,39 @@ export type CadenceDef = {
    */
   team?: string[]
   teamBy?: TeamRule[]
+  /**
+   * ONLY ONCE IT IS DUE (Jon, 2026-12-31: "it should just be auto assigned once it has three month
+   * mark in lighthouse so that way it's not just creating a bunch of tasks"). A job that rides the
+   * departure is normally booked up to a week before it is due. With this on, nothing is made before
+   * the due day; from that day on the one job is booked on a day that suits the unit's stays
+   * (lib/pm-rider).
+   */
+  atMark?: boolean
+  /**
+   * ONE JOB PER FRONT DOOR. A unit that is also sold as part of a pair or a whole house ("115/116",
+   * "101 FULL") is one set of locks, so only one of its listings carries this job (lib/unit-doors).
+   */
+  onePerDoor?: boolean
+  /** What to do, printed on the task for the person doing it. */
+  howTo?: string
 }
 
 export type TeamRule = { kind: 'building' | 'unit'; ref: string; label: string; names: string[] }
 
 /** The team for one unit: its unit rule, else its building's rule, else the program default. Null = no team set. */
-export function teamFor(c: Pick<CadenceDef, 'team' | 'teamBy'>, listingId: string, building: string | null | undefined): string[] | null {
+export function teamFor(c: Pick<CadenceDef, 'team' | 'teamBy'>, listingId: string, building: string | null | undefined, unitName?: string | null): string[] | null {
   const rules = c.teamBy || []
   const u = rules.find(r => r.kind === 'unit' && r.ref === listingId && r.names.length)
   if (u) return u.names
   const b = String(building || '').trim().toLowerCase()
   const br = b ? rules.find(r => r.kind === 'building' && r.ref.trim().toLowerCase() === b && r.names.length) : null
   if (br) return br.names
+  // The building's name may be only in the unit's name ("101/1 Lucerne - STU" is filed under "101"):
+  // read the same way as a program's building list. Only when the caller passes the unit's name.
+  if (unitName) {
+    const nr = rules.find(r => r.kind === 'building' && r.names.length && inBuildingList([r.ref], [building, unitName]))
+    if (nr) return nr.names
+  }
   return c.team && c.team.length ? c.team : null
 }
 
@@ -266,6 +287,22 @@ export const DEFAULT_CADENCES: CadenceDef[] = [
     match: 'batter(y|ies)',
     // The one job whose failure locks a guest out at midnight. Doable around a guest at a pinch.
     needsVacant: false, needsDays: 0, minutes: 20, mode: 'suggest', seedIfNever: true,
+    // Capri and Lucerne have their own 90-day program, right below.
+    skipBuildings: ['Capri', 'Lucerne'],
+  },
+  {
+    // CAPRI AND LUCERNE, EVERY THREE MONTHS (Jon, 2026-12-31). Counted per unit from its last finished
+    // change. Nothing exists in Breezeway until a unit reaches the mark; then one job is made and
+    // assigned to the program's team (set in Settings, not here).
+    //
+    // The pattern wants a CHANGE of batteries. A guest-reported dead lock, a battery delivery or a
+    // remote-only swap is not the round, and must neither restart the clock nor stand in for the job.
+    key: 'batteries_capri_lucerne', label: 'Lock & smoke batteries (Capri/Lucerne, 90 days)', everyDays: 90, dept: 'housekeeping',
+    match: '^(?!.*(glitch|guest reported|package|deliver))(?!(?!.*(lock|smoke)).*remote).*((replace|change|swap)\\w*\\s+((all|the|door|lock|smoke)\\s+)*batter|smoke batteries)',
+    scopeBuildings: ['Capri', 'Lucerne'], scopeUnits: [],
+    needsVacant: true, needsDays: 0, minutes: 20, mode: 'auto', seedIfNever: true,
+    ridesDeparture: true, atMark: true, onePerDoor: true,
+    howTo: 'Replace the batteries in the door lock, the smoke alarm and the remotes.',
   },
   {
     key: 'deep_clean', label: 'Deep clean', everyDays: 182, dept: 'housekeeping',
@@ -400,6 +437,22 @@ export function inBuildingList(list: string[] | null | undefined, names: (string
   return false
 }
 
+/** Does this program NAME this unit's building, or the unit itself, in its scope? No scope = false. */
+export function isScopedTo(c: Pick<CadenceDef, 'scopeBuildings' | 'scopeUnits'>, listingId: string, names: (string | null | undefined)[]): boolean {
+  const norm = (x: any) => String(x || '').trim().toLowerCase()
+  return inBuildingList(c.scopeBuildings, names) || (c.scopeUnits || []).some(u => u === listingId || names.some(n => !!n && norm(u) === norm(n)))
+}
+/**
+ * The match order for ONE UNIT: a program scoped to the unit comes before a portfolio-wide one with
+ * the same words. Without it, "Replace batteries" at Capri was read as the yearly program (first in
+ * the list), so the 90-day program never saw its own jobs. A unit no program is scoped to keeps the
+ * order it was given.
+ */
+export function orderForUnit<T>(order: T[], defOf: (x: T) => Pick<CadenceDef, 'scopeBuildings' | 'scopeUnits'>, listingId: string, names: (string | null | undefined)[]): T[] {
+  const mine = order.filter(x => isScopedTo(defOf(x), listingId, names))
+  return mine.length ? mine.concat(order.filter(x => mine.indexOf(x) < 0)) : order
+}
+
 const strList = (v: any, fb: string[] | undefined): string[] | undefined => {
   if (!Array.isArray(v)) return fb
   return v.map((x: any) => String(x || '').trim()).filter(Boolean).slice(0, 400)
@@ -414,6 +467,8 @@ const txt = (v: any, fb: string, max: number) =>
 const SUPERSEDED_MATCH: Record<string, string[]> = {
   unit_inspection: ['inspect|unit check|walk.?through|walkthrough'],
   ac_filter: ['filter'],
+  // As first saved from the settings page: every task with the word "battery" counted.
+  batteries_capri_lucerne: ['batter(y|ies)'],
   ac_deep: ['(a\\/?c|air ?con|hvac|mini ?split).*(deep|coil|blower|sanit)|deep clean.*(a\\/?c|hvac|split)'],
 }
 // Same idea for the other fields that shipped one way and were changed on Jon's word (2026-10-03):
@@ -519,6 +574,9 @@ export function resolveCadences(raw: any): CadenceCfg {
         ? (o.teamBy as any[]).filter(r => isObj(r) && (r.kind === 'building' || r.kind === 'unit') && String(r.ref || '').trim()).slice(0, 200)
           .map(r => ({ kind: r.kind, ref: String(r.ref).trim().slice(0, 80), label: txt(r.label, String(r.ref), 80), names: (strList(r.names, []) || []).slice(0, 12) }))
         : base.teamBy,
+      atMark: o?.atMark == null ? !!base.atMark : o.atMark === true,
+      onePerDoor: o?.onePerDoor == null ? !!base.onePerDoor : o.onePerDoor === true,
+      howTo: txt(o?.howTo, base.howTo || '', 300) || undefined,
       equipment: superseded(base.key, 'equipment', o?.equipment) ? (base.equipment || 'any') : ['any', 'central', 'mini-split', 'window', 'non-central'].includes(String(o?.equipment)) ? o.equipment : (base.equipment || 'any'),
     }
   }
