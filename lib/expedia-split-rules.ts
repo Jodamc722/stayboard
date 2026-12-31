@@ -74,7 +74,7 @@ export type SplitSettings = {
   revenuePct: number
   autoTax: AutoTaxRule
   taxMethod: TaxMethod
-  /** BOOKING FEE (Bernadette 12-30, Jon 12-30 "split out as a resort fee"): for the listed buildings, when the cleaning
+  /** BOOKING FEE (ops 12-30, Jon 12-30 "split out as a resort fee"): for the listed buildings, when the cleaning
    *  remainder equals a tier's `when`, it is written as that tier's cleaning plus a separate fee line (Elser $158 =
    *  $140 cleaning + $18 Elser booking fee). Off (null) unless set: the fee type and the tiers are a person's call. */
   bookingFee: BookingFee | null
@@ -316,7 +316,7 @@ export function planSplit(r: SplitInput, s: SplitSettings): Plan | Refusal {
   if (!(net > 0)) return no('mismatch', 'no accommodation fare to take the Revenue Fee from')
   const ns = netSplit(service, net, s.revenuePct)
   const revenueFee = ns.revenueFee
-  // Elser (Bernadette 12-30): the $158 remainder is $140 cleaning + the $18 booking fee on its own line.
+  // Elser (ops 12-30): the $158 remainder is $140 cleaning + the $18 booking fee on its own line.
   const tier = bookingFeeTier(s.bookingFee, r.building, ns.cleaning)
   const bf = tier && s.bookingFee ? s.bookingFee : null
   const fee = tier ? tier.fee : 0
