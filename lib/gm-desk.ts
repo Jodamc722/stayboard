@@ -32,6 +32,7 @@ import {
   type Item, type Version, type Change,
 } from './gm-desk-rules'
 import { gatherFacts } from './gm-desk-facts'
+import { notDrafts } from './mail-inbox-rules'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const nowIso = () => new Date().toISOString()
@@ -364,7 +365,7 @@ export async function threadFor(id: string): Promise<{ ok: true; mails: { from: 
   if (!t.token) return { ok: false, why: 'Google is not connected.' }
   const r = await gmailGet(t.token, '/threads/' + encodeURIComponent(it.source_key.slice(6)) + '?format=full')
   if (!r.ok) return { ok: false, why: 'Gmail answered ' + r.status + '.' }
-  const all = (r.data?.messages || []) as any[]
+  const all = notDrafts<any>(r.data?.messages)
   // The private list may have grown since this item was sorted: check it again on what Gmail says now.
   const priv = cleanPrivateList(await getSettingFresh<any>(PRIVATE_KEY, {}))
   if (isPrivateMail(it.sender, it.title, priv) || all.some(m => isPrivateMail(hdr(m, 'From'), hdr(all[0], 'Subject'), priv))) return { ok: false, why: 'Private mail is not read here. Open it in Gmail.' }
@@ -468,8 +469,9 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
     out.looked++
     const meta = await gmailGet(token, '/threads/' + encodeURIComponent(id) + '?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc')
     if (!meta.ok) return fail(id)
-    const msgs = (meta.data?.messages || []) as any[]
-    if (!msgs.length) return fail(id)
+    const msgs = notDrafts<any>(meta.data?.messages)
+    // A thread holding only Jon's unsent drafts has nothing to sort: skipped, not failed.
+    if (!msgs.length) { if (((meta.data?.messages || []) as any[]).length) { out.skipped++; return } return fail(id) }
     const last = msgs[msgs.length - 1]
     const lastAt = new Date(Number(last.internalDate) || Date.now()).toISOString()
     const cur = byKey.get('gmail:' + id)
@@ -578,7 +580,7 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
           if (known?.private || (known && legal.has(known.id))) continue
           const m = await gmailGet(token, '/threads/' + encodeURIComponent(str(x.id)) + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
           if (!m.ok) continue
-          const rm = (m.data?.messages || []) as any[]
+          const rm = notDrafts<any>(m.data?.messages)
           const lm = rm.slice(-1)[0]
           if (!lm || !relatedSafe(rm.map(y => hdr(y, 'From')), hdr(rm[0], 'Subject'), priv)) continue
           if (!known) { const { data: pv } = await sb.from('gm_desk_items').select('id,private').eq('source_key', 'gmail:' + str(x.id)).maybeSingle(); if ((pv as any)?.private || legal.has(str((pv as any)?.id))) continue }
@@ -599,7 +601,7 @@ export async function sortMail(opts: { by: string; days?: number; preview?: stri
           const known = byKey.get('gmail:' + str(t.id)); if (known?.private || (known && legal.has(known.id))) continue
           const m = await gmailGet(token, '/threads/' + encodeURIComponent(str(t.id)) + '?format=metadata&metadataHeaders=From&metadataHeaders=Subject')
           if (!m.ok) continue
-          const rm = (m.data?.messages || []) as any[]
+          const rm = notDrafts<any>(m.data?.messages)
           if (!relatedSafe(rm.map(y => hdr(y, 'From')), hdr(rm[0], 'Subject'), priv)) continue
           if (!known) { const { data: pv } = await sb.from('gm_desk_items').select('id,private').eq('source_key', 'gmail:' + str(t.id)).maybeSingle(); if ((pv as any)?.private || legal.has(str((pv as any)?.id))) continue }
           const mine = rm.filter(y => addressesIn(hdr(y, 'From')).includes(mailbox.toLowerCase())).slice(-1)[0]
@@ -779,7 +781,7 @@ async function newerMessage(threadId: string, lastMsgAt: string | null): Promise
   if (!t.token) return true
   const meta = await gmailGet(t.token, '/threads/' + encodeURIComponent(threadId) + '?format=minimal')
   if (!meta.ok) return true
-  const msgs = (meta.data?.messages || []) as any[]
+  const msgs = notDrafts<any>(meta.data?.messages)
   const last = Number(msgs[msgs.length - 1]?.internalDate) || 0
   return !!lastMsgAt && last > Date.parse(lastMsgAt) + 1000
 }

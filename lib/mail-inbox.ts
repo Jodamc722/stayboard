@@ -6,7 +6,7 @@ import { accessTokenFor, forgetToken } from './gmail-send'
 import { listDesk } from './gm-desk'
 import { deskView, isArchivedRow, isOlderOpen } from './gm-desk-rules'
 import { getGoogleReadGrant } from './google-read'
-import { folderQuery, listItem, readMessage, isGmailId, isPartId, type MailListItem, type MailMessage } from './mail-inbox-rules'
+import { folderQuery, listItem, readMessage, notDrafts, isGmailId, isPartId, type MailListItem, type MailMessage } from './mail-inbox-rules'
 import { getOwnerBook } from './mail-owners'
 import { ownersQuery, type OwnerBook } from './mail-assist-rules'
 
@@ -91,7 +91,7 @@ export async function readThread(mailbox: string, id: string): Promise<{ ok: tru
   const t = await g(mailbox, `/threads/${id}?format=full`)
   if (!t.ok) return { ok: false, error: why(t.status), status: t.status }
   // The browser gets part ids only; Gmail's attachmentIds change on every read and stay on the server.
-  const messages = (Array.isArray(t.data?.messages) ? t.data.messages : []).map(readMessage).map((m: MailMessage) => ({ ...m, attachments: m.attachments.map(a => ({ ...a, attachmentId: '' })) }))
+  const messages = notDrafts(t.data?.messages).map(readMessage).map((m: MailMessage) => ({ ...m, attachments: m.attachments.map(a => ({ ...a, attachmentId: '' })) }))
   return { ok: true, id, subject: messages[0]?.subject || '(no subject)', messages }
 }
 
