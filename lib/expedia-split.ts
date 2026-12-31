@@ -398,7 +398,7 @@ export async function runSplit(id: string, fingerprint: string, by: string): Pro
   entry.before = lineView((live.money.invoiceItems || []).map(lineOf))
   const plan = planSplit(live, settings)
   if (!plan.ok) return finish('refused', plan.reason)
-  entry.plan = { revenueFee: plan.revenueFee, cleaning: plan.cleaning, service: plan.service, plug: plan.plug, totalPaid: plan.totalPaid, check: plan.check }
+  entry.plan = { revenueFee: plan.revenueFee, cleaning: plan.cleaning, ...(plan.bookingFee ? { bookingFee: plan.bookingFee } : {}), service: plan.service, plug: plan.plug, totalPaid: plan.totalPaid, check: plan.check }
   if (plan.fingerprint !== fingerprint) return finish('refused', 'the booking changed in Guesty since the page was loaded; reload and look again')
 
   // Read-only: what Guesty offers to adjust on this booking, kept on the log so the shape is on record.
