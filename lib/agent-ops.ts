@@ -15,6 +15,8 @@
 //        empty listing with no channel, before its live date or unlisted (dry: the count)
 //   guesty_rooms_set → Guesty Spaces API: beds per bedroom (edit/add/remove BEDROOM spaces) + accommodates/bedrooms count, then the mirror row (dry: the plan)
 //   bz_task_comment → one plain-text comment on one Breezeway task (links only to Google Docs / Drive)
+//   billing_adjust → the Billing desk overlay (billing_adjustments): billed hours / leave off / note on one task, never a final-approved one (dry: before/after)
+//   billing_translate → the Billing desk's ES → EN pass for one month, renames Breezeway tasks (dry: how many it would send)
 //   bz_task_delete → delete them instead, same guard, only on Jon's per-row yes (Jon 12-15); what was deleted is logged
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, calendarBlocked (default BLOCKED via /availability-settings), onboarding-tagged only;
@@ -517,6 +519,45 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     }
     await logAdmin({ email: String(row.approved_by || ''), area: 'owner-onboarding', action: 'agent-op-create', target: r.code, detail: { units: units.length, stepsDone: a.stepsDone, draftId, via: by } }).catch(() => {})
     return { status: 'done', result: { code: r.code, units, draftId, ...(draftId ? { draftNote: r.auth?.pass ? 'the draft carries a one-time link that stops working 7 days from now' : 'the draft carries the owner\'s setup link: it works until they set a password; the draft sits in Gmail drafts until a person sends it' } : {}), ...(draftError ? { draftError } : {}) } }
+  }
+  if (a.op === 'billing_adjust') {
+    // Same partial upsert as /api/billing/task action 'adjust': only the keys on the row change. The task must be in the
+    // Breezeway mirror; a final-approved line is never changed here (send it back on the desk first).
+    const { data: tk } = await db.from('breezeway_tasks_sync').select('id, name').eq('id', a.taskId).limit(1)
+    if (!(tk || []).length) return { status: 'refused', result: { error: 'task ' + a.taskId + ' is not in the Breezeway mirror' } }
+    const { data: cr, error: ce } = await db.from('billing_adjustments').select('task_id, excluded, note, billed_hours, review_state').eq('task_id', a.taskId).limit(1)
+    if (ce) return { status: 'failed', result: { error: 'could not read billing_adjustments: ' + ce.message.slice(0, 120) } }
+    const cur: any = (cr || [])[0] || {}
+    if (cur.review_state === 'gm_approved') return { status: 'refused', result: { error: 'this line is final-approved: send it back to review on the Billing desk first' } }
+    const before = { billedHours: cur.billed_hours ?? null, excluded: !!cur.excluded, note: cur.note ?? null }
+    const after = { billedHours: a.billedHours !== undefined ? a.billedHours : before.billedHours, excluded: a.excluded !== undefined ? a.excluded : before.excluded, note: a.note !== undefined ? a.note : before.note }
+    const title = noCodes(cleanText(String((tk as any[])[0].name || '')) ?? '').slice(0, 80)
+    if (row.dry) return { status: 'done', result: { dry: true, taskId: a.taskId, title, before, after, reviewState: cur.review_state || 'open' } }
+    const patch: Record<string, any> = { task_id: a.taskId, updated_by: 'agent-ops:' + by, updated_at: new Date().toISOString() }
+    if (a.billedHours !== undefined) patch.billed_hours = a.billedHours
+    if (a.excluded !== undefined) patch.excluded = a.excluded
+    if (a.note !== undefined) patch.note = a.note
+    // Upsert only the keys above: a row that already exists keeps its other columns (line items, overrides, review state).
+    const { error } = cr && cr.length
+      ? await db.from('billing_adjustments').update(patch).eq('task_id', a.taskId).neq('review_state', 'gm_approved')
+      : await db.from('billing_adjustments').insert(patch)
+    if (error) return { status: 'failed', result: { error: error.message.slice(0, 160) } }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'billing', action: 'agent-op-adjust', target: a.taskId, detail: { via: by, keys: Object.keys(patch).filter(k => !['task_id', 'updated_by', 'updated_at'].includes(k)) } }).catch(() => {})
+    const { data: rb } = await db.from('billing_adjustments').select('excluded, note, billed_hours').eq('task_id', a.taskId).limit(1)
+    const got: any = (rb || [])[0] || {}
+    const readBack = { billedHours: got.billed_hours ?? null, excluded: !!got.excluded, note: got.note ?? null }
+    return { status: 'done', result: { taskId: a.taskId, title, before, after: readBack, readBack: JSON.stringify(readBack) === JSON.stringify(after) ? 'matches' : 'differs' } }
+  }
+  if (a.op === 'billing_translate') {
+    const { breezewayConfigured } = await import('@/lib/breezeway')
+    if (!breezewayConfigured()) return { status: 'failed', result: { error: 'Breezeway is not configured' } }
+    const { translateBillingTasks } = await import('@/lib/billing-translate')
+    // A shorter budget than the desk's 240 s: the cron run has other rows. Resumable: queue another row for the rest.
+    const r = await translateBillingTasks({ month: a.month, ids: a.ids, budgetMs: 150_000, dry: row.dry }, 'agent-ops:' + by)
+    if (!r.ok) return { status: 'failed', result: { error: r.error } }
+    if (row.dry) return { status: 'done', result: { dry: true, month: a.month, scanned: r.scanned, wouldSend: r.candidates } }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'billing', action: 'agent-op-translate', target: a.month, detail: { via: by, translated: r.translated, failed: r.failed, remaining: r.remaining } }).catch(() => {})
+    return { status: r.failed && !r.translated ? 'failed' : 'done', result: { month: a.month, scanned: r.scanned, candidates: r.candidates, translated: r.translated, failed: r.failed, remaining: r.remaining, changedIds: r.changed.map(c => c.id).slice(0, 200) } }
   }
   if (a.op === 'bz_task_comment') {
     // One plain-text comment on one Breezeway task (rules: bzCommentRefusal). The task is read live first; the comment

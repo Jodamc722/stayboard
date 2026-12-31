@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite', 'billing_adjust', 'billing_translate'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -44,6 +44,8 @@ export type CleanArgs =
       /** replace whatever is live, not only an earlier import's set (Jon 12-24, Bunkhouse); still pinned by expectSet */ replaceAny?: boolean }
   | { op: 'guesty_rooms_set'; listingId: string; bedrooms: GrBeds[]; accommodates: number | null; allowRemove: boolean; baths: { full: number; half: number } | null }
   | { op: 'onboard_record_create' } & OcArgs
+  | { op: 'billing_adjust'; taskId: string; billedHours?: number | null; excluded?: boolean; note?: string | null }
+  | { op: 'billing_translate'; month: string; ids: string[] | null }
 
 function httpsUrl(u: unknown): URL | null { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && !x.username && !x.password && !x.port ? x : null } catch { return null } }
 /** An Aryeo CDN original (https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg): the full-size file a "large-" or
@@ -850,6 +852,26 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       const r = cleanBzClose(o)
       return r.ok ? { ok: true, args: { op, tasks: r.tasks } } : r
     }
+    case 'billing_adjust': {
+      // JON'S BILLABLES AUDIT FIXES (Penny 12-31): the Billing desk's own overlay (billing_adjustments), the same partial
+      // upsert as /api/billing/task action 'adjust'. Only hours, leave-off and the note: never a typed amount, line items or
+      // a review state. A final-approved line is refused (send it back on the desk first).
+      const r = cleanBillingAdjust(o)
+      return r.ok ? { ok: true, args: { op, ...r.args } } : r
+    }
+    case 'billing_translate': {
+      // THE ES → EN PASS (Penny 12-31): the Billing desk's button, for one month. It renames Breezeway tasks (crew-visible),
+      // so it is never on a standing yes. ids narrows it to listed tasks.
+      const month = s(o.month)
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return { ok: false, error: 'month must be YYYY-MM' }
+      let ids: string[] | null = null
+      if (o.ids != null) {
+        if (!Array.isArray(o.ids) || !o.ids.length || o.ids.length > 200) return { ok: false, error: 'ids must be a list of 1-200 Breezeway task ids' }
+        ids = o.ids.map((x: any) => String(x).trim())
+        if (ids!.some(x => !/^\d{1,15}$/.test(x))) return { ok: false, error: 'ids must be Breezeway task ids (digits)' }
+      }
+      return { ok: true, args: { op, month, ids } }
+    }
     case 'bz_task_comment': {
       // ONE COMMENT ON ONE BREEZEWAY TASK (Jon 2026-12-18, Salato pre-walk: "add inventory links ... attach to breezeway
       // tasks ... also add keys duplicate"). Plain text, the crew sees it in the app. Rules: bzCommentRefusal.
@@ -1595,4 +1617,39 @@ export function spDetailsRefusal(text: string, viaStanding: boolean): string | n
   if (SP_EMAIL_RE.test(t)) return 'the text contains an email address; take it out and queue again'
   if (viaStanding && SP_MONEY_RE.test(t)) return 'the text contains a dollar amount; under the standing yes amounts need Jon\'s own yes on the row'
   return null
+}
+
+/** billing_adjust args: a Breezeway task id and at least one of billedHours (0-24, null clears), excluded, note. */
+export const BA_MAX_HOURS = 24
+export const BA_MAX_NOTE = 300
+export function cleanBillingAdjust(o: any): { ok: true; args: { taskId: string; billedHours?: number | null; excluded?: boolean; note?: string | null } } | { ok: false; error: string } {
+  const taskId = String(o?.taskId ?? o?.task_id ?? '').trim()
+  if (!/^\d{1,15}$/.test(taskId)) return { ok: false, error: 'taskId must be a Breezeway task id (digits)' }
+  for (const k of ['overrideAmount', 'override_amount', 'extraItems', 'extra_items', 'itemOverrides', 'item_overrides', 'reviewed', 'reviewState', 'review_state', 'amount'])
+    if (o && o[k] !== undefined) return { ok: false, error: k + ' is not supported: this op sets hours, leave-off and the note only' }
+  const args: { taskId: string; billedHours?: number | null; excluded?: boolean; note?: string | null } = { taskId }
+  if (o && o.billedHours !== undefined) {
+    if (o.billedHours === null) args.billedHours = null
+    else {
+      const h = Number(o.billedHours)
+      if (typeof o.billedHours !== 'number' || !Number.isFinite(h) || h <= 0 || h > BA_MAX_HOURS) return { ok: false, error: 'billedHours must be a number over 0 and up to ' + BA_MAX_HOURS + ', or null to clear' }
+      args.billedHours = Math.ceil(h * 4 - 1e-9) / 4
+    }
+  }
+  if (o && o.excluded !== undefined) {
+    if (typeof o.excluded !== 'boolean') return { ok: false, error: 'excluded must be true or false' }
+    args.excluded = o.excluded
+  }
+  if (o && o.note !== undefined) {
+    if (o.note === null || o.note === '') args.note = null
+    else {
+      const n = String(o.note).replace(/\r/g, '').trim()
+      if (typeof o.note !== 'string' || n.length > BA_MAX_NOTE) return { ok: false, error: 'note must be text up to ' + BA_MAX_NOTE + ' characters' }
+      if (/[<>\n]/.test(n)) return { ok: false, error: 'note must be one plain line (no HTML, no line breaks)' }
+      if (/@|https?:|\b\d{3}[\s.-]?\d{3}[\s.-]?\d{4}\b|\b(code|clave|c[oó]digo|pin|password|wifi)\b/i.test(n)) return { ok: false, error: 'note must not carry emails, links, phone numbers or codes' }
+      args.note = n
+    }
+  }
+  if (args.billedHours === undefined && args.excluded === undefined && args.note === undefined) return { ok: false, error: 'nothing to change: give billedHours, excluded or note' }
+  return { ok: true, args }
 }
