@@ -56,7 +56,7 @@ export function dayText(iso: string, today = ''): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(y ? { year: 'numeric' } : {}), timeZone: 'UTC' })
 }
 /** The call time for the owner. The booking form saves Miami wall time with no zone ("2026-12-31T10:30"), and new Date()
- *  reads that as UTC on the server, so 10:30 AM printed as 5:30 AM (12-31, Bill's deck). A zone-less time is shown as
+ *  reads that as UTC on the server, so 10:30 AM printed as 5:30 AM (12-31, an owner's deck). A zone-less time is shown as
  *  written; a time with a zone or Z is shown in Miami time. */
 export const callText = (iso: string) => {
   const opts = { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } as const
