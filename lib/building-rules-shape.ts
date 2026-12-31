@@ -4,6 +4,8 @@ export type RuleStatus = 'confirmed' | 'to_confirm'
 export type Rule = {
   building: string; category: CategoryKey; rule: string; applies_to: AppliesTo; onboarding: boolean; todo: string | null; sort: number
   status: RuleStatus; source: string | null; source_link: string | null; learned_on: string | null
+  /** The onboarding step (267): who it goes to (a role), papers to send split by ;, days before the live date. */
+  send_to: string | null; attach: string | null; lead_days: number | null
 }
 export type RuleRow = Rule & { id: string; updated_by?: string | null; updated_at?: string | null }
 
@@ -73,10 +75,13 @@ export function cleanRule(b: any): { ok: true; row: Rule } | { ok: false; error:
   if (!CATEGORIES.some(c => c[0] === b?.category)) return { ok: false, error: 'Pick what the rule is about.' }
   if (b?.source_link && !url(b.source_link)) return { ok: false, error: 'The source link must start with https://' }
   if (b?.learned_on && !date(b.learned_on)) return { ok: false, error: 'That date is not a date.' }
-  const sort = Number(b?.sort)
+  const sort = Number(b?.sort), lead = b?.lead_days == null || b.lead_days === '' ? null : Number(b.lead_days)
+  if (lead != null && !(Number.isInteger(lead) && lead >= 0 && lead <= 365)) return { ok: false, error: 'Days before the live date is 0 to 365.' }
+  if (/@|\d{3}[-. )]*\d{4}/.test(String(b?.send_to || ''))) return { ok: false, error: 'Who it goes to is a role, like “the management office”. Emails go under “How to email this building”.' }
   return { ok: true, row: {
     building, category: b.category, rule, applies_to: APPLIES.some(a => a[0] === b?.applies_to) ? b.applies_to : 'team',
     onboarding: b?.onboarding === true, todo: clip(b?.todo, 200), sort: b?.sort != null && b.sort !== '' && Number.isInteger(sort) && sort >= 0 && sort < 1000 ? sort : 100,
     status: b?.status === 'to_confirm' ? 'to_confirm' : 'confirmed', source: clip(b?.source, 160), source_link: url(b?.source_link), learned_on: date(b?.learned_on),
+    send_to: clip(b?.send_to, 120), attach: clip(b?.attach, 400), lead_days: lead,
   } }
 }

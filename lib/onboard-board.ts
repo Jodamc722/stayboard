@@ -18,6 +18,9 @@ import { readLive, isGone } from './channel-live'
 import { launchListings } from './onboarding-launch-server'
 import { detectLaunch } from './onboarding-launch'
 import { cleanText } from './api-v1-text'
+import { stepsForHome } from './building-rules'
+import { ASK_ID, dueFor, isForHome } from './building-steps'
+import { licensesFor } from './building-licenses'
 import { noCodes } from './briefs/field-recap'
 import { readSteps, withMark, homeName, forBrowser, sortRows, common, isMark, isStep, progress, cleanWay, stepOfTodo, B_STEPS, type LaunchKey, type BWay, type BRow, type BTask, type BMark, type BChannel, type BState, type BStepKey, type BFacts } from './onboard-board-rules'
 
@@ -82,10 +85,43 @@ export async function checklistByOwner(): Promise<Map<string, { name: string; do
 export async function addTask(p: { row: string; title: string; assignee: string; due: string | null; by: string | null }): Promise<{ ok: boolean; error?: string }> {
   const h = await homeOf(p.row)
   if (!h) return { ok: false, error: 'That home is no longer on the board.' }
-  const { data } = h.listingId ? await supabaseAdmin().from('guesty_listings').select('nickname').eq('id', h.listingId).limit(1) : { data: null }
-  const name = rowName(h, (data as any)?.[0]?.nickname)
+  const name = await nameFor(h)
   const { error } = await supabaseAdmin().from('owner_todos').insert({ owner_name: h.rec.custom?.ownerName || name, oo_code: h.rec.code, property: name, source: 'lighthouse', title: p.title, due_date: p.due, assignee: p.assignee || null, priority: 'normal', created_by: p.by })
   return dbDone(error)
+}
+/** The building's steps for a home, each with the to-do it became (open or done), and the certificates and licenses on file. */
+export async function buildingSteps(row: string, withTasks: boolean) {
+  const h = await homeOf(row)
+  if (!h) return null
+  const name = await nameFor(h), s = await stepsForHome(name)
+  const [todos, lic] = await Promise.all([withTasks ? stepTodos(h) : null, s.building ? licensesFor(s.building) : null])
+  if (lic && lic.error) throw new Error(lic.error)
+  const by = new Map((todos || []).map(t => [String(t.building_step).slice(h.unit.length + 1), t]))
+  return { ...s, home: name, steps: s.steps.map(x => ({ ...x, todo: by.get(x.id)?.status as 'open' | 'done' | undefined })),
+    files: (lic?.rows || []).filter(l => isForHome(l.home, name)).map(l => ({ type: l.license_type, home: l.home || null, expires_on: l.expires_on, status: l.status, link: l.source_link })) }
+}
+/** Puts steps on the home's to-dos. One already there, open or done, is never added twice. */
+export async function addSteps(p: { row: string; ids: string[]; live: string | null; by: string | null }): Promise<{ ok: boolean; added?: number; error?: string }> {
+  const h = await homeOf(p.row)
+  if (!h) return { ok: false, error: 'That home is no longer on the board.' }
+  const name = await nameFor(h), { steps, ask } = await stepsForHome(name), have = new Set((await stepTodos(h)).map(t => t.building_step))
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date())
+  const rows = steps.filter(s => p.ids.includes(s.id) && !have.has(h.unit + ':' + s.id)).map(s => ({
+    owner_name: h.rec.custom?.ownerName || name, oo_code: h.rec.code, property: name, source: 'lighthouse', title: s.title, priority: 'normal', created_by: p.by, building_step: h.unit + ':' + s.id,
+    due_date: dueFor(s.lead_days, p.live, today), detail: mask([s.id === ASK_ID ? ask.join('. ') : s.why, s.attach.length ? 'Send: ' + s.attach.join(', ') + '.' : ''].filter(Boolean).join(' ')) || null }))
+  if (!rows.length) return { ok: true, added: 0 }
+  const { error } = await supabaseAdmin().from('owner_todos').insert(rows)
+  if (error?.code === '23505') return { ok: false, error: 'Someone just added some of these. Refresh to see them.' }
+  return { ...dbDone(error), added: rows.length }
+}
+async function nameFor(h: Home): Promise<string> {
+  const { data } = h.listingId ? await supabaseAdmin().from('guesty_listings').select('nickname').eq('id', h.listingId).limit(1) : { data: null }
+  return rowName(h, (data as any)?.[0]?.nickname)
+}
+async function stepTodos(h: Home): Promise<{ building_step: string; status: string }[]> {
+  const { data, error } = await supabaseAdmin().from('owner_todos').select('building_step,status').eq('oo_code', h.rec.code).like('building_step', h.unit + ':%').is('deleted_at', null).limit(200) // deliberate cap: one home's steps
+  if (error) throw new Error(error.message)
+  return (data || []) as any[]
 }
 const doneFields = (done: boolean, by: string | null, now: string) => ({ status: done ? 'done' : 'open', done_at: done ? now : null, done_by: done ? by : null, updated_at: now })
 /** Tick a to-do, or change who has it and when it is due. */

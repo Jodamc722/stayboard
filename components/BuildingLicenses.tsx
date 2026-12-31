@@ -4,10 +4,10 @@
 import { useEffect, useState } from 'react'
 import { LeanEmpty } from '@/components/lean'
 
-type Lic = { id: string; building: string; license_type: string; issuer: string | null; license_number: string | null; licensee: string | null; units_covered: number | null
+type Lic = { id: string; building: string; home: string | null; license_type: string; issuer: string | null; license_number: string | null; licensee: string | null; units_covered: number | null
   issued_on: string | null; expires_on: string | null; last_inspection_on: string | null; last_inspection_result: string | null; source_link: string | null; notes: string | null
   remind_days: number; status: 'ok' | 'renew' | 'expired' | 'no-expiry'; days: number | null; remind_on: string | null }
-const FIELDS: [keyof Lic, string, string?][] = [['license_type', 'Type'], ['issuer', 'Issuer'], ['license_number', 'Number'], ['licensee', 'Licensee'], ['units_covered', 'Units covered', 'number'],
+const FIELDS: [keyof Lic, string, string?][] = [['license_type', 'Type (license, or insurance certificate)'], ['home', 'For one home only, e.g. Gale 2008'], ['issuer', 'Issuer'], ['license_number', 'Number'], ['licensee', 'Licensee'], ['units_covered', 'Units covered', 'number'],
   ['issued_on', 'Issued', 'date'], ['expires_on', 'Expires', 'date'], ['last_inspection_on', 'Last inspection', 'date'], ['last_inspection_result', 'Inspection result'],
   ['source_link', 'Source link (https)'], ['notes', 'Notes'], ['remind_days', 'Remind days before expiry', 'number']]
 const TONE: Record<Lic['status'], string> = { ok: 'bg-emerald-50 text-emerald-800 border-emerald-200', renew: 'bg-amber-50 text-amber-800 border-amber-200', expired: 'bg-rose-50 text-rose-700 border-rose-200', 'no-expiry': 'bg-neutral-50 text-muted border-line' }
@@ -57,7 +57,7 @@ export function BuildingLicenses({ building }: { building: string }) {
   return (
     <div className="space-y-2">
       {err ? <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12.5px] text-rose-700">{err}</div> : null}
-      {loading ? <LeanEmpty>Loading…</LeanEmpty> : rows.length === 0 ? <LeanEmpty>No licenses saved for {building} yet.</LeanEmpty> : rows.map(l => (
+      {loading ? <LeanEmpty>Loading…</LeanEmpty> : rows.length === 0 ? <LeanEmpty>No licenses or insurance certificates saved for {building} yet.</LeanEmpty> : rows.map(l => (
         <div key={l.id} className="rounded-2xl border border-line bg-white p-3 sm:p-4">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[14px] font-bold text-ink">{l.license_type}{l.license_number ? ' · ' + l.license_number : ''}</span>
@@ -66,6 +66,7 @@ export function BuildingLicenses({ building }: { building: string }) {
             {canEdit ? <button onClick={() => setEdit(l)} className={(isOwner && l.license_number ? '' : 'ml-auto ') + 'text-[12px] font-semibold px-2.5 py-1 rounded-lg border border-line hover:bg-neutral-50'}>Edit</button> : null}
           </div>
           <dl className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-[12.5px]">
+            {l.home ? <Row k="Home" v={l.home} /> : null}
             {l.issuer ? <Row k="Issuer" v={l.issuer} /> : null}
             {l.licensee ? <Row k="Licensee" v={l.licensee} /> : null}
             {l.units_covered != null ? <Row k="Units covered" v={String(l.units_covered)} /> : null}
@@ -96,7 +97,7 @@ export function BuildingLicenses({ building }: { building: string }) {
           ) : null}
         </div>
       ))}
-      {canEdit && !edit ? <button onClick={() => setEdit({ building, remind_days: 60 })} className="text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-neutral-900 text-white">Add license</button> : null}
+      {canEdit && !edit ? <button onClick={() => setEdit({ building, remind_days: 60 })} className="text-[12px] font-semibold px-2.5 py-1 rounded-lg bg-neutral-900 text-white">Add license or certificate</button> : null}
       {canEdit && edit ? (
         <div className="rounded-2xl border border-line bg-white p-3 sm:p-4 space-y-2">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
