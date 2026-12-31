@@ -1,8 +1,9 @@
-// LISTINGS EVERY TEN MINUTES, AND THE WIDER PASS TWICE A DAY.
+// LISTINGS EVERY TWO HOURS, AND THE WIDER PASS TWICE A DAY.
 //
-// Jon, 2026-12-30: "Refresh it more often". Twice a day was the schedule from 2026-09-18, so at 8:36 PM Lighthouse still
-// said Elser 4313 was off Airbnb: its copy was from 11:03 AM. Now this runs on minutes 3, 13, 23… and re-reads every
-// listing (4 requests; the pace and the reasons are in lib/listing-refresh-rules). The first run after 4:00 and 16:00
+// Jon, 2026-12-30: "Refresh it more often", then "I would do every 2 hours". Twice a day was the schedule from
+// 2026-09-18, so at 8:36 PM Lighthouse still said Elser 4313 was off Airbnb: its copy was from 11:03 AM. Now this runs at
+// three past every second hour (1:03, 3:03, 5:03… Eastern in winter) and re-reads every listing (4 requests; the pace and
+// the reasons are in lib/listing-refresh-rules). The first run after 4:00 and 16:00
 // UTC is the wider pass it always was: custom fields, the listing watch, the owner step. One route and one schedule
 // entry for both on purpose: Vercel allows 100 cron entries and the project has 98.
 //
@@ -15,7 +16,7 @@
 // entities nothing else syncs, so that is all the schedule asks for now. The manual "Sync now"
 // button still runs the whole set through /api/sync/guesty.
 import { NextRequest, NextResponse } from 'next/server'
-import { runFullSync, syncListingsDetailed, noteListingsError, listingsRefreshedAt } from '@/lib/guesty'
+import { GuestyBusy, runFullSync, syncListingsDetailed, noteListingsError, listingsRefreshedAt } from '@/lib/guesty'
 import { CHANNELS_MOVED_KEY, channelCheckDue, fullPassDue, countKeys, isLate } from '@/lib/listing-refresh-rules'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { revalidateTag } from 'next/cache'
@@ -28,7 +29,7 @@ import { buildChannelHealth, readSnapshot, type ChannelHealth } from '@/lib/chan
 import { getSettingFresh } from '@/lib/app-settings'
 
 export const dynamic = 'force-dynamic'
-export const maxDuration = 120
+export const maxDuration = 180
 
 async function wideDue(): Promise<boolean> {
   try {
@@ -52,11 +53,16 @@ async function checkChannelsIfOwed() {
   } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200) } }   // still owed; the next run tries again
 }
 
-/** The ten-minute run: every listing, then the channel check when it is owed, even if the pull stopped halfway. */
+/** The two-hour run: every listing, then the channel check when it is owed, even if the pull stopped halfway. */
 async function refreshListings() {
   const t0 = Date.now()
   try {
-    const r = await syncListingsDetailed({ gentle: true })
+    // Short on requests: give way, let Guesty's one-minute count start over, and try once more. Two hours is too long to wait.
+    const r = await syncListingsDetailed({ gentle: true }).catch(async (e: any) => {
+      if (!(e instanceof GuestyBusy)) throw e
+      await new Promise(ok => setTimeout(ok, 65_000))
+      return syncListingsDetailed({ gentle: true })
+    })
     const detail = { listings: r.total, fresh: r.fresh.length, changed: r.changed.length, held: r.held.length, fields: countKeys(r.changed), requests: r.requests, guestyLeft: r.quota }
     await recordRun({ name: 'listing-refresh', ok: true, itemCount: r.fresh.length + r.changed.length, detail, ms: Date.now() - t0 })
     if (r.fresh.length || r.changed.length) { try { revalidateTag('portfolio') } catch { /* it expires on its own in 2 minutes */ } }
@@ -65,7 +71,7 @@ async function refreshListings() {
   } catch (e: any) {
     const error = String(e?.message || e).slice(0, 300)
     await recordRun({ name: 'listing-refresh', ok: false, itemCount: 0, error, ms: Date.now() - t0 })
-    // One missed run mends itself in ten minutes. The feed is only marked unwell once the copy is really late.
+    // One missed run can mend itself on the next. The feed is only marked unwell once the copy is really late.
     if (isLate(await listingsRefreshedAt().catch(() => null))) await noteListingsError(error).catch(() => {})
     const channels = await checkChannelsIfOwed()
     return NextResponse.json({ ok: false, scope: 'listings', error, channels, elapsed_ms: Date.now() - t0 })

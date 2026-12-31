@@ -78,7 +78,7 @@
     },
     {
       "path": "/api/cron/guesty-catalog",
-      "schedule": "3-53/10 * * * *"
+      "schedule": "3 */2 * * *"
     },
     {
       "path": "/api/cron/brief-plans",

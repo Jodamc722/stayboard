@@ -1,5 +1,5 @@
--- LISTINGS EVERY TEN MINUTES (Jon, 2026-12-30: "Refresh it more often"). The listings pull used to read every row's `raw`
--- back (about 16 MB) and rewrite it whole. That is fine twice a day, not every ten minutes. guesty_listings_apply() does
+-- LISTINGS EVERY TWO HOURS (Jon, 2026-12-30: "Refresh it more often"). The listings pull used to read every row's `raw`
+-- back (about 16 MB) and rewrite it whole. That is fine twice a day, wasteful twelve times. guesty_listings_apply() does
 -- the same merge inside the database: only rows that differ are rewritten, the rest just get a new synced_at.
 --
 -- Run this BEFORE the code that calls it (lib/guesty syncListings) goes live. Additive, and safe to run twice.

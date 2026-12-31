@@ -1,6 +1,6 @@
 'use client'
 // SYNC LISTINGS (Jon, 2026-11-18: "sync listings to Lighthouse, new ones added. Need a button for
-// that"). Pulls every listing from Guesty now instead of waiting for the ten-minute run, then says
+// that"). Pulls every listing from Guesty now instead of waiting for the two-hour run, then says
 // which units are new, each a link to its page.
 import { useState, useTransition } from 'react'
 import Link from 'next/link'

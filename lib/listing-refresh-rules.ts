@@ -1,10 +1,9 @@
-// THE TEN-MINUTE LISTINGS PULL, the rules (Jon, 2026-12-30: "Refresh it more often" — Elser 4313 read as off Airbnb at
+// THE TWO-HOUR LISTINGS PULL, the rules (Jon, 2026-12-30: "Refresh it more often", "I would do every 2 hours" — Elser 4313 read as off Airbnb at
 // 8:36 PM because the copy was from 11 AM). Pure, so plain node can test them (lib/__tests__/listing-refresh.test.mjs).
 //
-// THE PACE. Guesty allows 15 requests a second, 120 a minute and 5,000 an hour for the whole account, shared by every
-// feed. One pull of all listings is 4 requests: every ten minutes that is 24 an hour, half a percent of the hour and
-// 4 of the 120 in its minute. It starts on minutes 3, 13, 23… because the booking feed starts on 2, 7, 12… and the
-// message feed on 10 and 40.
+// THE PACE. Every two hours is Jon's choice. Guesty allows 15 requests a second, 120 a minute and 5,000 an hour for the
+// whole account, shared by every feed; one pull of all listings is 4 requests. It starts at minute 3 because the booking
+// feed starts on 2, 7, 12… and the message feed on 10 and 40.
 
 /** What Guesty's own headers say is left for the account. */
 export type GuestyQuota = { minute: number | null; hour: number | null }
@@ -13,8 +12,8 @@ export type GuestyQuota = { minute: number | null; hour: number | null }
 export const HOLD_MINUTES = 15
 /** Below this many requests left in the minute, listings wait for the next run: the booking feed needs them more. */
 export const MINUTE_RESERVE = 30
-/** One missed run is normal; a copy older than this is worth saying out loud. */
-export const LATE_MINUTES = 45
+/** Runs are two hours apart, so a copy older than this means one was missed: amber on the page. */
+export const LATE_MINUTES = 150
 
 export function readQuota(h: { get(name: string): string | null }): GuestyQuota {
   const n = (k: string) => { const v = h.get('x-ratelimit-remaining-' + k); const x = v == null || v.trim() === '' ? NaN : Number(v); return Number.isFinite(x) ? x : null }
@@ -32,7 +31,7 @@ export function lastSlot(now: Date): number {
 }
 /**
  * Is it time for the wider pass? Once per slot, on its first run. One that failed is tried again at most once an hour,
- * so a broken step never turns every ten-minute run into the long one.
+ * so a broken step never turns every run into the long one.
  */
 export function fullPassDue(now: Date, lastOkAt: string | null, lastTriedAt: string | null): boolean {
   const slot = lastSlot(now), ok = Date.parse(lastOkAt || ''), tried = Date.parse(lastTriedAt || '')

@@ -104,7 +104,7 @@ async function api<T>(path: string, init?: RequestInit, opts?: { noRefresh?: boo
     // refusing our token must never mint new tokens (Guesty rations them) and starve the legacy connection.
     if (r.status === 401 && attempt === 1 && !opts?.noRefresh) { forceRefresh = true; continue }
     opts?.onHeaders?.(r.headers)
-    // A caller that can wait for its next turn (the ten-minute listings pull) stops here instead of competing for the
+    // A caller that can wait for its next turn (the two-hour listings pull) stops here instead of competing for the
     // account's shared limit with the booking and message feeds.
     if (r.status === 429 && opts?.yieldOn429) throw new GuestyBusy()
     if (r.status === 429 && attempt < 6) {                            // back off + retry, REUSING the same token (don't hammer the token endpoint)
@@ -635,7 +635,7 @@ export type ListingSync = {
  * (migration 265, guesty_listings_apply): only rows that differ are rewritten, and Lighthouse's own notes in `raw`
  * (underscore keys: _lastOptimized, _photoIndex…) are kept.
  *
- * `gentle` is the ten-minute run: it gives way the moment Guesty is short on requests, and leaves alone a listing
+ * `gentle` is the two-hour run: it gives way the moment Guesty is short on requests, and leaves alone a listing
  * Lighthouse itself changed in the last few minutes, because Guesty's list can still answer with the old value.
  */
 export async function syncListingsDetailed(opts: { maxPages?: number; gentle?: boolean } = {}): Promise<ListingSync> {

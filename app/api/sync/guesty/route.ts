@@ -174,7 +174,7 @@ export async function POST(req: NextRequest) {
     }
 
     // LISTINGS ONLY (Jon, 2026-11-18: "sync listings to Lighthouse, new ones added. Need a button for
-    // that"). The schedule pulls listings every ten minutes, so a unit just created in Guesty is
+    // that"). The schedule pulls listings every two hours, so a unit just created in Guesty is
     // not in Lighthouse until the next run. This pulls every listing now (not just the ones Guesty
     // marks as changed) and names what is new, so the button can say what arrived.
     if (params.get('only') === 'listings') {
@@ -208,7 +208,7 @@ export async function POST(req: NextRequest) {
     }
 
     // ?scope=catalog (2026-09-18) — the same listings + custom-fields pass cron/guesty-catalog runs
-    // twice a day (it re-reads listings alone every ten minutes in between). Reservations run every 5 minutes, conversations every 30, reviews on their own job;
+    // twice a day (it re-reads listings alone every two hours in between). Reservations run every 5 minutes, conversations every 30, reviews on their own job;
     // re-running them here was the same work three times over. Listings + custom fields are the only
     // entities nothing else syncs.
     if (params.get('scope') === 'catalog') {
