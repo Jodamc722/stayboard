@@ -13,3 +13,11 @@ export function paymentKind(t: { internalTransactionCode?: string | null; descri
   if (/deposit/i.test(words)) return 'deposit'
   return 'charge'
 }
+
+/** Cloudbeds' free text on a payment, with any run of 8+ digits (spaces or dashes inside allowed) cut to its last 4
+ *  (Vic, PR 696): a full card or account number never lands in garden_payments. */
+export function maskDigits(x: unknown): string | null {
+  const s = typeof x === 'string' ? x : x == null ? '' : String(x)
+  if (!s.trim()) return null
+  return s.replace(/\d(?:[ -]?\d){7,}/g, m => { const d = m.replace(/\D/g, ''); return '••••' + d.slice(-4) }).slice(0, 200)
+}

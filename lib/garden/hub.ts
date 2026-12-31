@@ -12,7 +12,7 @@
 import 'server-only'
 import { supabaseAdmin } from '../supabase-admin'
 import { cbGet, cbAccounting, cloudbedsConfigured } from './cloudbeds'
-import { paymentKind, type CbCode } from './payments-rules'
+import { paymentKind, maskDigits, type CbCode } from './payments-rules'
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10)
 async function mark(entity: string, ok: { count?: number } | { error: string }) {
@@ -79,9 +79,9 @@ export async function pullPayments(days = 45): Promise<number> {
     const res = t.sourceKind === 'RESERVATION' && t.sourceIdentifier ? String(t.sourceIdentifier) : null
     return {
       id: String(t.id), reservation_id: res, guest_name: res ? names[res] || null : null,
-      kind: paymentKind(t, codes[String(t.internalTransactionCode || '')]), method: t.description || null,
+      kind: paymentKind(t, codes[String(t.internalTransactionCode || '')]), method: maskDigits(t.description),
       amount: Math.abs(Number(t.amount) || 0), currency: t.currency || 'USD', status: t.isDeleted ? 'deleted' : null,
-      paid_at: t.transactionDatetime || t.createdAt || null, note: t.notes || null, synced_at: new Date().toISOString(),
+      paid_at: t.transactionDatetime || t.createdAt || null, note: maskDigits(t.notes), synced_at: new Date().toISOString(),
     }
   })
   for (let i = 0; i < rows.length; i += 500) { const { error } = await supabaseAdmin().from('garden_payments').upsert(rows.slice(i, i + 500), { onConflict: 'id' }); if (error) throw new Error(error.message) }
