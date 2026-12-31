@@ -170,12 +170,42 @@ export function unknownOutcome(out: { status: number; error?: string | null }): 
 /** Prefixes autopost writes into review_drafts.held_reason when a post did not go through. */
 export const POST_FAILED = 'post failed: '
 export const POST_UNKNOWN = 'post unknown: '
+/** A legal hold (Legal, 12-31): the review never gets an automatic reply. A person posts by hand if ever. */
+export const LEGAL_HOLD = 'legal hold: '
+
+// LEGAL HOLDS BY RESERVATION (Legal 12-31: a reply posted on its own while a hold was being asked for). The list is
+// app_settings review_legal_holds = { codes: ["<confirmation code>", ...] }. Any review whose stay has one of these
+// codes is held with LEGAL_HOLD and is never auto-posted. If the list or the stay lookup can't be read, autopost
+// posts nothing that run (fails closed).
+export const LEGAL_HOLDS_KEY = 'review_legal_holds'
+export const MAX_LEGAL_HOLDS = 200
+export function cleanLegalHolds(v: any): string[] {
+  const raw = Array.isArray(v?.codes) ? v.codes : []
+  const out: string[] = []
+  for (const c of raw) {
+    const t = String(c ?? '').trim()
+    if (/^[A-Za-z0-9-]{6,24}$/.test(t) && !out.includes(t)) out.push(t)
+    if (out.length >= MAX_LEGAL_HOLDS) break
+  }
+  return out
+}
+/** Is this stay's confirmation code on the legal-hold list? Exact match (codes are case-sensitive). */
+export const onLegalHold = (code: string | null | undefined, codes: string[]) => !!code && codes.includes(String(code).trim())
+/** The legal-hold verdict for one review (Vic 12-31: fail closed per review). With holds set, a review whose stay can't
+ *  be matched to a code is 'unknown' and is skipped this run (no held_reason written). No holds set = always clear. */
+export function legalVerdict(code: string | null | undefined, codes: string[]): 'held' | 'unknown' | 'clear' {
+  if (!codes.length) return 'clear'
+  const c = String(code ?? '').trim()
+  if (!c) return 'unknown'
+  return codes.includes(c) ? 'held' : 'clear'
+}
 
 /** Should autopost skip this draft because an earlier post attempt failed or may have gone through? A person clears
  *  held_reason (or posts it) to release it. Older rows held for a plain rate limit are released, since a 429 means
  *  Guesty did nothing. */
 export function blockedByEarlierPost(heldReason: string | null | undefined): boolean {
   const h = String(heldReason || '')
+  if (h.startsWith(LEGAL_HOLD)) return true
   if (h.startsWith(POST_UNKNOWN)) return true
   if (h.startsWith(POST_FAILED)) return !retryable({ status: 502, error: h.slice(POST_FAILED.length) })
   return false

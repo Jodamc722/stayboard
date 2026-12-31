@@ -13,7 +13,7 @@ import { getSettingFresh, setSetting } from './app-settings'
 import { lintReply, styleFlags } from './review-playbook'
 import { postReviewReply } from './review-reply'
 import { codeNearDigits, looksLikeDoorCode } from './eve/redact'
-import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, retryable, unknownOutcome, blockedByEarlierPost, POST_FAILED, POST_UNKNOWN, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
+import { AUTOPOST_KEY, AUTOPOST_LOG_KEY, autopostVerdict, isForJon, retryable, unknownOutcome, blockedByEarlierPost, POST_FAILED, POST_UNKNOWN, LEGAL_HOLD, LEGAL_HOLDS_KEY, cleanLegalHolds, legalVerdict, cleanSettings, pushLog, startOfDayET, type AutopostLogEntry, type AutopostSettings } from './review-autopost-rules'
 
 const str = (v: any) => (v == null ? '' : String(v))
 // PER RUN (Remi 2026-12-13): the run is once a day now (16:46 UTC, Jon 12-12 "once a day"), so a per-run cap below the
@@ -68,12 +68,29 @@ async function autopostLocked(opts: { origin: string; budgetMs?: number }): Prom
   if (error) return { ok: false, posted: 0, held: 0, waiting: 0, stoppedBy: error.message }
   const rows = (drafts || []) as any[]
   if (!rows.length) return { ok: true, posted: 0, held: 0, waiting: 0 }
+  // Legal holds: read fresh every run. Unreadable = post nothing this run.
+  let holdCodes: string[]
+  try {
+    const { data: hs, error: he } = await db.from('app_settings').select('value').eq('key', LEGAL_HOLDS_KEY).maybeSingle()
+    if (he) throw he
+    holdCodes = cleanLegalHolds((hs as any)?.value)
+  } catch { return { ok: false, posted: 0, held: 0, waiting: rows.length, stoppedBy: 'legal hold list could not be read' } }
 
   const reviews = new Map<string, any>()
   for (let i = 0; i < rows.length; i += 100) {
-    const { data } = await db.from('guesty_reviews').select('id,listing_id,rating,content,channel,guest_name,has_reply,dismissed,removed_at,priv:raw->rawReview->>private_feedback')
+    const { data } = await db.from('guesty_reviews').select('id,listing_id,rating,content,channel,guest_name,has_reply,dismissed,removed_at,priv:raw->rawReview->>private_feedback,res_id:raw->>reservationId')
       .in('id', rows.slice(i, i + 100).map(r => str(r.review_id)))
     for (const r of (data || []) as any[]) reviews.set(str(r.id), r)
+  }
+  // Stay codes for the legal-hold check. A failed lookup with holds set = post nothing this run.
+  const codeOf = new Map<string, string>()
+  if (holdCodes.length) {
+    const resIds = Array.from(new Set(Array.from(reviews.values()).map(r => str(r.res_id)).filter(Boolean)))
+    for (let i = 0; i < resIds.length; i += 100) {
+      const { data, error: re } = await db.from('guesty_reservations').select('id,confirmation_code').in('id', resIds.slice(i, i + 100))
+      if (re) return { ok: false, posted: 0, held: 0, waiting: rows.length, stoppedBy: 'stay lookup for legal holds failed' }
+      for (const x of (data || []) as any[]) codeOf.set(str(x.id), str(x.confirmation_code))
+    }
   }
   const names = new Map<string, string>()
   try {
@@ -91,7 +108,17 @@ async function autopostLocked(opts: { origin: string; budgetMs?: number }): Prom
     const id = str(d.review_id)
     const r = reviews.get(id)
     if (!r || r.has_reply || r.dismissed || r.removed_at) continue        // answered or closed elsewhere
-    if (blockedByEarlierPost(d.held_reason)) { held++; continue }         // an earlier post failed or may be live: a person decides
+    const lv = legalVerdict(codeOf.get(str(r.res_id)), holdCodes)
+    if (lv === 'unknown') { held++; continue }                            // holds set but this stay can't be matched: skip this run
+    if (lv === 'held') {
+      held++
+      if (!str(d.held_reason).startsWith(LEGAL_HOLD)) {
+        await db.from('review_drafts').update({ held_reason: LEGAL_HOLD + 'no automatic reply', held_noted_at: now() }).eq('review_id', id)
+        log.push({ at: now(), reviewId: id, action: 'held', reason: 'legal hold', stars: r.rating == null ? null : Number(r.rating), channel: str(r.channel) })
+      }
+      continue
+    }
+    if (blockedByEarlierPost(d.held_reason)) { held++; continue }         // an earlier post failed or may be live, or a legal hold: a person decides
     const draft = str(d.draft).trim()
     const meta = { rating: r.rating, channel: r.channel, listing_name: names.get(str(r.listing_id)) || '' }
     if (notifyOnly && !isForJon(r.rating, s)) continue
