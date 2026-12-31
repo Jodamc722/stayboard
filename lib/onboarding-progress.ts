@@ -55,7 +55,15 @@ export function dayText(iso: string, today = ''): string {
   const y = String(iso).slice(0, 4) !== String(today || iso).slice(0, 4)
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(y ? { year: 'numeric' } : {}), timeZone: 'UTC' })
 }
-const callText = (iso: string) => { const d = new Date(iso); return Number.isFinite(+d) ? d.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }) : '' }
+/** The call time for the owner. The booking form saves Miami wall time with no zone ("2026-12-31T10:30"), and new Date()
+ *  reads that as UTC on the server, so 10:30 AM printed as 5:30 AM (12-31, Bill's deck). A zone-less time is shown as
+ *  written; a time with a zone or Z is shown in Miami time. */
+export const callText = (iso: string) => {
+  const opts = { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } as const
+  const wall = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(:\d{2}(\.\d+)?)?$/.exec(String(iso || ''))
+  if (wall) { const d = new Date(wall[1] + ':00Z'); return Number.isFinite(+d) ? d.toLocaleString('en-US', { ...opts, timeZone: 'UTC' }) : '' }
+  const d = new Date(iso); return Number.isFinite(+d) ? d.toLocaleString('en-US', { ...opts, timeZone: 'America/New_York' }) : ''
+}
 const plural = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many)
 
 /** One step, in the owner's words. */
