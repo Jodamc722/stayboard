@@ -567,6 +567,8 @@ export async function runSlackWatch(opts?: { digest?: boolean; nudge?: boolean }
     const e = await checkLoop(it).catch(() => null)
     if (!e) continue
     const evidence = e.evidence ? { ...(it.evidence || {}), ...e.evidence } : it.evidence
+    // Jon opened it again after it closed for this very reason: it is not done, whatever that says (GM desk board, 12-31).
+    if (e.closed && e.closed === String(it.evidence?.keptOpen || '')) continue
     if (e.closed) {
       await db.from('eve_slack_items').update({ status: 'closed', closed_reason: e.closed, closed_at: new Date().toISOString(), evidence }).eq('id', it.id)
       it.status = 'closed'; out.closed++

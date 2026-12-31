@@ -16,7 +16,7 @@ import { ownerEmail } from './access'
 import {
   applyEve, eveHash, eveInput, eveOrder, readEve, EVE_PROMPT, EVE_RULES, EVE_MAX_ROWS, type EveRow,
   applyJonMeta, cleanTitle, dueForSection, emptyMeta, freshSubtasks, isKey, isTodoSection, lockFields, metaFromRow, metaRow, nextRepeat, placeTodo, undoMeta,
-  type Meta, type MetaChange, type TodoItem, eveEligible,
+  type Given, type Proof, type Meta, type MetaChange, type TodoItem, eveEligible,
 } from './gm-todo-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -42,20 +42,21 @@ export async function metasFor(keys: string[]): Promise<Map<string, Meta>> {
   }
   return out
 }
-async function metaOf(key: string): Promise<Meta> {
+export async function metaOf(key: string): Promise<Meta> {
   const { data } = check(await supabaseAdmin().from('gm_todo_meta').select('*').eq('key', key).maybeSingle())
   return data ? metaFromRow(data) : emptyMeta(key)
 }
-/** Save a meta row and its version. The write lands only if the row still has the updated_at we read. */
-async function saveMeta(before: Meta, next: Meta, changes: MetaChange[], by: string): Promise<Res<{ meta: Meta }>> {
+/** Save a meta row and its version. The write lands only if the row still has the updated_at we read. `extra` holds the
+ *  migration 266 columns, written only when a caller sets them, so everything else works before it is applied. */
+export async function saveMeta(before: Meta, next: Meta, changes: MetaChange[], by: string, extra: { given?: Given | null; looks_done?: Proof | null; kept?: string[] } = {}): Promise<Res<{ meta: Meta }>> {
   const db = supabaseAdmin()
   const at = nowIso()
   let r
   if (!before.updated_at) {
-    r = await db.from('gm_todo_meta').insert({ ...metaRow(next), updated_at: at }).select('*')
+    r = await db.from('gm_todo_meta').insert({ ...metaRow(next), ...extra, updated_at: at }).select('*')
     if (r.error && /duplicate key/i.test(str(r.error.message))) return { ok: false, error: 'This changed on another screen. It has been reloaded.' }
   } else {
-    r = await db.from('gm_todo_meta').update({ ...metaRow(next), updated_at: at }).eq('key', before.key).eq('updated_at', before.updated_at).select('*')
+    r = await db.from('gm_todo_meta').update({ ...metaRow(next), ...extra, updated_at: at }).eq('key', before.key).eq('updated_at', before.updated_at).select('*')
   }
   check(r)
   if (!(r.data || []).length) return { ok: false, error: 'This changed on another screen. It has been reloaded.' }
@@ -178,7 +179,7 @@ async function saveEve(before: Meta, next: Meta, changes: MetaChange[]): Promise
  */
 export async function eveRun(opts: { by: string; force?: boolean }): Promise<Res<{ skipped?: string; picked?: number; changed?: number }>> {
   const b = await readBoard(ownerEmail())
-  const rows0 = b.items.filter(i => !i.kids?.length && isKey(i.key) && i.section !== 'old' && !i.title.startsWith(LEGAL_PREFIX))
+  const rows0 = b.items.filter(i => !i.kids?.length && isKey(i.key) && i.section !== 'old' && i.source !== 'loop' && !i.title.startsWith(LEGAL_PREFIX))
   // Legal rows Jon marked by hand (gm_desk_legal_ids, PR 640) keep their own titles and private:false, so the checks
   // below would miss them: read the list first, and fail closed (no model call) if it cannot be read.
   const legal = await readLegalIds(() => supabaseAdmin().from('app_settings').select('value').eq('key', LEGAL_IDS_KEY).limit(1))

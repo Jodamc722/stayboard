@@ -7,36 +7,44 @@ import { listDesk, deskState, patchItem, useFreshDraft } from './gm-desk'
 import { myBoards, setCard } from './boards'
 import { replyToAgent } from './boards-agents'
 import { HANDOFF_AGENTS, handoffAgentName } from './boards-rules'
-import { buildBoard, cleanMerges, type BoardItem, type CardRow, type TaskRow } from './gm-board-rules'
+import { buildBoard, cleanMerges, type BoardItem, type CardRow, type LoopRow, type TaskRow } from './gm-board-rules'
 import { maskSecrets } from './gm-desk-rules'
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
+/** One thing can be on several sources at once (a Slack issue raised five times is five members). */
+const MAX_MEMBERS = 12
 const nowIso = () => new Date().toISOString()
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const MERGE_KEY = 'gm_board_merge'
 const CARD_COLS = 'id,title,summary,notes,due_on,done,priority,area,assignees,links,thread_id,agent_task,src,updated_at,created_at'
 const TASK_COLS = 'id,title,detail,agent,state,area,priority,due,link,source,updated_at,created_at'
+const LOOP_COLS = 'id,kind,summary,channel,channel_name,msg_ts,thread_ts,owner_name,unit,urgent,due_at,tracked_in,first_seen,last_seen,taskId:evidence->>taskId,matchedBy:evidence->>matchedBy'
+const loopRow = (r: any): LoopRow => ({ ...r, id: str(r.id), kind: str(r.kind), summary: maskSecrets(str(r.summary)), channel: str(r.channel), msg_ts: str(r.msg_ts), taskId: str(r.taskId), matchedBy: str(r.matchedBy), urgent: !!r.urgent })
 
 export const agentName = (k: string) => (k === 'jon' ? 'Jon' : handoffAgentName(k) || k)
 export const AGENT_CHOICES = HANDOFF_AGENTS.map(a => ({ key: a.key, name: a.name, role: a.role }))
 
 export async function readBoard(email: string): Promise<{ items: BoardItem[]; strip: { forYou: number; archived: number; worth: number }; state: Awaited<ReturnType<typeof deskState>>; agents: typeof AGENT_CHOICES }> {
   const db = supabaseAdmin()
-  const [desk, state, mine, tasksR, merges] = await Promise.all([
+  const [desk, state, mine, tasksR, merges, loopsR] = await Promise.all([
     listDesk(),
     deskState(),
     myBoards(email),
     db.from('agent_desk_tasks').select(TASK_COLS).not('state', 'in', '(done,dropped)').order('created_at', { ascending: false }).limit(400),
     getSettingFresh<any>(MERGE_KEY, []),
+    // Open Slack issues, newest first. The watch closes and expires them, so the open list stays short.
+    db.from('eve_slack_items').select(LOOP_COLS).eq('status', 'open').order('last_seen', { ascending: false }).limit(150),
   ])
   if (tasksR.error) throw new Error('The agent asks could not be read.')
+  if (loopsR.error) throw new Error('The open Slack issues could not be read.')
+  const loops = ((loopsR.data || []) as any[]).map(loopRow)
   let cards: CardRow[] = []
   if (mine.personal) {
     const r = await db.from('board_cards').select(CARD_COLS).eq('board_id', mine.personal.id).eq('done', false).order('created_at', { ascending: false }).limit(600)
     if (r.error) throw new Error('Your board could not be read.')
     cards = (r.data || []) as any
   }
-  const { items, strip } = buildBoard({ desk, cards, tasks: (tasksR.data || []) as TaskRow[], merges: cleanMerges(merges), mailbox: state.mailbox || '', agentName })
+  const { items, strip } = buildBoard({ desk, cards, tasks: (tasksR.data || []) as TaskRow[], loops, merges: cleanMerges(merges), mailbox: state.mailbox || '', agentName })
   return { items, strip, state, agents: AGENT_CHOICES }
 }
 
@@ -47,33 +55,44 @@ async function personal(email: string) {
 }
 
 /** Done on one item: every member closes (desk on the desk only, card on the board, task on the agent desk). */
-export async function doneItem(email: string, members: { source: string; id: string }[]): Promise<Res> {
-  if (!members.length || members.length > 6 || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
+/** `by` names who closed it when it was not Jon (the hourly check), so the logs and the sorter's lessons never read it as him. */
+export async function doneItem(email: string, members: { source: string; id: string }[], by = email, reason = 'Jon marked it done'): Promise<Res> {
+  if (!members.length || members.length > MAX_MEMBERS || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
   const b = await personal(email)
   const db = supabaseAdmin()
   for (const m of members) {
-    if (m.source === 'desk') { const r = await patchItem(m.id, { status: 'done' }, 'jon', email); if (!r.ok) return { ok: false, error: r.why } }
-    else if (m.source === 'card') { if (!b) return { ok: false, error: 'Your board is not set up.' }; const r = await setCard(email, b, m.id, { done: true }); if ('error' in r) return { ok: false, error: r.error } }
+    if (m.source === 'desk') { const r = await patchItem(m.id, { status: 'done' }, 'jon', by); if (!r.ok) return { ok: false, error: r.why } }
+    else if (m.source === 'card') { if (!b) return { ok: false, error: 'Your board is not set up.' }; const r = await setCard(by, b, m.id, { done: true }); if ('error' in r) return { ok: false, error: r.error } }
     else if (m.source === 'task') {
       const now = nowIso()
       const r = await db.from('agent_desk_tasks').update({ state: 'done', done_at: now, updated_at: now }).eq('id', m.id).neq('state', 'done')
       if (r.error) return { ok: false, error: 'The agent ask did not close. Try again.' }
+    } else if (m.source === 'loop') {
+      const r = await db.from('eve_slack_items').update({ status: 'closed', closed_reason: reason.slice(0, 300), closed_at: nowIso() }).eq('id', m.id).eq('status', 'open')
+      if (r.error) return { ok: false, error: 'The Slack issue did not close. Try again.' }
     } else return { ok: false, error: 'Bad item.', status: 400 }
   }
   return { ok: true }
 }
 
 /** Undo of Done (the round check's Undo): every member opens again. An agent ask goes back to waiting on Jon. */
-export async function reopenItem(email: string, members: { source: string; id: string }[]): Promise<Res> {
-  if (!members.length || members.length > 6 || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
+export async function reopenItem(email: string, members: { source: string; id: string }[], by = email): Promise<Res> {
+  if (!members.length || members.length > MAX_MEMBERS || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
   const b = await personal(email)
   const db = supabaseAdmin()
   for (const m of members) {
-    if (m.source === 'desk') { const r = await patchItem(m.id, { status: 'open' }, 'jon', email); if (!r.ok && r.why !== 'Nothing changed.') return { ok: false, error: r.why } }
+    if (m.source === 'desk') { const r = await patchItem(m.id, { status: 'open' }, 'jon', by); if (!r.ok && r.why !== 'Nothing changed.') return { ok: false, error: r.why } }
     else if (m.source === 'card') { if (!b) return { ok: false, error: 'Your board is not set up.' }; const r = await setCard(email, b, m.id, { done: false }); if ('error' in r) return { ok: false, error: r.error } }
     else if (m.source === 'task') {
       const r = await db.from('agent_desk_tasks').update({ state: 'needs', done_at: null, updated_at: nowIso() }).eq('id', m.id).eq('state', 'done')
       if (r.error) return { ok: false, error: 'The agent ask did not open again. Try again.' }
+    } else if (m.source === 'loop') {
+      // keptOpen: the reason it was closed for. The Slack watch does not close it for that same reason again.
+      const { data: l, error: le } = await db.from('eve_slack_items').select('evidence,closed_reason,status').eq('id', m.id).maybeSingle()
+      if (le || !l) return { ok: false, error: 'The Slack issue did not open again. Try again.' }
+      if ((l as any).status === 'open') continue
+      const r = await db.from('eve_slack_items').update({ status: 'open', closed_reason: null, closed_at: null, last_seen: nowIso(), evidence: { ...((l as any).evidence || {}), keptOpen: str((l as any).closed_reason).replace(/^Hourly check: /, '') } }).eq('id', m.id)
+      if (r.error) return { ok: false, error: 'The Slack issue did not open again. Try again.' }
     } else return { ok: false, error: 'Bad item.', status: 400 }
   }
   return { ok: true }
@@ -91,7 +110,7 @@ export async function freshItem(email: string, members: { source: string; id: st
 export async function dueItem(email: string, members: { source: string; id: string }[], day: unknown): Promise<Res> {
   const d = str(day)
   if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) return { ok: false, error: 'Pick a date.', status: 400 }
-  if (!members.length || members.length > 6 || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
+  if (!members.length || members.length > MAX_MEMBERS || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
   const b = await personal(email)
   const db = supabaseAdmin()
   for (const m of members) {
@@ -107,7 +126,7 @@ export async function dueItem(email: string, members: { source: string; id: stri
 export async function ownerItem(email: string, members: { source: string; id: string }[], owner: unknown): Promise<Res> {
   const o = str(owner)
   if (o !== 'jon' && !AGENT_CHOICES.some(a => a.key === o)) return { ok: false, error: 'Pick Jon or an agent.', status: 400 }
-  if (!members.length || members.length > 6 || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
+  if (!members.length || members.length > MAX_MEMBERS || members.some(m => !UUID.test(str(m.id)))) return { ok: false, error: 'Bad item.', status: 400 }
   const db = supabaseAdmin()
   let changed = 0
   for (const m of members) {
