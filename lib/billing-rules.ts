@@ -6,15 +6,21 @@
 //
 // Pure: no imports with values, so node tests it and the review board can use it in the browser.
 //
-//   RATE        $40 an hour, in 15-minute steps ($10). Hours set by a person win; otherwise the
-//               Breezeway clock, rounded up to 15 minutes, 30 minutes at least. Parts stay at cost.
+//   RATE        $40 an hour, in 15-minute steps ($10), 15 minutes at least. Parts stay at cost.
+//   TIME        (Jon, 2027-01-01: "just because a breezeway task is started and ended, that's not the actual time.
+//               Whatever's manually entered in for that job is what the cost is. If there's nothing entered in,
+//               that means we need to check it"). Hours come ONLY from time a person entered: hours set in
+//               Lighthouse, else the job's Breezeway Labor cost lines ÷ $40. The Breezeway clock is shown for
+//               reference and never bills. Nothing entered = "No time entered" (Needs team).
+//   VENDOR      (Jon, 2027-01-01) a job an outside vendor did (doer not on our Homebase roster) is Not billed.
+//   CARRIED     (Jon, 2027-01-01) a billable job that missed an earlier month's billables shows on the first unsent
+//               month, with its own date and a "Not billed last month" flag.
 //   DELIVERY    a task about delivering / picking up / buying, with no install or repair words, is $0.
 //               With work words it bills only the work hours (the reviewer sets them).
 //   MAINTENANCE only maintenance bills; anything else is held at $0 until someone decides.
 //   PROOF       a description (or the crew's own words), a photo, and every checklist line answered —
 //               or it goes to Needs team and cannot be approved.
-//   TIME        billed hours more than 15 minutes over the clock = "Time not logged" (Needs team).
-//   CHECK THIS  over $150, a clock 4h+ over the billed hours (timer left running), duplicate, repeat
+//   CHECK THIS  over $150, duplicate, repeat
 //               on the unit, no owner, changed after approval. A look, not a block.
 //
 // Three buckets: ready (approve) · needs_team (proof or time missing) · not_billed (read-only).
@@ -24,16 +30,21 @@ import { noCodes } from './briefs/field-recap'
 
 export const RULE_RATE = 40
 export const RULE_STEP_H = 0.25
-export const RULE_MIN_H = 0.5
+export const RULE_MIN_H = 0.25
 export const TIME_SLACK_MIN = 15
 export const TIMER_CAP_MIN = 240
 export const CHECK_OVER_USD = 150
 export const RULES_KEY = 'billing_rules'
 
-export type RuleFlag = 'missing_proof' | 'time_not_logged' | 'not_maintenance' | 'delivery' | 'check_this' | 'never_billed'
+export type RuleFlag = 'missing_proof' | 'time_not_logged' | 'no_time_entered' | 'not_maintenance' | 'delivery' | 'check_this' | 'never_billed' | 'not_billed_last_month' | 'vendor_job'
 export const RULE_FLAG_LABEL: Record<RuleFlag, string> = {
-  missing_proof: 'Missing proof', time_not_logged: 'Time not logged', not_maintenance: 'Not maintenance', delivery: 'Delivery', check_this: 'Check this', never_billed: 'Never billed',
+  missing_proof: 'Missing proof', time_not_logged: 'Time not logged', no_time_entered: 'No time entered', not_maintenance: 'Not maintenance', delivery: 'Delivery', check_this: 'Check this', never_billed: 'Never billed', not_billed_last_month: 'Not billed last month', vendor_job: 'Vendor job',
 }
+export const RULE_FLAG_LABEL_ES: Record<RuleFlag, string> = {
+  missing_proof: 'Falta prueba', time_not_logged: 'Tiempo sin registrar', no_time_entered: 'Sin tiempo ingresado', not_maintenance: 'No es mantenimiento', delivery: 'Entrega', check_this: 'Revisar', never_billed: 'Nunca se cobra', not_billed_last_month: 'No cobrado el mes pasado', vendor_job: 'Trabajo de proveedor',
+}
+/** A Breezeway cost line the tech typed as labor ("Labor", "Labour"): entered time, in dollars at $40/h. */
+export const isLaborType = (type: unknown) => /^\s*labou?r\b/i.test(str(type))
 
 // NEVER BILLED BUILDINGS (Jon, 2026-12-31: "17 West is never billable" · "You can show the task for
 // 17 West. It just there should be no billable value. Should be just completed."). Built in, so it
@@ -85,6 +96,12 @@ export type RuleInput = {
   hasOwner: boolean
   /** The never-billed building this task is in (neverBillHit), or null. */
   neverBilled?: string | null
+  /** Owner-billable Breezeway Labor cost lines, in dollars (entered time at $40/h). Not in itemsOwner. */
+  laborEntered?: number
+  /** 'YYYY-MM' when this job missed that month's billables and is carried onto a later month. */
+  carriedFrom?: string | null
+  /** The doer's name when an outside vendor did the job (not on our Homebase roster), else null. */
+  vendor?: string | null
 }
 export type RuleView = {
   bucket: RuleBucket
@@ -94,7 +111,8 @@ export type RuleView = {
   proofMissing: ProofMissing[]
   clockHours: number | null
   hours: number
-  hoursFrom: 'set' | 'clock' | 'none'
+  /** set = hours typed in Lighthouse · labor_line = Breezeway Labor cost lines ÷ $40 · none = nothing entered. Never the clock. */
+  hoursFrom: 'set' | 'labor_line' | 'none'
   labor: number
   amount: number
   title: string
@@ -105,7 +123,7 @@ export type RuleView = {
 const str = (v: unknown) => (v == null ? '' : String(v))
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-/** Clock minutes → billable hours: up to the next 15 minutes, half an hour at least. null when nothing was clocked. */
+/** Clock minutes → hours, up to the next 15 minutes. REFERENCE ONLY (Jon 2027-01-01): the clock never bills. null when nothing was clocked. */
 export function clockHours(minutes: number | null): number | null {
   const m = Number(minutes)
   if (!Number.isFinite(m) || m <= 0) return null
@@ -191,12 +209,21 @@ export function judgeTask(t: RuleInput): RuleView {
   const ch = clockHours(t.actualMinutes)
   const set = t.billedHours != null && Number(t.billedHours) > 0 ? stepHours(Number(t.billedHours)) : null
   const items = Math.max(0, Number(t.itemsOwner) || 0)
+  const laborIn = Math.max(0, Number(t.laborEntered) || 0)
+  const entered = set == null && laborIn > 0 ? stepHours(laborIn / RULE_RATE) : null
+  const carried = /^\d{4}-\d{2}$/.test(str(t.carriedFrom)) ? str(t.carriedFrom) : ''
+  const carryFlag = () => { if (carried) { flags.push('not_billed_last_month'); why.not_billed_last_month = 'finished in ' + carried + ', not on that month\'s billables' } }
   const notMaint = !/^maint/i.test(str(t.department).trim())
   const delivery = isDeliveryText(text)
   const work = hasWorkWords(text)
   // NEVER BILLED: the task still shows, at $0, read-only.
   if (t.neverBilled) {
     flags.push('never_billed'); why.never_billed = t.neverBilled + ': never billed to the owner'
+    return { bucket: 'not_billed', flags, why, proofMissing: [], clockHours: ch, hours: 0, hoursFrom: 'none', labor: 0, amount: 0, title, needsHours: false }
+  }
+  // VENDOR JOB (Jon, 2027-01-01: only work our own team fixes bills at $40 an hour; a vendor's fix we do not charge).
+  if (t.vendor && !t.excluded) {
+    flags.push('vendor_job'); why.vendor_job = 'done by ' + str(t.vendor).split(/\s+/)[0] + ', not our team — no labor charge'
     return { bucket: 'not_billed', flags, why, proofMissing: [], clockHours: ch, hours: 0, hoursFrom: 'none', labor: 0, amount: 0, title, needsHours: false }
   }
   // NOT BILLED: excluded, routine, non-maintenance, or a pure delivery.
@@ -206,28 +233,24 @@ export function judgeTask(t: RuleInput): RuleView {
     return { bucket: 'not_billed', flags, why, proofMissing: [], clockHours: ch, hours: 0, hoursFrom: 'none', labor: 0, amount: 0, title, needsHours: false }
   }
   if (delivery && work) { flags.push('delivery'); why.delivery = 'delivery is never billed — bill only the install or repair hours' }
-  const hours = set != null ? set : ch != null ? ch : 0
-  const hoursFrom: RuleView['hoursFrom'] = set != null ? 'set' : ch != null ? 'clock' : 'none'
+  carryFlag()
+  const hours = set != null ? set : entered != null ? entered : 0
+  const hoursFrom: RuleView['hoursFrom'] = set != null ? 'set' : entered != null ? 'labor_line' : 'none'
   const labor = round2(hours * RULE_RATE)
   const amount = round2(labor + items)
-  const mins = Number(t.actualMinutes) > 0 ? Number(t.actualMinutes) : 0
-  // TIME NOT LOGGED: hours above the clock by more than 15 minutes, or nothing clocked at all.
-  if (hours * 60 > mins + TIME_SLACK_MIN) { flags.push('time_not_logged'); why.time_not_logged = (mins ? Math.round(mins) + ' min on the clock' : 'nothing on the clock') + ', ' + hours + 'h billed' }
-  else if (hoursFrom === 'none' && items === 0) { flags.push('time_not_logged'); why.time_not_logged = 'nothing on the clock and no hours set' }
+  // NO TIME ENTERED (Jon 2027-01-01): nothing typed in = the team checks it, whatever the clock says.
+  if (hoursFrom === 'none') { flags.push('no_time_entered'); why.no_time_entered = 'no hours set and no Labor line in Breezeway' + (ch != null ? ' (clock ' + ch + 'h, reference only)' : '') }
   const missing = proofMissing(t.evidence, t.description)
   if (missing.length) { flags.push('missing_proof'); why.missing_proof = 'missing: ' + missing.map(m => (m === 'unchecked' ? 'not checked yet' : m)).join(', ') }
   // CHECK THIS: a look, never a block.
   const checks: string[] = []
   if (amount > CHECK_OVER_USD) checks.push('over $' + CHECK_OVER_USD)
-  // Timer left running: the clock 4h+ over the hours set, or 4h+ with no hours set (then it would bill as it stands).
-  const runaway = mins > 0 && (set != null ? mins - set * 60 : mins) > TIMER_CAP_MIN
-  if (runaway) checks.push('clock ' + Math.round(mins / 60 * 10) / 10 + 'h — timer left running? set the hours')
   if (!t.hasOwner) checks.push('no owner')
   for (const f of t.legacyFlags || []) if (CHECK_LEGACY[f] && f !== 'no_owner') checks.push(CHECK_LEGACY[f])
   if (checks.length) { flags.push('check_this'); why.check_this = checks.join('; ') }
-  const bucket: RuleBucket = flags.includes('missing_proof') || flags.includes('time_not_logged') ? 'needs_team' : 'ready'
-  // A runaway clock with no hours set is never approved as it stands: the reviewer sets the hours first.
-  const needsHours = runaway && set == null
+  const bucket: RuleBucket = flags.includes('missing_proof') || flags.includes('no_time_entered') ? 'needs_team' : 'ready'
+  // The clock no longer bills, so a timer left running can't inflate a bill: nothing waits on hours beyond "No time entered".
+  const needsHours = false
   return { bucket, flags, why, proofMissing: missing, clockHours: ch, hours, hoursFrom, labor, amount, title, needsHours }
 }
 

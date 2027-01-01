@@ -803,7 +803,7 @@ export async function weekCompliance(): Promise<{
     try {
       const months = Array.from(new Set([winFrom.slice(0, 7), winTo.slice(0, 7)]))
       for (const m of months) {
-        const bm = await billingMonth(m)
+        const bm = await billingMonth(m, { carry: false })
         for (const t of (bm.tasks || [])) {
           const dte = str((t as any).scheduledDate || (t as any).finishedAt).slice(0, 10)
           if (!inWin(dte)) continue

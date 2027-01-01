@@ -12,7 +12,8 @@
 // which lines the GM has audited.
 import { NextRequest, NextResponse } from 'next/server'
 import { requireLevel } from '@/lib/access'
-import { RULE_RATE } from '@/lib/billing-rules'
+import { RULE_RATE, isLaborType } from '@/lib/billing-rules'
+import { stampIds } from '@/lib/billing-carry'
 import { billingMonth, billingRange, type BillingTask } from '@/lib/billing'
 import { getSetting, getSettingFresh, setSetting } from '@/lib/app-settings'
 import { stayLogoPng, STAY_LOGO_W, STAY_LOGO_H, STAY_LOGO_PNG_BASE64 } from '@/lib/brand-logo'
@@ -58,7 +59,7 @@ function linesOf(t: BillingTask): Line[] {
   const base = {
     owner: t.ownerName, unit: t.unit, building: t.building || '', date: t.scheduledDate || (t.finishedAt || '').slice(0, 10),
     task: t.rule ? t.rule.title : t.name, dept: t.department, assignee: t.assignees.map(a => a.name).filter(Boolean).join(', ') || t.finishedBy || '',
-    status: t.status, excluded: t.excluded, note: t.note || '',
+    status: t.status, excluded: t.excluded, note: (t.carriedFrom ? 'Not billed in ' + t.carriedFrom + (t.note ? '. ' : '') : '') + (t.note || ''),
   }
   const out: Line[] = []
   // THE SIMPLE RULES (2026-12-15): labor is hours × $40, shown as such; parts follow at cost.
@@ -66,6 +67,8 @@ function linesOf(t: BillingTask): Line[] {
     if (t.rule.labor > 0) out.push({ ...base, kind: 'labor', description: 'Labor ' + t.rule.hours + 'h × $' + RULE_RATE, hours: t.rule.hours.toFixed(2), rate: money(RULE_RATE), amount: t.rule.labor })
     for (const it of t.items) {
       if (String(it.bill_to || 'owner') === 'guest') continue
+      // A Breezeway Labor line is entered time: it is in the labor hours above, never a second charge.
+      if (it.kind === 'cost' && isLaborType(it.type)) continue
       out.push({ ...base, kind: it.type ? it.type.toLowerCase() : it.kind, description: it.description, hours: '', rate: '', amount: it.amount })
     }
     if (!out.length) out.push({ ...base, kind: 'labor', description: 'Not billed', hours: '', rate: '', amount: 0 })
@@ -736,7 +739,8 @@ export async function POST(req: NextRequest) {
     const { sendGmail } = await import('@/lib/gmail-send')
     const r = await sendGmail({ fromEmail: 'jon@stay-hospitality.com', to: ACCOUNTING_TO, cc: [], subject: label + ' billables: ' + rows.length + ' owner' + (rows.length === 1 ? '' : 's') + ', ' + fmt(total), html, attachments: files, source: 'billing-accounting', largeUpload: true })
     if (!r.ok) return NextResponse.json({ ok: false, error: 'Email not sent: ' + (r.error || 'unknown') }, { status: 502 })
-    const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, lines, notAudited: counts.notAudited }
+    // The ids on this send (billed lines), so a job that missed it can carry onto a later month (Jon 2027-01-01).
+    const stamp = { at: new Date().toISOString(), by: gate.access.email || '', owners: rows.length, total, lines, notAudited: counts.notAudited, ids: stampIds(approved) }
     await setSetting(BILLING_SENT_KEY, { ...(sent || {}), [month]: stamp }, gate.access.email || null)
     return NextResponse.json({ ok: true, month, ...stamp })
   } catch (e: any) {

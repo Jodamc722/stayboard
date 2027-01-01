@@ -34,7 +34,28 @@ import { Check, CheckSquare, ChevronLeft, ChevronRight, RefreshCw, AlertTriangle
 import { isTaskDone } from '@/lib/task-done'
 import { LeanHead, Pill, Tag, LeanTabs, LeanEmpty, IconBtn, Tip, type Tone } from '@/components/lean'
 import { AddTaskDialog, TaskExtrasPanel, type Extra } from '@/components/BillingTaskTools'
-import { canApprove, RULE_FLAG_LABEL, RULE_RATE, type RuleView, type RuleBucket } from '@/lib/billing-rules'
+import { canApprove, RULE_FLAG_LABEL, RULE_FLAG_LABEL_ES, RULE_RATE, type RuleView, type RuleBucket, type RuleFlag } from '@/lib/billing-rules'
+
+// SPANISH MODE (Jon 2027-01-01: "make sure that there's a Spanish mode on that link for them to review their billables by
+// market"). /billing?lang=es&market=Broward|Miami: the page's words in Spanish; the jobs' own text stays as written.
+let ES = false
+const ES_TEXT: Record<string, string> = {
+  'Everything': 'Todo', 'Ready to approve': 'Listo para aprobar', 'Needs team': 'Falta del equipo', 'Not billed': 'No se cobra',
+  'Ops review': 'Revisión de operaciones', 'To audit': 'Por auditar', 'Audited': 'Auditado', 'All': 'Todos',
+  'Approve': 'Aprobar', 'not billed': 'no se cobra', 'hours set': 'horas ingresadas', 'Breezeway labor line': 'línea de mano de obra en Breezeway',
+  'no time entered': 'sin tiempo ingresado', 'no one assigned': 'sin asignar', 'Previous month': 'Mes anterior', 'Next month': 'Mes siguiente',
+  'Reload': 'Actualizar', '+ Add task': '+ Agregar tarea', 'All markets': 'Todos los mercados', 'Market': 'Mercado',
+  'Not billed — nothing to approve': 'No se cobra: nada que aprobar', 'Needs team: ': 'Falta del equipo: ',
+  'Click to set the hours (15-minute steps). The amount follows.': 'Haga clic para poner las horas (en pasos de 15 minutos). El monto se calcula solo.',
+  'Send back to ops': 'Devolver a operaciones', 'Open the task in Breezeway': 'Abrir la tarea en Breezeway', 'Details, price and note': 'Detalles, precio y nota', 'Close details': 'Cerrar detalles',
+  'Proof complete and the rules pass: approve': 'Prueba completa y cumple las reglas: aprobar',
+  'Missing photos, notes or checklist, or no time entered: the team fills it in': 'Faltan fotos, notas, lista o tiempo ingresado: el equipo lo completa',
+  'Delivery, not maintenance, routine, 17 West or a vendor job: listed so nothing disappears': 'Entrega, no es mantenimiento, rutina, 17 West o trabajo de proveedor: se muestra para que nada se pierda',
+  'Every line': 'Todas las líneas', 'Billed hours': 'Horas cobradas',
+}
+const tr = (en: string) => (ES && ES_TEXT[en]) || en
+const flagLabel = (f: RuleFlag) => (ES ? RULE_FLAG_LABEL_ES[f] : RULE_FLAG_LABEL[f]) || RULE_FLAG_LABEL[f]
+const hoursFromWord = (h: RuleView['hoursFrom']) => tr(h === 'set' ? 'hours set' : h === 'labor_line' ? 'Breezeway labor line' : 'no time entered')
 
 type Flag = 'over_150' | 'no_price' | 'override_far' | 'no_detail' | 'duplicate' | 'long_hours' | 'no_owner' | 'ai_bill' | 'ai_pending' | 'not_done' | 'should_bill' | 'billed_routine' | 'exterior_clean' | 'changed_after_approval'
   | 'price_outlier' | 'repeat_unit' | 'no_time' | 'underpriced' | 'no_report' | 'thin_report'
@@ -224,9 +245,8 @@ function breakdown(t: Task): string[] {
 /** Why a line can't be approved yet, in a sentence. */
 function notReadyWhy(r: RuleView | null | undefined): string {
   if (!r) return ''
-  if (r.bucket === 'not_billed') return 'Not billed — nothing to approve'
-  if (r.needsHours) return 'Set the hours first — the clock looks left running'
-  return 'Needs team: ' + [r.why.missing_proof, r.why.time_not_logged].filter(Boolean).join('; ')
+  if (r.bucket === 'not_billed') return tr('Not billed — nothing to approve')
+  return tr('Needs team: ') + [r.why.missing_proof, r.why.no_time_entered].filter(Boolean).join('; ')
 }
 
 const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, onToggle, onState, onEdit, onText, extra, onExtra, onReload }: {
@@ -265,12 +285,13 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
             {(extra?.photos?.length || 0) > 0 ? <Tag tone="sky" title="Photos attached in Lighthouse">{extra!.photos.length} photo{extra!.photos.length === 1 ? '' : 's'}</Tag> : null}
             {looksSpanish(t) ? <Tag tone="sky" title="Written in Spanish — translate it from the row, or in bulk from the toolbar">ES</Tag> : null}
             <span className="text-[11.5px] text-muted truncate">
-              {t.doer || 'no one assigned'} · {short(t.scheduledDate || t.finishedAt)}
-              {t.actualMinutes ? ' · ' + (t.actualMinutes / 60).toFixed(1) + 'h' : ''}
+              {t.doer || tr('no one assigned')} · {short(t.scheduledDate || t.finishedAt)}
+              {/* The Breezeway clock, for reference only (Jon 2027-01-01): it never sets the bill. */}
+              {t.actualMinutes ? <span title={ES ? 'Reloj de Breezeway, solo de referencia: no se cobra por él' : 'Breezeway clock, reference only: it never sets the bill'}>{' · ' + (ES ? 'reloj ' : 'clock ') + (t.actualMinutes / 60).toFixed(1) + 'h'}</span> : ''}
             </span>
             {t.evidence && t.evidence.verdict === 'solid' && t.billedAmount > 0 ? <Tag tone="emerald" title={'Report checked: ' + t.evidence.why + (t.evidence.said.length ? ' — “' + t.evidence.said[0] + '”' : '')}>Report ✓</Tag> : null}
             {t.rule ? t.rule.flags.map(f => (
-              <Tag key={f} tone={f === 'missing_proof' || f === 'time_not_logged' ? 'rose' : f === 'check_this' ? 'amber' : 'sky'} title={RULE_FLAG_LABEL[f] + (t.rule!.why[f] ? ' — ' + t.rule!.why[f] : '')}>{RULE_FLAG_LABEL[f]}</Tag>
+              <Tag key={f} tone={f === 'missing_proof' || f === 'time_not_logged' || f === 'no_time_entered' ? 'rose' : f === 'check_this' || f === 'not_billed_last_month' ? 'amber' : 'sky'} title={flagLabel(f) + (t.rule!.why[f] ? ' — ' + t.rule!.why[f] : '')}>{flagLabel(f)}</Tag>
             )) : t.flags.filter(f => (FLAG_LEVEL[f] || 0) >= 2 || f === 'no_price').sort((a, b) => (FLAG_LEVEL[b] || 0) - (FLAG_LEVEL[a] || 0)).map(f => (
               <Tag key={f} tone={FLAG_TONE(f)}
                 title={t.flagWhy?.[f] ? FLAG_LABEL[f] + ' — ' + t.flagWhy[f] : f === 'ai_bill' && t.aiReason ? t.aiReason + (t.aiAmount != null ? ' — suggests ' + money(t.aiAmount) : '') : (f === 'should_bill' || f === 'no_price' || f === 'billed_routine') && t.billable ? FLAG_LABEL[f] + ' — ' + (CAT_LABEL[t.billable.category] || t.billable.category) + ': ' + t.billable.reasons.join(' · ') : FLAG_LABEL[f]}>{FLAG_SHORT[f]}{f === 'should_bill' && t.billable ? ' · ' + (CAT_LABEL[t.billable.category] || '') : ''}</Tag>
@@ -281,13 +302,13 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
         <div className="text-right">
           {/* The price is editable right here — click it, type, Enter or click away to save. Esc cancels. */}
           {t.rule && t.rule.bucket !== 'not_billed' && editing ? (
-            <input autoFocus value={amt} onChange={e => setAmt(e.target.value)} inputMode="decimal" placeholder={t.rule.hours + 'h'} aria-label="Billed hours"
+            <input autoFocus value={amt} onChange={e => setAmt(e.target.value)} inputMode="decimal" placeholder={t.rule.hours + 'h'} aria-label={tr('Billed hours')}
               onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setAmt(''); setEditing(false) } }}
               onBlur={() => { setEditing(false); const v = amt.trim() === '' ? null : Number(amt.replace(/[h\s,]/gi, '')); if (v === null || (Number.isFinite(v) && v >= 0 && v <= 24)) onEdit(t.id, { billed_hours: v }) ; setAmt('') }}
               className="h-8 w-24 rounded-lg border border-brand-400 ring-2 ring-brand-100 bg-white px-2 text-right text-[15px] font-bold tabular-nums text-ink outline-none" />
           ) : t.rule ? (
             <button onClick={() => { if (t.rule!.bucket !== 'not_billed' && (!done || isGm)) setEditing(true) }} disabled={t.rule.bucket === 'not_billed' || (done && !isGm)}
-              title={t.rule.bucket === 'not_billed' ? 'Not billed' : t.rule.hours + 'h × $' + RULE_RATE + (t.rule.amount > t.rule.labor ? ' + parts $' + (t.rule.amount - t.rule.labor).toFixed(2) : '') + '\nClick to set the hours (15-minute steps). The amount follows.'}
+              title={t.rule.bucket === 'not_billed' ? tr('Not billed') : t.rule.hours + 'h × $' + RULE_RATE + (t.rule.amount > t.rule.labor ? ' + parts $' + (t.rule.amount - t.rule.labor).toFixed(2) : '') + '\n' + tr('Click to set the hours (15-minute steps). The amount follows.')}
               className={'block ml-auto text-[15px] font-bold tabular-nums leading-tight rounded px-1 -mx-1 hover:bg-brand-50 ' + (t.billedAmount === 0 ? 'text-muted' : 'text-ink')}>
               {money(t.billedAmount)}
             </button>
@@ -307,7 +328,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
               or "set by hand". The breakdown (labor $10 · parts $60) is on the hover and in the details
               (Jon, 2026-10-05: "full amount on the title, the breakdown or type when you expand"). */}
           {t.rule ? (
-            <span className="block text-[10.5px] text-muted ml-auto whitespace-nowrap">{t.rule.bucket === 'not_billed' ? 'not billed' : t.rule.hours + 'h × $' + RULE_RATE + ' · ' + (t.rule.hoursFrom === 'set' ? 'hours set' : t.rule.hoursFrom === 'clock' ? 'from the clock' : 'no time')}</span>
+            <span className="block text-[10.5px] text-muted ml-auto whitespace-nowrap">{t.rule.bucket === 'not_billed' ? tr('not billed') : t.rule.hours + 'h × $' + RULE_RATE + ' · ' + hoursFromWord(t.rule.hoursFrom)}</span>
           ) : t.overrideAmount != null ? (
             <span className="block text-[10.5px] text-muted ml-auto">set by hand</span>
           ) : t.suggested || t.usual ? (
@@ -328,7 +349,7 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
             <>
               <span className="text-[11px] text-muted mr-1">ops {who(t.opsBy)}</span>
               {isGm ? <button disabled={busy || !canApprove(t.rule)} title={canApprove(t.rule) ? undefined : notReadyWhy(t.rule)} onClick={() => onState(t.id, 'gm_approved')} className={btn + ' bg-ink text-white hover:bg-ink/90 disabled:opacity-40'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Audited</button> : null}
-              <Tip label="Send back to ops"><button disabled={busy} onClick={() => onState(t.id, 'open')} aria-label="Send back to ops" className={btn + ' text-muted hover:text-rose-700'}><Undo2 size={12} /></button></Tip>
+              <Tip label={tr('Send back to ops')}><button disabled={busy} onClick={() => onState(t.id, 'open')} aria-label={tr('Send back to ops')} className={btn + ' text-muted hover:text-rose-700'}><Undo2 size={12} /></button></Tip>
             </>
           ) : (
             <>
@@ -337,11 +358,11 @@ const Row = memo(function Row({ t, stage, isGm, busy, open, checked, onCheck, on
               ) : t.aiVerdict === 'bill' && t.aiAmount != null && t.overrideAmount == null && !t.excluded ? (
                 <button disabled={busy} onClick={() => { setAmt(String(t.aiAmount)); onEdit(t.id, { override_amount: t.aiAmount }) }} title="Take the AI's suggested price" className={btn + ' border border-brand-200 text-brand-700 hover:bg-brand-50'}>Use {money(t.aiAmount)}</button>
               ) : null}
-              <button disabled={busy || !canApprove(t.rule)} title={canApprove(t.rule) ? undefined : notReadyWhy(t.rule)} onClick={() => onState(t.id, 'ops_approved')} className={btn + ' bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} Approve</button>
+              <button disabled={busy || !canApprove(t.rule)} title={canApprove(t.rule) ? undefined : notReadyWhy(t.rule)} onClick={() => onState(t.id, 'ops_approved')} className={btn + ' bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-40'}>{busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />} {tr('Approve')}</button>
             </>
           )}
-          {local ? null : <Tip label="Open the task in Breezeway"><a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" aria-label="Open the task in Breezeway" className="p-1 text-muted hover:text-ink"><ExternalLink size={13} /></a></Tip>}
-          <Tip label={open ? 'Close details' : 'Details, price and note'}><button onClick={() => onToggle(t.id)} className="p-1 text-muted hover:text-ink" aria-label="Details"><ChevronDown size={14} className={'transition ' + (open ? 'rotate-180' : '')} /></button></Tip>
+          {local ? null : <Tip label={tr('Open the task in Breezeway')}><a href={'https://app.breezeway.io/task/' + encodeURIComponent(t.id)} target="_blank" rel="noreferrer" aria-label="Open the task in Breezeway" className="p-1 text-muted hover:text-ink"><ExternalLink size={13} /></a></Tip>}
+          <Tip label={tr(open ? 'Close details' : 'Details, price and note')}><button onClick={() => onToggle(t.id)} className="p-1 text-muted hover:text-ink" aria-label="Details"><ChevronDown size={14} className={'transition ' + (open ? 'rotate-180' : '')} /></button></Tip>
         </div>
       </div>
 
@@ -693,7 +714,11 @@ function ApprovedByOwner({ owners, open, setOpen, winQS, isGm, onEdit, picks, ch
 }
 
 // ── THE DESK ──────────────────────────────────────────────────────────────────────────────────
-export function BillingReview() {
+export function BillingReview({ lang = '', market: market0 = '' }: { lang?: string; market?: string } = {}) {
+  ES = lang === 'es'
+  // ?market=Broward|Miami (Jon 2027-01-01): one link per team.
+  const [marketF, setMarketF] = useState<'' | 'Broward' | 'Miami'>(market0 === 'Broward' || market0 === 'Miami' ? market0 : '')
+  const marketRef = useRef(marketF); marketRef.current = marketF
   const [month, setMonth] = useState(todayMonth())
   const [data, setData] = useState<Payload | null>(null)
   const dataRef = useRef<Payload | null>(null)
@@ -777,7 +802,7 @@ export function BillingReview() {
     const my = ++seq.current
     setLoading(true); setErr('')
     try {
-      const r = await fetch('/api/billing/review?' + (rg ? 'from=' + rg.from + '&to=' + rg.to : 'month=' + m), { cache: 'no-store' })
+      const r = await fetch('/api/billing/review?' + (rg ? 'from=' + rg.from + '&to=' + rg.to : 'month=' + m) + (marketRef.current ? '&market=' + marketRef.current : ''), { cache: 'no-store' })
       const j = await r.json()
       if (my !== seq.current) return                      // a newer request has superseded this one
       if (!r.ok || !j.ok) throw new Error(j?.error || 'Could not load the month.')
@@ -801,7 +826,7 @@ export function BillingReview() {
     if (my === seq.current) setLoading(false)
   }, [])
   loadRef.current = load
-  useEffect(() => { load(month, range) }, [month, range, load])
+  useEffect(() => { load(month, range) }, [month, range, load, marketF])
   // Keep the URL in step with the window and the filters.
   useEffect(() => {
     if (!urlRead.current) return
@@ -811,8 +836,9 @@ export function BillingReview() {
     set('billable', billOnly ? '1' : null); set('dept', depts.length ? depts.join(',') : null)
     set('building', building || null); set('person', person || null); set('min', minAmt || null); set('bill', bFilter || null)
     set('max', maxAmt || null); set('owner', ownerF || null); set('task', taskF || null); set('scope', scope === 'all' ? 'all' : null)
+    set('market', marketF || null); set('lang', ES ? 'es' : null)
     window.history.replaceState(null, '', url.toString())
-  }, [month, range, billOnly, depts, building, person, minAmt, bFilter, maxAmt, ownerF, taskF, scope])
+  }, [month, range, billOnly, depts, building, person, minAmt, bFilter, maxAmt, ownerF, taskF, scope, marketF])
 
   const tasks = data?.tasks || []
   const byId = useMemo(() => { const m = new Map<string, Task>(); for (const t of tasks) m.set(t.id, t); return m }, [tasks])
@@ -1189,17 +1215,21 @@ export function BillingReview() {
             <input type="date" value={range.to} min={range.from} onChange={e => e.target.value && setRange({ from: range.from, to: e.target.value })} className={sel} />
           </span>
         ) : (<>
-          <IconBtn title="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft size={15} /></IconBtn>
+          <IconBtn title={tr('Previous month')} onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft size={15} /></IconBtn>
           <span className="text-[13.5px] font-bold text-ink tracking-tight min-w-[120px] text-center">{monthLabel(month)}</span>
-          <IconBtn title="Next month" onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={15} /></IconBtn>
+          <IconBtn title={tr('Next month')} onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight size={15} /></IconBtn>
         </>)}
         <select value={range ? 'custom' : 'Month'} onChange={e => { const v = e.target.value; if (v === 'custom') setRange(range || { from: month + '-01', to: monthRangeEnd(month) }); else { const p = presets.find(x => x.label === v); setRange(p ? p.get() : null) } }} className={sel} title="Date window">
           {presets.map(p => <option key={p.label} value={p.label}>{p.label === 'Month' ? 'By month' : p.label}</option>)}
           <option value="custom">Custom dates…</option>
         </select>
-        <button onClick={() => setAddOpen(true)} title="Add a task — date, assignee, photos and a value; it goes to Breezeway when Breezeway will take it" className="h-8 px-2.5 rounded-lg bg-ink text-white text-[12px] font-semibold inline-flex items-center gap-1">+ Add task</button>
+        <button onClick={() => setAddOpen(true)} title="Add a task — date, assignee, photos and a value; it goes to Breezeway when Breezeway will take it" className="h-8 px-2.5 rounded-lg bg-ink text-white text-[12px] font-semibold inline-flex items-center gap-1">{tr('+ Add task')}</button>
+        <select value={marketF} onChange={e => setMarketF(e.target.value as '' | 'Broward' | 'Miami')} className={sel} title={tr('Market')} aria-label={tr('Market')}>
+          <option value="">{tr('All markets')}</option><option value="Broward">Broward</option><option value="Miami">Miami</option>
+        </select>
+        <a href={'?lang=' + (ES ? 'en' : 'es') + (marketF ? '&market=' + marketF : '')} className="text-[12px] font-semibold text-muted hover:text-ink px-1" title={ES ? 'Show this page in English' : 'Ver esta página en español'}>{ES ? 'English' : 'Español'}</a>
         {addOpen ? <AddTaskDialog month={month} onClose={() => setAddOpen(false)} onCreated={() => load(month, range)} /> : null}
-        <IconBtn title="Reload" onClick={() => load(month, range)} disabled={loading}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /></IconBtn>
+        <IconBtn title={tr('Reload')} onClick={() => load(month, range)} disabled={loading}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /></IconBtn>
         <IconBtn title="Download owner statements (ZIP): every finished billable job, audited or not" href={'/api/billing/export?' + winQS + '&format=zip&reviewed=1'}><Download size={14} /></IconBtn>
         <IconBtn title="Download owner statements as PDFs (ZIP): every finished billable job, audited or not" href={'/api/billing/export?' + winQS + '&format=zip&pdf=1&reviewed=1'}><FileText size={14} /></IconBtn>
         <button onClick={() => { setStudyOpen(v => !v); if (!study) fetch('/api/billing/pricebook', { cache: 'no-store' }).then(r => r.json()).then(setStudy).catch(() => setStudy({ ok: false })) }} title="What each type of job bills, per hour and per job, and the rate we recommend" className={'h-8 px-2.5 rounded-lg border text-[12px] font-semibold ' + (studyOpen ? 'bg-ink text-white border-ink' : 'bg-white border-line text-ink hover:bg-app')}>Rate study</button>
@@ -1213,21 +1243,21 @@ export function BillingReview() {
       </div>
       {buckets ? (
         <div className="flex items-center gap-1.5 flex-wrap mb-2" role="group" aria-label="Billing lists">
-          {([['', 'Everything', null], ['ready', 'Ready to approve', buckets.ready], ['needs_team', 'Needs team', buckets.needs_team], ['not_billed', 'Not billed', buckets.not_billed]] as const).map(([k, l, n]) => (
+          {([['', 'Everything', null], ['ready', 'Ready to approve', buckets.ready], ['needs_team', 'Needs team', buckets.needs_team], ['not_billed', 'Not billed', buckets.not_billed]] as const).map(([k, l0, n]) => { const l = tr(l0); return (
             <button key={k || 'all'} onClick={() => setBucketF(k as '' | RuleBucket)}
-              title={k === 'ready' ? 'Proof complete and the rules pass: approve' : k === 'needs_team' ? 'Missing photos, notes or checklist, or the hours are not on the clock: the team fills it in' : k === 'not_billed' ? 'Delivery, not maintenance, routine: listed so nothing disappears' : 'Every line'}
+              title={tr(k === 'ready' ? 'Proof complete and the rules pass: approve' : k === 'needs_team' ? 'Missing photos, notes or checklist, or no time entered: the team fills it in' : k === 'not_billed' ? 'Delivery, not maintenance, routine, 17 West or a vendor job: listed so nothing disappears' : 'Every line')}
               className={'h-8 px-3 rounded-lg border text-[12.5px] font-semibold ' + (bucketF === k ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line hover:border-ink/40')}>
               {l}{n != null ? ' · ' + n : ''}
             </button>
-          ))}
+          ) })}
         </div>
       ) : null}
       <LeanTabs
         tabs={[
-          { key: 'ops' as Stage, label: 'Ops review', n: kpi.open.n },
-          { key: 'gm' as Stage, label: 'To audit', n: kpi.gm.n },
-          { key: 'done' as Stage, label: 'Audited', n: kpi.done.n },
-          { key: 'all' as Stage, label: 'All', n: tasks.length },
+          { key: 'ops' as Stage, label: tr('Ops review'), n: kpi.open.n },
+          { key: 'gm' as Stage, label: tr('To audit'), n: kpi.gm.n },
+          { key: 'done' as Stage, label: tr('Audited'), n: kpi.done.n },
+          { key: 'all' as Stage, label: tr('All'), n: tasks.length },
         ]}
         value={st} onChange={k => { setStage(k); resnapshot() }}
         right={<>

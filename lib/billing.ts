@@ -19,7 +19,9 @@ import { getEmployeeNames, nameMatchesRoster } from './homebase'
 import { getSetting, setSetting, getOpsPresets } from './app-settings'
 import { classify, loadModel, type Billable } from './billable-model'
 import { isExteriorCleanName, isDeepOrPressureWash } from './billing-engineer-rules'
-import { judgeTask, cleanTitle, readRulesSetting, underRules, neverBillHit, RULES_KEY, RULE_FLAG_LABEL, type RuleView } from './billing-rules'
+import { judgeTask, cleanTitle, readRulesSetting, underRules, neverBillHit, isLaborType, RULES_KEY, RULE_FLAG_LABEL, type RuleView } from './billing-rules'
+import { marketKnown } from './segments'
+import { BILLING_SENT_KEY, carryTargets, sentIdsOf, billingMarketOf } from './billing-carry'
 
 // key identifies a line item across pulls ('cost:<breezewayId>' / 'supply:<id>' / 'extra:<idx>').
 // originalAmount is set when OUR override replaced the Breezeway amount (the override wins in
@@ -80,6 +82,10 @@ export type BillingTask = {
   title: string
   /** The simple rules (Jon, 2026-12-15) when they apply to this task (switch on, dated on/after `from`); null otherwise. */
   rule: RuleView | null
+  /** Broward or Miami (North folds into Broward, the team that reviews it); null when the unit's market is unknown. */
+  market: 'Broward' | 'Miami' | null
+  /** 'YYYY-MM' when this job missed that (sent) month's billables and is carried onto this month (Jon 2027-01-01). */
+  carriedFrom: string | null
   /** The billable model's read (lib/billable-model): should this bill the owner, and why. */
   billable: Billable
   /** What it should bill at the house rate (hours rounded up to 15 min, half-hour minimum) plus owner items. */
@@ -287,16 +293,16 @@ export async function ownerMap(): Promise<OwnerMap> {
   return { byListing }
 }
 
-export async function listingNames(ids: string[]): Promise<Record<string, { unit: string; building: string | null }>> {
+export async function listingNames(ids: string[]): Promise<Record<string, { unit: string; building: string | null; city?: string | null }>> {
   const db = supabaseAdmin()
-  const out: Record<string, { unit: string; building: string | null }> = {}
+  const out: Record<string, { unit: string; building: string | null; city?: string | null }> = {}
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200)
     if (!chunk.length) break
     try {
-      const { data } = await db.from('guesty_listings').select('id, nickname, title, building').in('id', chunk)
+      const { data } = await db.from('guesty_listings').select('id, nickname, title, building, address_city').in('id', chunk)
       for (const l of (data || []) as any[]) {
-        out[String(l.id)] = { unit: String(l.nickname || l.title || l.id), building: l.building ? String(l.building) : null }
+        out[String(l.id)] = { unit: String(l.nickname || l.title || l.id), building: l.building ? String(l.building) : null, city: l.address_city ? String(l.address_city) : null }
       }
     } catch { /* names fall back to the raw id */ }
   }
@@ -454,9 +460,35 @@ function skippedBuildingRe(skip: string[]): RegExp | null {
 }
 
 /** Assemble the month's billing view: mirror ⋈ details ⋈ adjustments ⋈ owners ⋈ listing names. */
-export async function billingMonth(month: string): Promise<{ tasks: BillingTask[]; owners: OwnerGroup[]; missingDetail: number }> {
+export async function billingMonth(month: string, opts: { carry?: boolean } = {}): Promise<{ tasks: BillingTask[]; owners: OwnerGroup[]; missingDetail: number }> {
   const { from, to } = monthRange(month)
-  return billingRange(from, to)
+  const base = await billingRange(from, to)
+  if (opts.carry === false) return base
+  // CARRY-OVER (Jon, 2027-01-01: "anything that wasn't billed previously, meaning wasn't on the billables … needs to be
+  // moved to this month. With the old dates, and they should be indicated that these were not billed last"). A sent
+  // month whose send recorded its line ids: each finished job in it that bills under today's rules and was NOT on
+  // that send shows here, on the first unsent month after it, with its own date and the "Not billed last month" flag.
+  // A sent month is never edited. A job already on any send never carries again. A person's $0 final yes stays $0.
+  let sent: Record<string, any> = {}
+  try { sent = (await getSetting<Record<string, any>>(BILLING_SENT_KEY, {})) || {} } catch { return base }
+  const fromMonths = carryTargets(sent, month)
+  if (!fromMonths.length) return base
+  const onSend = sentIdsOf(sent)
+  const have = new Set(base.tasks.map(t => t.id))
+  const extra: BillingTask[] = []
+  for (const fm of fromMonths) {
+    const r = monthRange(fm)
+    const src = await billingRange(r.from, r.to, { forceRules: true, carriedFrom: fm })
+    for (const t of src.tasks) {
+      if (have.has(t.id) || onSend.has(t.id)) continue
+      if (!isTaskDone(t.status, t.finishedAt) || t.excluded || !t.rule || t.rule.bucket === 'not_billed') continue
+      if (t.reviewState === 'gm_approved' && t.gmBy && t.gmBy !== 'auto' && t.gmAmount === 0) continue
+      have.add(t.id); extra.push(t)
+    }
+  }
+  if (!extra.length) return base
+  const tasks = [...base.tasks, ...extra]
+  return { tasks, owners: ownerGroupsOf(tasks), missingDetail: tasks.filter(t => !t.hasDetail).length }
 }
 
 /** Assemble the billing view for ANY date window. billingMonth is this with a month's endpoints. */
@@ -475,7 +507,7 @@ async function cachedEmployeeNames(): Promise<string[]> {
   return names
 }
 
-export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks: BillingTask[]; owners: OwnerGroup[]; missingDetail: number }> {
+export async function billingRange(rFrom: string, rTo: string, opts: { forceRules?: boolean; carriedFrom?: string } = {}): Promise<{ tasks: BillingTask[]; owners: OwnerGroup[]; missingDetail: number }> {
   const db = supabaseAdmin()
   const [raw, owners] = await Promise.all([rangeTasks(rFrom, rTo), ownerMap()])
   // Homebase roster - a task's doer that matches an employee is in-house labor,
@@ -631,6 +663,8 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
       flags: [],
       title: cleanTitle(t.name),
       rule: null,
+      market: billingMarketOf(lid && names[lid] ? marketKnown(names[lid].building, names[lid].city, names[lid].unit) : prop && prop.name ? marketKnown(null, null, prop.name) : null),
+      carriedFrom: opts.carriedFrom || null,
       billable: null as any,
       suggested: null, evidence: null, flagWhy: {}, kind: '', usual: null,
     }
@@ -792,10 +826,15 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
     // THE SIMPLE RULES (Jon, 2026-12-15): $40/h on completed time, no delivery, maintenance only, proof
     // before approval. From the switch's date on, the rule's amount IS the bill (a hand-typed amount no
     // longer counts; hours do). November and anything before `from` stay exactly as they were.
-    if (underRules(rulesSetting, t.scheduledDate)) {
+    if (opts.forceRules || underRules(rulesSetting, t.scheduledDate)) {
+      // Breezeway Labor cost lines are the tech's entered time (Jon 2027-01-01): they set the hours and are NOT added
+      // again as owner items, so a job with both is never charged twice.
+      const laborEntered = t.items.reduce((s2, x) => s2 + (String(x.bill_to || 'owner') !== 'guest' && x.kind === 'cost' && isLaborType(x.type) ? x.amount : 0), 0)
       t.rule = judgeTask({
         name: t.name, description: t.description, department: t.department, actualMinutes: t.actualMinutes, billedHours: t.billedHours,
-        itemsOwner: ownerItems(t), excluded: t.excluded, routine: !!t.routine || isDepartureCleanName(t.name),
+        laborEntered, carriedFrom: t.carriedFrom,
+        vendor: t.crew === 'vendor' ? (t.finishedBy || (t.assignees[0] && t.assignees[0].name) || 'a vendor') : null,
+        itemsOwner: ownerItems(t) - laborEntered, excluded: t.excluded, routine: !!t.routine || isDepartureCleanName(t.name),
         evidence: t.evidence ? { photos: Number(t.evidence.photos) || 0, words: Number(t.evidence.words) || 0, answered: Number(t.evidence.answered) || 0, items: Number(t.evidence.items) || 0 } : null,
         legacyFlags: f, hasOwner: !!t.ownerId,
         neverBilled: neverBillHit([t.unit, t.building], rulesSetting.neverBill),
@@ -818,6 +857,12 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
     else if (t.rule && f.includes('changed_after_approval')) t.rule.why.check_this = (t.rule.why.check_this ? t.rule.why.check_this + '; ' : '') + (why.changed_after_approval || 'changed after final approval')
   }
 
+  const missingDetail = tasks.filter(t => !t.hasDetail).length
+  return { tasks, owners: ownerGroupsOf(tasks), missingDetail }
+}
+
+/** One group per owner: counts and totals. */
+export function ownerGroupsOf(tasks: BillingTask[]): OwnerGroup[] {
   const groups: Record<string, OwnerGroup> = {}
   const unitsSeen: Record<string, Record<string, boolean>> = {}
   for (const t of tasks) {
@@ -840,7 +885,5 @@ export async function billingRange(rFrom: string, rTo: string): Promise<{ tasks:
     const lid = t.listingId || '—'
     if (!unitsSeen[k][lid]) { unitsSeen[k][lid] = true; g.units += 1 }
   }
-  const ownerGroups = Object.keys(groups).map(k => groups[k]).sort((x, y) => y.billed - x.billed)
-  const missingDetail = tasks.filter(t => !t.hasDetail).length
-  return { tasks, owners: ownerGroups, missingDetail }
+  return Object.keys(groups).map(k => groups[k]).sort((x, y) => y.billed - x.billed)
 }

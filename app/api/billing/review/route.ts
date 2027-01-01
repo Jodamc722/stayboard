@@ -19,7 +19,8 @@ import { pendingRoutine } from '@/lib/billing-ai'
 import { loadModel, modelStale } from '@/lib/billable-model'
 import { requireLevel } from '@/lib/access'
 import { atLeast } from '@/lib/features'
-import { billingRange, monthRange, type BillingTask, type ReviewState } from '@/lib/billing'
+import { billingRange, billingMonth, ownerGroupsOf, monthRange, type BillingTask, type ReviewState } from '@/lib/billing'
+import { readMarketParam } from '@/lib/billing-carry'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
 export const dynamic = 'force-dynamic'
@@ -44,7 +45,7 @@ function slim(t: BillingTask) {
     routine: t.routine, aiVerdict: t.aiVerdict, aiReason: t.aiReason, aiAmount: t.aiAmount,
     billable: t.billable,
     suggested: t.suggested, evidence: t.evidence, flagWhy: t.flagWhy, kind: t.kind, usual: t.usual,
-    title: t.title, rule: t.rule,
+    title: t.title, rule: t.rule, market: t.market, carriedFrom: t.carriedFrom,
   }
 }
 
@@ -58,7 +59,11 @@ export async function GET(req: NextRequest) {
   const monthKey = /^\d{4}-\d{2}$/.test(month) ? month : todayMonth()
   const win = custom ? { from: qFrom, to: qTo } : monthRange(monthKey)
   try {
-    const data = await billingRange(win.from, win.to)
+    // A month carries in the jobs that missed an earlier sent month (lib/billing billingMonth); a custom range does not.
+    const all = custom ? await billingRange(win.from, win.to) : await billingMonth(monthKey)
+    // ?market=Broward|Miami (Jon 2027-01-01: each team reviews its own market). A job whose market is unknown shows in both.
+    const market = readMarketParam(sp.get('market'))
+    const data = market ? (() => { const tasks = all.tasks.filter(t => !t.market || t.market === market); return { ...all, tasks, owners: ownerGroupsOf(tasks) } })() : all
     // Owners in a FIXED order — by name — so reviewing never moves a group under the cursor.
     const owners = data.owners.slice().sort((a, b) => {
       if (!a.ownerId && b.ownerId) return 1
@@ -66,7 +71,7 @@ export async function GET(req: NextRequest) {
       return a.ownerName.localeCompare(b.ownerName)
     })
     return NextResponse.json({
-      ok: true, month: monthKey, from: win.from, to: win.to,
+      ok: true, month: monthKey, from: win.from, to: win.to, market,
       // canEdit so the desk does not offer buttons the API will refuse: the GET is 'view', but
       // approving, pushing a title to Breezeway and the ES->EN pass all need 'edit'.
       me: { email: gate.access.email || '', isGm: gate.access.role === 'admin', canEdit: atLeast(gate.access.levels['billing'], 'edit') },
