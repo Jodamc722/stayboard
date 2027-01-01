@@ -21,6 +21,7 @@
 //   guesty_block_nights → Guesty calendar PUT status unavailable over from..to (block only; refused if any night is booked)
 //   guesty_listing_set → Guesty PUT /listings/{id} with isListed / bedrooms / bathrooms / accommodates / address, calendarBlocked (default BLOCKED via /availability-settings), onboarding-tagged only;
 //                        or active:false alone (archive a new, unlisted, channel-less, never-booked, unlinked listing) (dry: reads it, writes nothing)
+//   staff_invite → a NEW team login (Users page invite): member + staff role, never admin; refused if the email has a row
 //   owner_invite → the onboarding page's Invite send (emailMagicLink 'invite') to one owner account; expectEmail pinned, once an hour (dry: who it would go to)
 //   onboard_link_listing → owner-onboard-server saveRecord with the listing id on one unit (dry: shows the change)
 //   guesty_listing_update → Guesty PUT /listings/{id} (title, description sections, accommodates, terms.minNights) + PUT /properties-api/amenities/{id}; read back after (dry: before/after diff, writes nothing)
@@ -823,6 +824,31 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     await logAdmin({ email: String(row.approved_by || ''), area: 'guesty', action: 'agent-op-listing-set', target: a.listingId, detail: { patch: a.patch.active === false ? glArchiveBody() : a.patch, ...(a.patch.calendarBlocked ? { endpoint: 'availability-settings' } : {}), via: by } }).catch(() => {})
     const still = now?._id ? glPatchMismatch(a.patch, now) : todo
     return { status: still.length || rulesMoved || pricesMoved ? 'unknown' : 'done', result: { nickname: l.nickname, changed: todo.filter(k => !still.includes(k)), ...(still.length ? { notTaken: still } : {}), ...(rulesMoved ? { warning: 'other calendar rules changed after the default was set; check them in Guesty', rulesBefore, rulesAfter: glRulesPrint(now) } : {}), ...(pricesMoved ? { priceWarning: 'other price fields changed (or could not be read back) after the price write; check them in Guesty', pricesBefore, pricesAfter: now?._id ? glPricesPrint(now) : null } : {}), isListed: now?.isListed ?? null, active: now?.active ?? null, bedrooms: now?.bedrooms ?? null, bathrooms: now?.bathrooms ?? null, calendarDefault: now?.calendarRules?.defaultAvailability ?? null, basePrice: now?.prices?.basePrice ?? null, cleaningFee: now?.prices?.cleaningFee ?? null } }
+  }
+  if (a.op === 'staff_invite') {
+    if (!isSuperadmin(String(row.approved_by || ''))) return { status: 'refused', result: { error: 'a staff login needs the owner\'s own approval' } }
+    const { isRoot } = await import('@/lib/access')
+    if (isRoot(a.email)) return { status: 'refused', result: { error: 'this account is protected' } }
+    const { data: role } = await db.from('app_roles').select('key').eq('key', a.accessRole).maybeSingle()
+    if (!role) return { status: 'refused', result: { error: 'no such role: ' + a.accessRole } }
+    const { data: ex } = await db.from('app_users').select('role, status, access_role').eq('email', a.email).maybeSingle()
+    if (ex) return { status: 'refused', result: { error: 'this email already has a Lighthouse row (' + String((ex as any).status || '') + '); change it on the Users page' } }
+    if (row.dry) return { status: 'done', result: { dry: true, email: a.email, role: 'member', accessRole: a.accessRole, newRow: true } }
+    const sb = db
+    const { error: upErr } = await sb.from('app_users').insert([{ email: a.email, role: 'member', status: 'active', access_role: a.accessRole, businesses: ['vr'], invited_by: String(row.approved_by || ''), last_invited_at: new Date().toISOString() }])
+    if (upErr) return { status: 'failed', result: { error: 'could not save the user row: ' + String(upErr.message || '').slice(0, 160) } }
+    const { siteOrigin } = await import('@/lib/site-origin')
+    const origin = siteOrigin(null).replace(/\/$/, '') || 'https://lighthouse-stay.vercel.app'
+    let invite: { sent: boolean; note?: string } = { sent: false }
+    try {
+      const { error: invErr } = await (sb as any).auth.admin.inviteUserByEmail(a.email, { redirectTo: origin + '/auth/callback' })
+      invite = invErr ? { sent: false, note: String(invErr.message || '').slice(0, 160) } : { sent: true }
+    } catch (e: any) { invite = { sent: false, note: String(e?.message || e).slice(0, 160) } }
+    await logAdmin({ email: String(row.approved_by || ''), area: 'users', action: 'invite', target: a.email, detail: { role: 'member', access_role: a.accessRole, withPassword: false, via: by } }).catch(() => {})
+    const { data: rb } = await db.from('app_users').select('role, status, access_role').eq('email', a.email).maybeSingle()
+    const got: any = rb || {}
+    const ok = got.role === 'member' && got.status === 'active' && got.access_role === a.accessRole
+    return { status: ok && invite.sent ? 'done' : 'unknown', result: { email: a.email, accessRole: got.access_role ?? null, role: got.role ?? null, invite, readBack: ok ? 'matches' : 'differs' } }
   }
   if (a.op === 'owner_invite') {
     const { readRecord, saveRecord } = await import('@/lib/owner-onboard-server')

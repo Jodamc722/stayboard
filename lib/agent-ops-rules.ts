@@ -3,7 +3,7 @@
 // Jon 2026-12-11: "Why can't you just do it? Stop making me do stuff." Approved one-off actions go in a queue
 // instead of a list of clicks for Jon. Table: agent_ops (migration 208), written by Eve with the service role.
 
-export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite', 'billing_adjust', 'billing_translate'] as const
+export const OPS = ['review_reply', 'agreement_import', 'garden_port', 'garden_reconcile', 'slack_join', 'garden_status', 'garden_member', 'guidebook_retag', 'bz_task', 'guesty_listing_create', 'guesty_listing_set', 'onboard_link_listing', 'guesty_listing_update', 'guesty_listing_photos_reorder', 'training_sync', 'guesty_block_nights', 'bz_task_close', 'onboard_record_create', 'slack_post', 'guesty_reservation_create', 'slack_update', 'slack_delete', 'guesty_price_adjust', 'training_seed', 'bz_task_delete', 'bz_task_comment', 'guesty_rooms_set', 'photo_import_push', 'owner_invite', 'billing_adjust', 'billing_translate', 'staff_invite'] as const
 export type AgentOp = typeof OPS[number]
 export const MAX_PER_RUN = 10          // rows taken per cron run
 export const MAX_LIVE_PER_RUN = 10     // live (non-dry) rows per run
@@ -46,6 +46,7 @@ export type CleanArgs =
   | { op: 'onboard_record_create' } & OcArgs
   | { op: 'billing_adjust'; taskId: string; billedHours?: number | null; excluded?: boolean; note?: string | null }
   | { op: 'billing_translate'; month: string; ids: string[] | null }
+  | { op: 'staff_invite'; email: string; accessRole: string }
 
 function httpsUrl(u: unknown): URL | null { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && !x.username && !x.password && !x.port ? x : null } catch { return null } }
 /** An Aryeo CDN original (https://cdn.aryeo.com/listings/<slug>/<uuid>.jpeg): the full-size file a "large-" or
@@ -612,6 +613,9 @@ const SLACK_TS = /^\d{9,11}\.\d{6}$/
 const s = (x: any) => (typeof x === 'string' ? x.trim() : '')
 
 /** The arguments a row may carry, checked and trimmed. Anything else is refused, never guessed. */
+/** Staff roles staff_invite may give (app_roles keys). Never admin, manager or the money/data roles. */
+export const SI_ROLES: readonly string[] = ['maintenance', 'ops', 'cs']
+
 export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | { ok: false; error: string } {
   const o = a && typeof a === 'object' && !Array.isArray(a) ? a : {}
   switch (op) {
@@ -858,6 +862,15 @@ export function cleanArgs(op: string, a: any): { ok: true; args: CleanArgs } | {
       // a review state. A final-approved line is refused (send it back on the desk first).
       const r = cleanBillingAdjust(o)
       return r.ok ? { ok: true, args: { op, ...r.args } } : r
+    }
+    case 'staff_invite': {
+      // A NEW TEAM LOGIN (Jon 1-1, card "Yes, maintenance role"): the Users page's invite for one NEW teammate, always a
+      // plain member with a staff role from SI_ROLES, never admin. Refused if the email already has a row (re-invites and
+      // role changes stay on the Users page). Never standing: each row needs Jon's own approval.
+      const email = s(o.email).toLowerCase(), accessRole = s(o.accessRole)
+      if (!/^[^\s@<>,;]+@[^\s@<>,;]+\.[a-z]{2,}$/.test(email) || email.length > 120) return { ok: false, error: 'email must be one address' }
+      if (SI_ROLES.indexOf(accessRole) < 0) return { ok: false, error: 'accessRole must be one of ' + SI_ROLES.join(', ') }
+      return { ok: true, args: { op, email, accessRole } }
     }
     case 'billing_translate': {
       // THE ES → EN PASS (Penny 12-31): the Billing desk's button, for one month. It renames Breezeway tasks (crew-visible),
