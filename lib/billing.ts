@@ -838,7 +838,7 @@ export async function billingRange(rFrom: string, rTo: string, opts: { forceRule
         // Off the Homebase roster is not enough to call it a vendor (Penny 1-1: in-house techs missing from Homebase).
         vendor: t.crew === 'vendor' && vendorHit(doerOf(t), rulesSetting.vendors) ? doerOf(t) : null,
         offRoster: t.crew === 'vendor' && !vendorHit(doerOf(t), rulesSetting.vendors) ? doerOf(t) : null,
-        itemsOwner: ownerItems(t) - laborEntered, excluded: t.excluded, routine: !!t.routine || isDepartureCleanName(t.name),
+        itemsOwner: t.carriedFrom ? 0 : ownerItems(t) - laborEntered, excluded: t.excluded, routine: !!t.routine || isDepartureCleanName(t.name),
         evidence: t.evidence ? { photos: Number(t.evidence.photos) || 0, words: Number(t.evidence.words) || 0, answered: Number(t.evidence.answered) || 0, items: Number(t.evidence.items) || 0 } : null,
         legacyFlags: f, hasOwner: !!t.ownerId,
         neverBilled: neverBillHit([t.unit, t.building], rulesSetting.neverBill),

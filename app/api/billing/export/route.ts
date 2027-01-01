@@ -65,7 +65,8 @@ function linesOf(t: BillingTask): Line[] {
   // THE SIMPLE RULES (2026-12-15): labor is hours × $40, shown as such; parts follow at cost.
   if (t.rule) {
     if (t.rule.labor > 0) out.push({ ...base, kind: 'labor', description: 'Labor ' + t.rule.hours + 'h × $' + RULE_RATE, hours: t.rule.hours.toFixed(2), rate: money(RULE_RATE), amount: t.rule.labor })
-    for (const it of t.items) {
+    // A carried job brings only its typed-in labor (Jon 1-1): its items went out on an earlier list.
+    for (const it of t.carriedFrom ? [] : t.items) {
       if (String(it.bill_to || 'owner') === 'guest') continue
       // A Breezeway Labor line is entered time: it is in the labor hours above, never a second charge.
       if (it.kind === 'cost' && isLaborType(it.type)) continue

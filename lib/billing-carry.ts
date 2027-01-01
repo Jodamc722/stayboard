@@ -1,11 +1,15 @@
 // CARRY-OVER AND MARKETS for the billables (Jon, 2027-01-01). Pure: node tests it.
 //   · A send to accounting records its billed line ids (billing_sent[month].ids). A finished job from a SENT month that
 //     bills under today's rules and was not on that send carries onto the first unsent month after it.
-//   · A month sent before ids were recorded carries nothing automatically (it is audited by hand).
+//   · A month sent before ids were recorded carries nothing automatically (it is audited by hand), and nothing before
+//     CARRY_FLOOR ever carries. A carried job brings only its typed-in labor: its cost and supply lines were sent
+//     separately, so they never carry (Jon 1-1: no owner is ever billed twice).
 //   · Markets: Broward (North folds in, the same team reviews it) and Miami.
 
 export const BILLING_SENT_KEY = 'billing_sent'
 export const CARRY_LOOKBACK = 6
+/** Nothing before this month ever carries (Penny 1-1: July and October went out by email with no recorded ids). */
+export const CARRY_FLOOR = '2026-11'
 const isMonth = (m: unknown) => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m)
 export const nextMonthOf = (ym: string) => {
   const [y, m] = ym.split('-').map(Number)
@@ -20,7 +24,7 @@ export function landingMonth(from: string, sent: Record<string, any>): string {
 /** The sent months (with recorded ids) whose missed jobs land on `month`. A sent month itself takes none. */
 export function carryTargets(sent: Record<string, any>, month: string): string[] {
   if (!isMonth(month) || !sent || sent[month]) return []
-  return Object.keys(sent).filter(isMonth).filter(m => m < month && Array.isArray(sent[m]?.ids))
+  return Object.keys(sent).filter(isMonth).filter(m => m >= CARRY_FLOOR && m < month && Array.isArray(sent[m]?.ids))
     .filter(m => landingMonth(m, sent) === month).sort().slice(-CARRY_LOOKBACK)
 }
 /** Every task id that has been on any send. */

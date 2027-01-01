@@ -226,10 +226,11 @@ export function judgeTask(t: RuleInput): RuleView {
   const flags: RuleFlag[] = [], why: RuleView['why'] = {}
   const ch = clockHours(t.actualMinutes)
   const set = t.billedHours != null && Number(t.billedHours) > 0 ? stepHours(Number(t.billedHours)) : null
-  const items = Math.max(0, Number(t.itemsOwner) || 0)
+  const carried = /^\d{4}-\d{2}$/.test(str(t.carriedFrom)) ? str(t.carriedFrom) : ''
+  // A carried job bills its typed-in labor only: its cost/supply lines went out on an earlier list (Jon 1-1, no double bill).
+  const items = carried ? 0 : Math.max(0, Number(t.itemsOwner) || 0)
   const laborIn = Math.max(0, Number(t.laborEntered) || 0)
   const entered = set == null && laborIn > 0 ? stepHours(laborIn / RULE_RATE) : null
-  const carried = /^\d{4}-\d{2}$/.test(str(t.carriedFrom)) ? str(t.carriedFrom) : ''
   const carryFlag = () => { if (carried) { flags.push('not_billed_last_month'); why.not_billed_last_month = 'finished in ' + carried + ', not on that month\'s billables' } }
   const notMaint = !/^maint/i.test(str(t.department).trim())
   const delivery = isDeliveryText(text)
@@ -265,6 +266,7 @@ export function judgeTask(t: RuleInput): RuleView {
   if (amount > CHECK_OVER_USD) checks.push('over $' + CHECK_OVER_USD)
   if (!t.hasOwner) checks.push('no owner')
   for (const f of t.legacyFlags || []) if (CHECK_LEGACY[f] && f !== 'no_owner') checks.push(CHECK_LEGACY[f])
+  if (carried && hoursFrom === 'none') checks.push('carried from ' + carried + ' with no time entered: stays $0')
   if (t.offRoster) checks.push('doer ' + str(t.offRoster).split(/\s+/)[0] + ' not on Homebase roster')
   if (checks.length) { flags.push('check_this'); why.check_this = checks.join('; ') }
   const bucket: RuleBucket = flags.includes('missing_proof') || flags.includes('no_time_entered') ? 'needs_team' : 'ready'
