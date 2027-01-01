@@ -37,7 +37,7 @@ async function workListings(): Promise<{ listingId: string; unit: string; buildi
   }))
 }
 
-export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean } = {}): Promise<EhDay & { estimated: { listingId: string; unit: string }[]; date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
+export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean; asBreezeway?: boolean } = {}): Promise<EhDay & { estimated: { listingId: string; unit: string }[]; date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     workListings(),
@@ -52,7 +52,9 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
     getSettingFresh<unknown>(DESK_STAGED_KEY, null).catch(() => null),
   ])
   // Desk moves staged but not pushed yet (same as the Week plan): a task moved INTO this day is read too, one moved out is dropped.
-  const staged = readStaged(stagedRaw)
+  // asBreezeway (Bree 1-1, the Field Run): the brief lists cleans as Breezeway has them, so it reads no staged desk moves
+  // and no Scheduler picks that are not pushed yet. A pick on an unassigned clean stays under "no one assigned" there.
+  const staged = opts.asBreezeway ? {} as ReturnType<typeof readStaged> : readStaged(stagedRaw)
   const rows = r.rows as any[]
   const have = new Set(rows.map(t => str(t.id)))
   const pull = Object.values(staged).filter(e => e.op !== 'cancel' && !have.has(e.taskId) && e.after.date === date).map(e => e.taskId).slice(0, 200)
@@ -93,7 +95,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
     let names: string[] = asg.map((a: any) => str(a?.name)).filter(Boolean)
     if (!names.length && str(t.assignee_name)) names = [str(t.assignee_name)]
     if (e && e.op !== 'cancel') names = e.after.ids.map(id => roster[id] || 'Someone')
-    const picks = !done ? schedBy.get(lid) : undefined
+    const picks = !done && !opts.asBreezeway ? schedBy.get(lid) : undefined
     if (picks && picks.length) names = picks
     cards.push({ id: str(t.id), unit: noCodes(place.label), listingId: lid, kind, done, assignees: names, linked: !!str(t.linked_reservation_id) })
   }
@@ -117,7 +119,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
 /** For the Field Run (ops_brief.show_expected_hours): the whole day (person chips, unit times, who isn't credited) and
  *  the brief's own market days (the total line). Null when Eric's feed is not current, so the brief shows nothing. */
 export async function briefHours(date: string, market: string) {
-  const [all, st, ...days] = await Promise.all([expectedHours(date, 'All'), turnsStaffing(date).catch(() => null), ...briefMarkets(market).map(m => expectedHours(date, m))])
+  const [all, st, ...days] = await Promise.all([expectedHours(date, 'All', { asBreezeway: true }), turnsStaffing(date).catch(() => null), ...briefMarkets(market).map(m => expectedHours(date, m, { asBreezeway: true }))])
   if (!all.drrOk) return null
   // Bree 12-31: the total and headcount cover only the cleans this brief lists (its own market). North keeps its own
   // staffing line below and is never summed into the Broward total.
