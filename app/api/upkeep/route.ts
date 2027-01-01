@@ -508,13 +508,14 @@ export async function POST(req: NextRequest) {
     // The person already going there, when there is one; else the market supervisor (maintenance).
     // The coordinator's own pick from the calendar wins outright ('' = book it unassigned).
     const picked = typeof body?.assignee === 'string' ? String(body.assignee).trim().slice(0, 80) : null
-    const team = teamFor(c, listingId, building)
+    const team = teamFor(c, listingId, building, unit)
     const assignees = picked !== null ? (picked ? [picked] : []) : team ? team : plan ? Array.from(new Set([plan.person, c.dept === 'housekeeping' ? '' : automation?.assignAlways].filter(Boolean))) as string[]
       : c.dept === 'housekeeping' ? [] : Array.from(new Set([automation?.assignAlways, sup].filter(Boolean))) as string[]
     const unitInfo = (await getUnitInfo().catch(() => ({} as Record<string, UnitInfo>)))[listingId]
     const title = `${c.label} — ${unit}`
     const description = [
       `${c.label} on ${unit}, every ${c.everyDays} days. Approved by ${me} on ${today}; booked ${why}.`,
+      c.howTo || '',
       body?.note ? `NOTE FROM ${me.split('@')[0].toUpperCase()}: ${String(body.note).slice(0, 500)}` : '',
       ...infoLines(unitInfo, GROUP_OF[c.key] === 'ac' || c.equipment === 'central'),
       bill ? `BILLING: ${bill}.` : '',

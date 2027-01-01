@@ -31,7 +31,8 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { getSetting, setSetting } from './app-settings'
 import { buildDueCalendar, type DueItem } from './pm-calendar'
-import { CADENCE_KEY, resolveCadences, type CadenceDef } from './cadences'
+import { CADENCE_KEY, resolveCadences, teamFor, type CadenceDef } from './cadences'
+import { riderDay, type RiderStay } from './pm-rider'
 import { workableDays } from './unit-windows'
 import { updateBreezewayTask, breezewayConfigured } from './breezeway'
 import { getTaskAutomation } from './auto-inspections'
@@ -168,19 +169,31 @@ export async function runPmRecurrence(opts: { dryRun?: boolean; force?: boolean 
   // ── 1c. rides the departure (Jon, 2026-10-07: A/C filters) ─────────────────────────
   // A due job on a cadence that rides departures is booked for the unit's next checkout inside 14
   // days — automated, no rung, no approval, capped at 15 a run. No checkout coming: it waits.
-  const riders = items.filter(it => { const c = byKey[it.cadenceKey]; const r = rows[`${it.listingId}|${it.cadenceKey}`]; return c?.ridesDeparture && c.mode !== 'off' && r && r.status === 'scheduled' && !it.scheduled && it.dueOn <= shift(today, 7) }).sort((a, b) => b.daysOver - a.daysOver).slice(0, 15)
+  // A cadence with `atMark` (Jon, 2026-12-31: lock batteries at Capri and Lucerne) is not booked a day
+  // before it is due, and never waits on a checkout that is not coming: lib/pm-rider picks its day.
+  const riders = items.filter(it => { const c = byKey[it.cadenceKey]; const r = rows[`${it.listingId}|${it.cadenceKey}`]; return c?.ridesDeparture && c.mode !== 'off' && r && r.status === 'scheduled' && !it.scheduled && it.dueOn <= (c.atMark ? today : shift(today, 7)) }).sort((a, b) => b.daysOver - a.daysOver).slice(0, 15)
   if (riders.length) {
     const { data: res } = await db.from('guesty_reservations').select('listing_id,check_out,status').in('listing_id', Array.from(new Set(riders.map(r => r.listingId)))).gte('check_out', today).lte('check_out', shift(today, 14)).in('status', ['confirmed', 'reserved', 'checked_in']).order('check_out').limit(500)
     const nextOut: Record<string, string> = {}
     for (const r of ((res || []) as any[])) { const lid = str(r.listing_id), co = str(r.check_out).slice(0, 10); if (!nextOut[lid] || co < nextOut[lid]) nextOut[lid] = co }
+    const markIds = riders.filter(r => byKey[r.cadenceKey].atMark).map(r => r.listingId)
+    const markStays = markIds.length ? await liveStays(db, markIds, today) : {}
     for (const it of riders) {
       const c = byKey[it.cadenceKey]
-      const date = nextOut[it.listingId]
+      if (c.atMark && !markStays) { out.skipped++; out.lines.push(`stays could not be read, nothing booked: ${it.unit}`); continue }
+      const day = c.atMark && markStays ? riderDay(today, markStays[it.listingId] || []) : null
+      const date = day ? day.date : nextOut[it.listingId]
       if (!date) { if (!opts.dryRun) await db.from('pm_schedule').update({ note: 'waiting for a checkout', updated_at: new Date().toISOString() }).eq('listing_id', it.listingId).eq('cadence_key', it.cadenceKey); out.waiting++; continue }
       const title = `${c.label} — ${it.unit}`
-      if (opts.dryRun) { out.lines.push(`would ride the departure: ${title} on ${date}`); continue }
+      if (opts.dryRun) { out.lines.push(`would ride the departure: ${title} on ${date}${c.atMark ? ` (${day!.why}) → ${(teamFor(c, it.listingId, it.building, it.unit) || []).join(', ') || 'supervisor'}` : ''}`); continue }
       const sup = automation0 ? (automation0.supervisors[it.market] || automation0.supervisors.Miami) : ''
-      const r = await runExec0('task_create', { listingId: it.listingId, unit: it.unit, title, department: c.dept, priority: it.daysOver > 30 ? 'high' : 'normal', date, description: `${c.label} on ${it.unit}, every ${c.everyDays} days — rides the departure clean on ${date} (guest out, cleaner in). Last done ${it.lastDone || 'never recorded'}; due ${it.dueOn}.`, assignees: Array.from(new Set([automation0?.assignAlways, sup].filter(Boolean))) }, { by: 'cron:pm-recurrence', human: false })
+      // THE PROGRAM'S TEAM first (Upkeep → Edit program), then whoever got these before.
+      const assignees = teamFor(c, it.listingId, it.building, it.unit) || Array.from(new Set([automation0?.assignAlways, sup].filter(Boolean))) as string[]
+      const how = !day ? `rides the departure clean on ${date} (guest out, cleaner in)`
+        : day.why === 'checkout' ? `booked for the checkout on ${date}, after the guest leaves`
+          : day.why === 'empty' ? 'the unit is empty today'
+            : `a guest is staying until ${day.until}: agree a time with customer service before going in`
+      const r = await runExec0('task_create', { listingId: it.listingId, unit: it.unit, title, department: c.dept, priority: it.daysOver > 30 ? 'high' : 'normal', date, description: `${c.howTo ? c.howTo + '\n' : ''}${c.label} on ${it.unit}, every ${c.everyDays} days — ${how}. Last done ${it.lastDone || 'never recorded'}; due ${it.dueOn}.`, assignees }, { by: 'cron:pm-recurrence', human: false })
       await recordAct0('task_create', { rung: 4, allowed: r.ok, mode: 'act', reason: r.ok ? `cadence "${c.label}" rides the departure` : `create failed: ${r.error || 'unknown'}`, summary: r.summary, ref: r.ref || null, by: 'cron:pm-recurrence', countAs: r.ok ? 'action' : 'none' })
       if (r.ok && r.ref) { await db.from('pm_schedule').update({ status: 'created', task_id: str(r.ref), task_date: date, note: `created ${today} (departure)`, updated_at: new Date().toISOString() }).eq('listing_id', it.listingId).eq('cadence_key', it.cadenceKey); rows[`${it.listingId}|${it.cadenceKey}`].status = 'created'; out.created++; out.lines.push(`rides ${title} on ${date}`) }
       else { out.skipped++; out.lines.push(`ride failed ${title}: ${r.error || 'unknown'}`) }
@@ -295,9 +308,11 @@ export async function runPmRecurrence(opts: { dryRun?: boolean; force?: boolean 
       const { data: rs } = await db.from('guesty_reservations').select('listing_id,check_out,status').in('listing_id', Array.from(new Set(riderIds))).gte('check_out', today).lte('check_out', shift(today, 14)).in('status', ['confirmed', 'reserved', 'checked_in']).order('check_out').limit(500)
       for (const x of ((rs || []) as any[])) { const lid = str(x.listing_id), co = str(x.check_out).slice(0, 10); if (!nextOut2[lid] || co < nextOut2[lid]) nextOut2[lid] = co }
     }
+    const markIds2 = open.filter((r: any) => byKey[r.cadence_key]?.atMark).map((r: any) => str(r.listing_id))
+    const markStays2 = markIds2.length ? await liveStays(db, markIds2, today) : {}
     for (const r of open as any[]) {
       const c = byKey[r.cadence_key]
-      const best = c?.needsVacant ? (w2[r.listing_id]?.best?.date || null) : c?.ridesDeparture ? (nextOut2[str(r.listing_id)] || today) : today
+      const best = c?.atMark ? (markStays2 ? riderDay(today, markStays2[str(r.listing_id)] || []).date : null) : c?.needsVacant ? (w2[r.listing_id]?.best?.date || null) : c?.ridesDeparture ? (nextOut2[str(r.listing_id)] || today) : today
       if (!best) { out.waiting++; continue }
       try {
         const u = await updateBreezewayTask(str(r.task_id), { name: str(tmap[str(r.task_id)]?.name) || `${c?.label || r.cadence_key} — ${r.unit_name}`, scheduled_date: best })
@@ -310,6 +325,15 @@ export async function runPmRecurrence(opts: { dryRun?: boolean; force?: boolean 
   }
 
   if (!opts.dryRun) await setSetting(STATE_KEY, { lastRun: new Date().toISOString(), today, created: out.created, proposed: out.proposed, moved: out.moved }, 'pm-recurrence').catch(() => {})
+  return out
+}
+
+/** Every live stay that ends today or later, per unit. null = the read failed: book nothing on a guess. */
+async function liveStays(db: ReturnType<typeof supabaseAdmin>, ids: string[], today: string): Promise<Record<string, RiderStay[]> | null> {
+  const { data, error } = await db.from('guesty_reservations').select('listing_id,check_in,check_out,status').in('listing_id', Array.from(new Set(ids))).gte('check_out', today).in('status', ['confirmed', 'reserved', 'checked_in']).order('check_out').limit(1000)
+  if (error) return null
+  const out: Record<string, RiderStay[]> = {}
+  for (const r of ((data || []) as any[])) (out[str(r.listing_id)] = out[str(r.listing_id)] || []).push({ checkIn: str(r.check_in).slice(0, 10), checkOut: str(r.check_out).slice(0, 10) })
   return out
 }
 

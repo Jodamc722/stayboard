@@ -20,7 +20,7 @@ import 'server-only'
 import { supabaseAdmin } from './supabase-admin'
 import { pageRows } from './db-page'
 import { getSetting } from './app-settings'
-import { CADENCE_KEY, resolveCadences, cadenceRe, matchOrder, type CadenceDef } from './cadences'
+import { CADENCE_KEY, resolveCadences, cadenceRe, matchOrder, orderForUnit, type CadenceDef } from './cadences'
 import { updateBreezewayTask, breezewayConfigured } from './breezeway'
 import { lighthouseCreatedIds, removeOwnDuplicate } from './own-tasks'
 import { isTaskDone, isTaskGone, isTaskRunning } from './task-categories'
@@ -44,13 +44,23 @@ export async function openCadenceTaskMap(cads: CadenceDef[], today = ymdET(new D
     .not('name', 'ilike', '%departure clean%').not('name', 'ilike', '%strip%')
     .order('id').range(a, b), 20)
   if (got.truncated) throw new Error('the task mirror read stopped early — not deciding on a partial list')
+  // A program scoped to some buildings reads their tasks first (lib/cadences orderForUnit), so the
+  // units' names are needed — only when there is such a program.
+  const unitNames: Record<string, string[]> = {}
+  if (cads.some(c => (c.scopeBuildings || []).length || (c.scopeUnits || []).length)) {
+    const ls = await pageRows<any>((a, b) => db.from('guesty_listings').select('id,nickname,title,building').order('id').range(a, b), 5)
+    if (ls.truncated) throw new Error('the listing read stopped early — not deciding on a partial list')
+    for (const l of ls.rows) unitNames[str(l.id)] = [str(l.building), str(l.nickname || l.title)]
+  }
+  const orderOf: Record<string, typeof res> = {}
   for (const t of got.rows) {
     if (isTaskGone(t.status) || isTaskDone(t.status, t.finished_at)) continue
     const lid = str(t.reference_property_id)
     if (!lid) continue
     const name = str(t.name)
     // First match wins, as in the due calendar, so one task never counts for two cadences.
-    const hit = res.find(x => x.re.test(name))
+    const order = (orderOf[lid] = orderOf[lid] || orderForUnit(res, x => x.c, lid, unitNames[lid] || []))
+    const hit = order.find(x => x.re.test(name))
     if (!hit) continue
     const m = (out[hit.c.key] = out[hit.c.key] || {})
     ;(m[lid] = m[lid] || []).push({

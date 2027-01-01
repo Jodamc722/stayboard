@@ -24,10 +24,11 @@ import { pageRows } from './db-page'
 import { marketOf, buildingOf } from './segments'
 import { vendorRegex } from './ops-presets'
 import { getOpsPresets } from './app-settings'
-import { CADENCE_KEY, resolveCadences, cadenceRe, skipsBuilding, inBuildingList, daysBetween, matchOrder as cadenceMatchOrder, type CadenceDef } from './cadences'
+import { CADENCE_KEY, resolveCadences, cadenceRe, skipsBuilding, inBuildingList, daysBetween, matchOrder as cadenceMatchOrder, isScopedTo, orderForUnit, type CadenceDef } from './cadences'
 import { getSetting, setSetting } from './app-settings'
 import { isTaskDone, isTaskGone } from './task-categories'
 import { linkedSets } from './linked-units'
+import { frontDoors } from './unit-doors'
 import { acTypeMap, equipmentMatches } from './unit-equipment'
 
 const str = (v: any): string => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -239,13 +240,18 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
   // program never saw its own task: always late, never booked, proposed again every run.
   // (The rule itself now lives in lib/cadences matchOrder, shared with lib/suggestions and lib/pm-dedupe.)
   const matchOrder = cadenceMatchOrder(usable)
-  const matchOf = (name: string, deptRaw: string): string[] => {
+  // A program scoped to this unit's building reads the task first, whatever department it was filed
+  // under: at Capri a battery change is the 90-day round whether housekeeping or maintenance did it.
+  const namesOf = (lid: string) => (meta[lid] ? [meta[lid].bucket, meta[lid].building, meta[lid].name] : [])
+  const orderOf: Record<string, CadenceDef[]> = {}
+  const matchOf = (lid: string, name: string, deptRaw: string): string[] => {
     const dept = deptOf(deptRaw)
-    for (const c of matchOrder) {
+    const order = (orderOf[lid] = orderOf[lid] || orderForUnit(matchOrder, c => c, lid, namesOf(lid)))
+    for (const c of order) {
       const re = res[c.key]
       if (!re || !re.test(name)) continue
       // An unrecognised department tells us nothing, so it does not veto the name match.
-      if (dept && c.dept !== dept) continue
+      if (dept && c.dept !== dept && !isScopedTo(c, lid, namesOf(lid))) continue
       return [c.key]
     }
     // WORK THAT RIDES THE DEPARTURE CLEAN IS OFTEN FILED UNDER HOUSEKEEPING (the A/C filter change:
@@ -270,7 +276,7 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
     const lid = String(t.reference_property_id)
     const day = dOf(t.finished_at || t.scheduled_date)
     if (!day) continue
-    for (const key of matchOf(str(t.name), str(t.type_department).toLowerCase())) {
+    for (const key of matchOf(lid, str(t.name), str(t.type_department).toLowerCase())) {
       const cur = (lastDone[lid] = lastDone[lid] || {})
       if (!cur[key] || day > cur[key]) cur[key] = day
     }
@@ -360,7 +366,7 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
   for (const t of openPaged.rows as any[]) {
     if (isTaskGone(t.status) || isTaskDone(t.status, t.finished_at)) continue
     const lid = String(t.reference_property_id)
-    for (const key of matchOf(str(t.name), str(t.type_department).toLowerCase())) {
+    for (const key of matchOf(lid, str(t.name), str(t.type_department).toLowerCase())) {
       const cur = (scheduledAhead[lid] = scheduledAhead[lid] || {})
       if (!cur[key]) cur[key] = { taskId: String(t.id), date: dOf(t.scheduled_date) }
     }
@@ -370,6 +376,10 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
   // or "3316/1" reads as never-done the morning after "3316 Full" was deep cleaned.
   const links = linkedSets(ids.map(id => ({ listingId: id, unit: meta[id].name, building: meta[id].bucket })))
   const parentsOf: Record<string, string[]> = links.parentsOf || {}
+  // For programs that count front doors, not listings (see CadenceDef.onePerDoor).
+  const doors = usable.some(c => c.onePerDoor)
+    ? frontDoors(ids.map(id => ({ listingId: id, unit: meta[id].name, building: buildingOf(meta[id].building, meta[id].name) || meta[id].bucket })))
+    : null
 
   // The tickers already started (see DueItem.clock). One app_settings row, read once.
   // A failed read must never be written back as "no clocks" — that would restart every ticker.
@@ -400,8 +410,10 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
       // The equipment rule: a unit whose A/C type is unknown is left out of a specific rule.
       if (c.equipment && c.equipment !== 'any' && !equipmentMatches(c.equipment, acOf[lid])) continue
 
+      // One of its other listings carries this job.
+      if (c.onePerDoor && doors?.carriedBy[lid]) continue
       let ld = lastDone[lid]?.[c.key] || null
-      for (const pid of (parentsOf[lid] || [])) {
+      for (const pid of (parentsOf[lid] || []).concat(c.onePerDoor ? doors?.wholesOf[lid] || [] : [])) {
         const pld = lastDone[pid]?.[c.key] || null
         if (pld && (!ld || pld > ld)) ld = pld
       }
@@ -438,7 +450,8 @@ export async function buildDueCalendar(today: string, opts: { horizonDays?: numb
       const timed = !!(ld || clock)
       const daysOver = timed ? daysBetween(dueOn, today) : 0
       if (timed && daysOver < -horizon) continue            // beyond the horizon: not this view's business
-      const sched = scheduledAhead[lid]?.[c.key] || null
+      const sched = scheduledAhead[lid]?.[c.key]
+        || (c.onePerDoor ? (doors?.sameDoor[lid] || []).map(x => scheduledAhead[x]?.[c.key]).find(Boolean) : null) || null
       const band: DueItem['band'] = !timed ? 'unknown' : daysOver > 0 ? 'late' : (dueOn <= weekEnd ? 'week' : 'later')
       items.push({
         id: `${today}|${lid}|${c.key}`,
