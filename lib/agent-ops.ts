@@ -62,6 +62,14 @@ async function spContentRefusal(text: string, viaStanding: boolean): Promise<Out
   return null
 }
 
+/** Rule 13 (Jon 2027-01-01): billables wording only in a billables channel. Fails closed: an unreadable list = no channel allowed. */
+async function billingPostRefusal(text: string, channel: string): Promise<string | null> {
+  const { billingChannelRefusal, billingChannels, BILLING_CHANNELS_KEY } = await import('@/lib/billing-rules')
+  const { getSettingFresh } = await import('@/lib/app-settings')
+  const allowed = billingChannels(await getSettingFresh<any>(BILLING_CHANNELS_KEY, null).catch(() => null))
+  return billingChannelRefusal(text, channel, allowed)
+}
+
 async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team = {}): Promise<Outcome> {
   const by = actorOf(row)
   const db = supabaseAdmin()
@@ -346,6 +354,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     const ch = info.channel || {}
     const where = spWhereRefusal({ ...ch, id: a.channel }, viaStanding)
     if (where) return { status: 'refused', result: { error: where, name: ch.name } }
+    if (a.op === 'slack_update') { const bill = await billingPostRefusal(a.text, a.channel); if (bill) return { status: 'refused', result: { error: bill, name: ch.name } } }
     const auth = await slackApi('auth.test', {}).catch(() => null)
     if (!auth?.ok || !auth.user_id) return { status: 'failed', result: { error: 'could not read the bot identity' } }
     const me = { userId: String(auth.user_id) }
@@ -397,6 +406,7 @@ async function runOne(row: OpRow, a: CleanArgs, viaStanding = false, team: Team 
     if (ch.is_im || ch.is_mpim) return { status: 'refused', result: { error: 'DMs are not posted from here' } }
     const where = spWhereRefusal({ ...ch, id: a.channel }, viaStanding)
     if (where) return { status: 'refused', result: { error: where, name: ch.name } }
+    { const bill = await billingPostRefusal(a.text, a.channel); if (bill) return { status: 'refused', result: { error: bill, name: ch.name } } }
     if (!ch.is_member) return { status: 'refused', result: { error: 'the Eve bot is not in #' + String(ch.name || a.channel) + '; queue a slack_join first (public) or ask for an invite (private)', name: ch.name } }
     // 4. QUIET HOURS for top-level posts (standing yes only).
     const etHour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: 'America/New_York' }).format(new Date()))
