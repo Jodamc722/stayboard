@@ -9,14 +9,14 @@ import { supabaseAdmin } from './supabase-admin'
 import { getSetting, getSettingFresh, setSetting } from './app-settings'
 import { billingRange } from './billing'
 import { marketOf } from './segments'
-import { readRulesSetting, proofReportText, RULES_KEY, type ProofItem } from './billing-rules'
+import { readRulesSetting, proofReportText, RULES_KEY, BILLING_CHANNELS_KEY, billingChannels, type ProofItem } from './billing-rules'
 
 const SENT_KEY = 'billing_proof_report_sent'
 const APP = () => (process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app').replace(/\/+$/, '')
 const ymdET = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d)
 const shift = (ymd: string, n: number) => new Date(Date.parse(ymd + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10)
 
-export async function runProofReport(opts: { dry?: boolean } = {}): Promise<{ ok: boolean; why: string; markets: Record<string, { items: number; queued: boolean; text?: string }> }> {
+export async function runProofReport(opts: { dry?: boolean } = {}): Promise<{ ok: boolean; why: string; markets: Record<string, { items: number; queued: boolean; text?: string; held?: string }> }> {
   const s = readRulesSetting(await getSetting<any>(RULES_KEY, null))
   if (!s.enabled || (!s.report.enabled && !opts.dry)) return { ok: true, why: 'off', markets: {} }
   const today = ymdET(new Date())
@@ -34,12 +34,14 @@ export async function runProofReport(opts: { dry?: boolean } = {}): Promise<{ ok
     const m = marketOf(t.building, null, t.unit)
     ;(byMarket[m] = byMarket[m] || []).push({ id: t.id, unit: t.unit, title: r.title, missing: r.proofMissing, finishedBy: t.finishedBy || '' })
   }
-  const out: Record<string, { items: number; queued: boolean; text?: string }> = {}
+  const out: Record<string, { items: number; queued: boolean; text?: string; held?: string }> = {}
+  const allowed = billingChannels(await getSettingFresh<any>(BILLING_CHANNELS_KEY, null).catch(() => null))
   for (const [market, cfg] of Object.entries(s.report.markets)) {
     const items = (byMarket[market] || []).sort((a, b) => a.unit.localeCompare(b.unit))
     const text = proofReportText(market, items, APP() + '/billing', cfg.tag)
     if (!text) { out[market] = { items: 0, queued: false }; continue }
-    if (opts.dry) { out[market] = { items: items.length, queued: false, text }; continue }
+    if (opts.dry) { out[market] = { items: items.length, queued: false, text, ...(allowed.includes(cfg.channel) ? {} : { held: 'not a billables channel (rule 13)' }) }; continue }
+    if (!allowed.includes(cfg.channel)) { out[market] = { items: items.length, queued: false, held: 'not a billables channel (rule 13)' }; continue }
     // refs: [] — these jobs are finished on purpose; what is missing is their proof, which the list re-reads each morning.
     const { error } = await supabaseAdmin().from('agent_ops').insert({ op: 'slack_post', dry: false, requested_by: 'billing-proof-report', args: { channel: cfg.channel, text, refs: [] } })
     out[market] = { items: items.length, queued: !error }

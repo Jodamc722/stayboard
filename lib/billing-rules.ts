@@ -282,3 +282,22 @@ export const canApprove = (r: RuleView | null | undefined) => !r || (r.bucket ==
 
 /** Whether a task falls under the rules: switch on and dated on/after `from` (November stays as sent). */
 export const underRules = (s: RulesSetting, date: string | null) => s.enabled && !!date && str(date).slice(0, 10) >= s.from
+
+// RULE 13 (Jon 2027-01-01): billables, billing proof, owner charges and invoices never go in an operations channel,
+// only in the billables channels. A market posts only to a channel on this allowlist (app_settings billing_channels
+// = { channels: ['C…'] }), empty by default, so every post is held until the billables channels exist.
+export const BILLING_CHANNELS_KEY = 'billing_channels'
+export function billingChannels(v: unknown): string[] {
+  let o: any = v
+  if (typeof o === 'string') { try { o = JSON.parse(o) } catch { o = null } }
+  const arr = o && Array.isArray(o.channels) ? o.channels : []
+  return Array.from(new Set(arr.map((x: any) => String(x || '').trim()).filter((x: string) => /^[CG][A-Z0-9]{6,15}$/.test(x)))).slice(0, 10) as string[]
+}
+/** Billables wording, English and Spanish: what rule 13 keeps out of operations channels. */
+export const BILLING_WORDS_RE = /\b(billables?|billing|billed|bill(?:ing)? (?:to )?the owner|invoices?|owner charges?|charged? (?:to )?the owner|payouts?|facturab\w*|facturas?|facturaci[oó]n|cobrables?|cobros? al (?:due[nñ]o|propietario))\b/i
+/** null, or why a Slack post is refused under rule 13: billables wording aimed at a channel not on the billables list. */
+export function billingChannelRefusal(text: string, channel: string, allowed: string[]): string | null {
+  if (!BILLING_WORDS_RE.test(String(text || ''))) return null
+  if (allowed.includes(String(channel || '').trim())) return null
+  return 'rule 13 (Jon 2027-01-01): billables, billing proof, owner charges and invoices never go in an operations channel, only in a billables channel (app_settings billing_channels). Held; queue it again to a billables channel'
+}
