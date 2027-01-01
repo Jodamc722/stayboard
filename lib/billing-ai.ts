@@ -36,7 +36,7 @@ STRICT JSON ONLY, no markdown: {"verdicts":[{"id":"<id>","verdict":"no_charge"|"
 /** Judge the month's pending routine tasks (up to MAX_PER_RUN) and store the verdicts. */
 export async function judgeRoutineTasks(month: string): Promise<JudgeResult> {
   const key = process.env.ANTHROPIC_API_KEY
-  const data = await billingMonth(month)
+  const data = await billingMonth(month, { carry: false })
   const pending = pendingRoutine(data.tasks)
   if (!pending.length) return { ok: true, judged: 0, billed: 0, pending: 0 }
   if (!key) return { ok: false, judged: 0, billed: 0, pending: pending.length, error: 'AI not configured' }

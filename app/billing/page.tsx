@@ -20,7 +20,7 @@ export default async function BillingPage({ searchParams }: { searchParams?: Rec
   return (
     <Shell>
       <div>
-        {legacy ? <BillingBoard /> : <BillingReview />}
+        {legacy ? <BillingBoard /> : <BillingReview lang={String(searchParams?.lang || '') === 'es' ? 'es' : ''} market={String(searchParams?.market || '').toLowerCase() === 'broward' ? 'Broward' : String(searchParams?.market || '').toLowerCase() === 'miami' ? 'Miami' : ''} />}
       </div>
     </Shell>
   )
