@@ -21,7 +21,7 @@ import { pageRows } from '@/lib/db-page'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from './field-recap'
 import { buildScorecards, briefTiles, type Scorecards } from '@/lib/scorecards'
-import { buildAdminEmail, maskFacts, needsHold, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
+import { buildAdminEmail, maskFacts, needsHold, prepMonth, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -115,7 +115,7 @@ async function removalCandidates(): Promise<{ list: Fightable[]; lowTotal: numbe
   return { list: sorted(list), lowTotal: low.length, by: 'keywords' }
 }
 
-async function statementPrep(): Promise<{ label: string; statements: number; review: number; action: number; prepOpen: number; signedOff: number; open: any[] } | null> {
+async function statementPrep(): Promise<{ month: string; label: string; statements: number; review: number; action: number; prepOpen: number; signedOff: number; open: any[] } | null> {
   const { getAuditMonths, getAudit } = await import('@/lib/owner-audit-cache')
   const { defaultAuditMonth, prevMonthUnsigned } = await import('@/lib/owner-audit')
   const months = await getAuditMonths()
@@ -123,12 +123,12 @@ async function statementPrep(): Promise<{ label: string; statements: number; rev
   const [y, m] = et.slice(0, 7).split('-').map(Number)
   const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7)
   const prevUnsigned = Number(et.slice(8, 10)) <= 10 ? await prevMonthUnsigned(prev).catch(() => false) : false
-  const month = defaultAuditMonth(months, { prevUnsigned })
+  const month = prepMonth(et, defaultAuditMonth(months, { prevUnsigned }), { month: prev, statements: months.find(x => x.m === prev)?.statements || 0, unsigned: prevUnsigned })
   if (!month) return null
   const d: any = await getAudit(month)
   const resolved = (p: any) => p.splitDone || (p.cleaningAmt != null && p.rmAmt != null) || !!p.saved
   const open = ((d.prep || []) as any[]).filter(p => !resolved(p)).sort((a, b) => str(a.checkIn).localeCompare(str(b.checkIn)))
-  return { label: str(d.label) || month, statements: Number(d.totals?.statements) || 0, review: Number(d.totals?.review) || 0, action: Number(d.totals?.action) || 0, prepOpen: open.length, signedOff: Number(d.totals?.signedOff) || 0, open }
+  return { month, label: str(d.label) || month, statements: Number(d.totals?.statements) || 0, review: Number(d.totals?.review) || 0, action: Number(d.totals?.action) || 0, prepOpen: open.length, signedOff: Number(d.totals?.signedOff) || 0, open }
 }
 
 const MAJORS = ['airbnb2', 'bookingCom', 'homeaway2', 'expedia'] as const
@@ -238,7 +238,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
     lowReplies: replies.low, holdReplies: replies.hold, otherReplies: replies.other,
     claims: claims.due, claimsUnconfirmed: claims.unconfirmed,
     noFeeStays: prep ? prep.open.filter((p: any) => p.noFees).map((p: any) => ({ unit: nameOf(str(p.unit)), guest: str(p.guest), checkIn: str(p.checkIn), checkOut: str(p.checkOut), channel: chanName(str(p.source)) })) : [],
-    statementMonth: prep ? prep.label.replace(/\s+\d{4}$/, '') : '',
+    statementKey: prep?.month, statementMonth: prep ? prep.label.replace(/\s+\d{4}$/, '') : '',
     disputes: disputes.map(d => ({ id: d.id, unit: nameOf(d.unit), score: scoreOf(d.rating, d.channel), channel: chanName(d.channel), date: etDay(d.date), ground: d.ground, quote: d.quote, evidence: d.evidence })),
     refresh: {
       // A unit in today's list is already in hand; the emptiest calendars have the most to gain.

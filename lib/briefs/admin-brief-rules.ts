@@ -40,6 +40,7 @@ export type AdminFacts = {
   claimsUnconfirmed: { n: number; total: number; oldest: string | null }
   noFeeStays: NoFeeStay[]
   statementMonth: string   // "December"
+  statementKey?: string    // "2026-12": the Owner audit page opens on this month
   disputes: Dispute[]
   refresh: { next: { unit: string; booked14: number | null }[]; never: number; due: number }
   done: { label: string; value: string }[]
@@ -82,6 +83,11 @@ const CH: Record<string, string> = { airbnb2: 'Airbnb', bookingCom: 'Booking.com
 const PROBLEM: Record<string, string> = { delisted: 'Removed', suspended: 'Suspended', failed: 'Failing', disconnected: 'Disconnected' }
 const LONG: Record<string, string> = { delisted: 'page removed', suspended: 'suspended', failed: 'connection failing', disconnected: 'disconnected' }
 const clip = (s: string, n: number) => { const t = s.replace(/\s+/g, ' ').trim(); if (t.length <= n) return t; const c = t.slice(0, n); return c.slice(0, Math.max(c.lastIndexOf(' '), n - 20)).replace(/[\s,;:.]+$/, '') + '…' }
+/** The month whose folios need fixing. Through the 10th that is last month until every statement is signed off, and
+ *  also while Guesty has not made its statements yet (the first days): that is when a fix still counts. The Owner
+ *  audit page moves on to the new month then, and on Jan 1 2027 the email dropped two open December folios with it. */
+export const prepMonth = (today: string, pagePick: string, prev: { month: string; statements: number; unsigned: boolean }) =>
+  Number(today.slice(8, 10)) <= 10 && (prev.statements === 0 || prev.unsigned) ? prev.month : pagePick
 /** "Rustic 16 - 1BR" reads "Rustic 16": the size is noise when the unit is named. */
 export const plainUnit = (label: string) => label.replace(/\s+-\s+(\d+\s*(br|bd|b)\b.*|studio.*|stu\b.*|suite.*)$/i, '').trim()
 
@@ -136,7 +142,7 @@ export function todos(f: AdminFacts, who: Who = WHO): Todo[] {
       title: `Add the cleaning fee to ${count(f.noFeeStays.length, 'stay')} at ${listOf(byUnit, 2)}`,
       why: f.noFeeStays.slice(0, 4).map(s => `${s.guest.split(/\s+/)[0] || 'Guest'}, ${md(s.checkIn)} to ${md(s.checkOut)} (${s.channel})`).join('; ') + (f.noFeeStays.length > 4 ? `; and ${f.noFeeStays.length - 4} more` : '') + '. The folio has no fees at all.',
       next: `Fix both folios before the ${f.statementMonth} statements go out.`.replace('both folios', f.noFeeStays.length === 1 ? 'the folio' : f.noFeeStays.length === 2 ? 'both folios' : 'the folios'),
-      who: who.statements, isNew: false, link: { label: 'Open Owner audit', path: '/owner-audit' },
+      who: who.statements, isNew: false, link: { label: 'Open Owner audit', path: '/owner-audit' + (f.statementKey ? `?month=${f.statementKey}` : '') },
     })
   }
   if (late.length) out.push({
