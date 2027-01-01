@@ -12,7 +12,8 @@
 //               that means we need to check it"). Hours come ONLY from time a person entered: hours set in
 //               Lighthouse, else the job's Breezeway Labor cost lines ÷ $40. The Breezeway clock is shown for
 //               reference and never bills. Nothing entered = "No time entered" (Needs team).
-//   VENDOR      (Jon, 2027-01-01) a job an outside vendor did (doer not on our Homebase roster) is Not billed.
+//   VENDOR      (Jon, 2027-01-01) a job an outside vendor did is Not billed. A vendor is a doer on the vendor list
+//               (VENDOR_BUILT_IN + billing_rules.vendors), never just "not on Homebase": an off-roster doer is Check this.
 //   CARRIED     (Jon, 2027-01-01) a billable job that missed an earlier month's billables shows on the first unsent
 //               month, with its own date and a "Not billed last month" flag.
 //   DELIVERY    a task about delivering / picking up / buying, with no install or repair words, is $0.
@@ -51,6 +52,21 @@ export const isLaborType = (type: unknown) => /^\s*labou?r\b/i.test(str(type))
 // holds with no setting; billing_rules.neverBill can only ADD buildings, never take one off.
 export const NEVER_BILL_BUILT_IN: { token: string; label: string }[] = [{ token: '17west', label: '17 West' }]
 export const MAX_NEVER_BILL = 20
+
+// THE VENDOR LIST (Penny 1-1 audit): only these doers are outside vendors. billing_rules.vendors can only ADD names.
+export const VENDOR_BUILT_IN: string[] = ['opal works']
+export const MAX_VENDORS = 30
+const foldName = (v: unknown) => str(v).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+export function vendorList(v: unknown): string[] {
+  const out = [...VENDOR_BUILT_IN]
+  for (const x of (Array.isArray(v) ? v : []).slice(0, MAX_VENDORS)) { const k = foldName(x); if (k.length >= 3 && out.indexOf(k) < 0) out.push(k) }
+  return out
+}
+/** True when the doer's name holds a listed vendor name as whole words ("Opal Works LLC" matches "opal works"). */
+export function vendorHit(name: unknown, list: string[]): boolean {
+  const n = ' ' + foldName(name) + ' '
+  return n.trim() !== '' && list.some(k => n.indexOf(' ' + k + ' ') >= 0)
+}
 const tokenOf = (v: unknown) => str(v).toLowerCase().replace(/[^a-z0-9]+/g, '')
 /** The setting's list, cleaned (letters, digits, spaces; 2-30 chars; deduped; capped) plus the built-in ones. */
 export function neverBillList(v: unknown): { token: string; label: string }[] {
@@ -100,8 +116,10 @@ export type RuleInput = {
   laborEntered?: number
   /** 'YYYY-MM' when this job missed that month's billables and is carried onto a later month. */
   carriedFrom?: string | null
-  /** The doer's name when an outside vendor did the job (not on our Homebase roster), else null. */
+  /** The doer's name when a listed vendor (vendorHit) did the job, else null. */
   vendor?: string | null
+  /** The doer's name when they are on neither the Homebase roster nor the vendor list: billed as usual, Check this. */
+  offRoster?: string | null
 }
 export type RuleView = {
   bucket: RuleBucket
@@ -247,6 +265,7 @@ export function judgeTask(t: RuleInput): RuleView {
   if (amount > CHECK_OVER_USD) checks.push('over $' + CHECK_OVER_USD)
   if (!t.hasOwner) checks.push('no owner')
   for (const f of t.legacyFlags || []) if (CHECK_LEGACY[f] && f !== 'no_owner') checks.push(CHECK_LEGACY[f])
+  if (t.offRoster) checks.push('doer ' + str(t.offRoster).split(/\s+/)[0] + ' not on Homebase roster')
   if (checks.length) { flags.push('check_this'); why.check_this = checks.join('; ') }
   const bucket: RuleBucket = flags.includes('missing_proof') || flags.includes('no_time_entered') ? 'needs_team' : 'ready'
   // The clock no longer bills, so a timer left running can't inflate a bill: nothing waits on hours beyond "No time entered".
@@ -260,7 +279,7 @@ export function judgeTask(t: RuleInput): RuleView {
  * rooms and people live here, never in code.
  */
 export type ReportMarket = { channel: string; tag: string }
-export type RulesSetting = { enabled: boolean; from: string; report: { enabled: boolean; markets: Record<string, ReportMarket> }; neverBill: { token: string; label: string }[] }
+export type RulesSetting = { enabled: boolean; from: string; report: { enabled: boolean; markets: Record<string, ReportMarket> }; neverBill: { token: string; label: string }[]; vendors: string[] }
 export function readRulesSetting(raw: unknown): RulesSetting {
   let o: any = raw
   if (typeof o === 'string') { try { o = JSON.parse(o) } catch { o = null } }
@@ -271,7 +290,7 @@ export function readRulesSetting(raw: unknown): RulesSetting {
     const ch = str(rm[k] && rm[k].channel).trim(), tag = str(rm[k] && rm[k].tag).trim()
     if (/^[CG][A-Z0-9]{6,15}$/.test(ch)) markets[k] = { channel: ch, tag: /^U[A-Z0-9]{6,15}$/.test(tag) ? tag : '' }
   }
-  return { enabled: !!(o && o.enabled === true), from, report: { enabled: !!(o && o.report && o.report.enabled === true), markets }, neverBill: neverBillList(o && o.neverBill) }
+  return { enabled: !!(o && o.enabled === true), from, report: { enabled: !!(o && o.report && o.report.enabled === true), markets }, neverBill: neverBillList(o && o.neverBill), vendors: vendorList(o && o.vendors) }
 }
 
 // ── The missing-proof report (Gus's path, 2026-12-15) ────────────────────────────────────────────

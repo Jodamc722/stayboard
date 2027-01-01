@@ -19,7 +19,7 @@ import { getEmployeeNames, nameMatchesRoster } from './homebase'
 import { getSetting, setSetting, getOpsPresets } from './app-settings'
 import { classify, loadModel, type Billable } from './billable-model'
 import { isExteriorCleanName, isDeepOrPressureWash } from './billing-engineer-rules'
-import { judgeTask, cleanTitle, readRulesSetting, underRules, neverBillHit, isLaborType, RULES_KEY, RULE_FLAG_LABEL, type RuleView } from './billing-rules'
+import { judgeTask, cleanTitle, readRulesSetting, underRules, neverBillHit, vendorHit, isLaborType, RULES_KEY, RULE_FLAG_LABEL, type RuleView } from './billing-rules'
 import { marketKnown } from './segments'
 import { BILLING_SENT_KEY, carryTargets, sentIdsOf, billingMarketOf } from './billing-carry'
 
@@ -507,6 +507,8 @@ async function cachedEmployeeNames(): Promise<string[]> {
   return names
 }
 
+const doerOf = (t: { finishedBy?: string | null; assignees: { name?: string | null }[] }): string => String(t.finishedBy || (t.assignees[0] && t.assignees[0].name) || '')
+
 export async function billingRange(rFrom: string, rTo: string, opts: { forceRules?: boolean; carriedFrom?: string } = {}): Promise<{ tasks: BillingTask[]; owners: OwnerGroup[]; missingDetail: number }> {
   const db = supabaseAdmin()
   const [raw, owners] = await Promise.all([rangeTasks(rFrom, rTo), ownerMap()])
@@ -833,7 +835,9 @@ export async function billingRange(rFrom: string, rTo: string, opts: { forceRule
       t.rule = judgeTask({
         name: t.name, description: t.description, department: t.department, actualMinutes: t.actualMinutes, billedHours: t.billedHours,
         laborEntered, carriedFrom: t.carriedFrom,
-        vendor: t.crew === 'vendor' ? (t.finishedBy || (t.assignees[0] && t.assignees[0].name) || 'a vendor') : null,
+        // Off the Homebase roster is not enough to call it a vendor (Penny 1-1: in-house techs missing from Homebase).
+        vendor: t.crew === 'vendor' && vendorHit(doerOf(t), rulesSetting.vendors) ? doerOf(t) : null,
+        offRoster: t.crew === 'vendor' && !vendorHit(doerOf(t), rulesSetting.vendors) ? doerOf(t) : null,
         itemsOwner: ownerItems(t) - laborEntered, excluded: t.excluded, routine: !!t.routine || isDepartureCleanName(t.name),
         evidence: t.evidence ? { photos: Number(t.evidence.photos) || 0, words: Number(t.evidence.words) || 0, answered: Number(t.evidence.answered) || 0, items: Number(t.evidence.items) || 0 } : null,
         legacyFlags: f, hasOwner: !!t.ownerId,
