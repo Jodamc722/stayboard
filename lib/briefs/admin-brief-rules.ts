@@ -82,6 +82,11 @@ const CH: Record<string, string> = { airbnb2: 'Airbnb', bookingCom: 'Booking.com
 const PROBLEM: Record<string, string> = { delisted: 'Removed', suspended: 'Suspended', failed: 'Failing', disconnected: 'Disconnected' }
 const LONG: Record<string, string> = { delisted: 'page removed', suspended: 'suspended', failed: 'connection failing', disconnected: 'disconnected' }
 const clip = (s: string, n: number) => { const t = s.replace(/\s+/g, ' ').trim(); if (t.length <= n) return t; const c = t.slice(0, n); return c.slice(0, Math.max(c.lastIndexOf(' '), n - 20)).replace(/[\s,;:.]+$/, '') + '…' }
+/** The month whose folios need fixing. Through the 10th that is last month until every statement is signed off, and
+ *  also while Guesty has not made its statements yet (the first days): that is when a fix still counts. The Owner
+ *  audit page moves on to the new month then, and on Jan 1 2027 the email dropped two open December folios with it. */
+export const prepMonth = (today: string, pagePick: string, prev: { month: string; statements: number; unsigned: boolean }) =>
+  Number(today.slice(8, 10)) <= 10 && (prev.statements === 0 || prev.unsigned) ? prev.month : pagePick
 /** "Rustic 16 - 1BR" reads "Rustic 16": the size is noise when the unit is named. */
 export const plainUnit = (label: string) => label.replace(/\s+-\s+(\d+\s*(br|bd|b)\b.*|studio.*|stu\b.*|suite.*)$/i, '').trim()
 

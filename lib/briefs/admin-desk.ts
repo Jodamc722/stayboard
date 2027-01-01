@@ -21,7 +21,7 @@ import { pageRows } from '@/lib/db-page'
 import { cleanText } from '@/lib/api-v1-text'
 import { noCodes } from './field-recap'
 import { buildScorecards, briefTiles, type Scorecards } from '@/lib/scorecards'
-import { buildAdminEmail, maskFacts, needsHold, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
+import { buildAdminEmail, maskFacts, needsHold, prepMonth, plainUnit, addDays, WHO, type AdminFacts, type OffUnit, type LowReply, type HoldReply, type ClaimDue, type Who } from './admin-brief-rules'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://lighthouse-stay.vercel.app'
 const str = (v: any) => (v == null ? '' : String(v)).trim()
@@ -123,7 +123,7 @@ async function statementPrep(): Promise<{ label: string; statements: number; rev
   const [y, m] = et.slice(0, 7).split('-').map(Number)
   const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7)
   const prevUnsigned = Number(et.slice(8, 10)) <= 10 ? await prevMonthUnsigned(prev).catch(() => false) : false
-  const month = defaultAuditMonth(months, { prevUnsigned })
+  const month = prepMonth(et, defaultAuditMonth(months, { prevUnsigned }), { month: prev, statements: months.find(x => x.m === prev)?.statements || 0, unsigned: prevUnsigned })
   if (!month) return null
   const d: any = await getAudit(month)
   const resolved = (p: any) => p.splitDone || (p.cleaningAmt != null && p.rmAmt != null) || !!p.saved
