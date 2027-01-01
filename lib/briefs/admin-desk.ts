@@ -115,7 +115,7 @@ async function removalCandidates(): Promise<{ list: Fightable[]; lowTotal: numbe
   return { list: sorted(list), lowTotal: low.length, by: 'keywords' }
 }
 
-async function statementPrep(): Promise<{ label: string; statements: number; review: number; action: number; prepOpen: number; signedOff: number; open: any[] } | null> {
+async function statementPrep(): Promise<{ month: string; label: string; statements: number; review: number; action: number; prepOpen: number; signedOff: number; open: any[] } | null> {
   const { getAuditMonths, getAudit } = await import('@/lib/owner-audit-cache')
   const { defaultAuditMonth, prevMonthUnsigned } = await import('@/lib/owner-audit')
   const months = await getAuditMonths()
@@ -128,7 +128,7 @@ async function statementPrep(): Promise<{ label: string; statements: number; rev
   const d: any = await getAudit(month)
   const resolved = (p: any) => p.splitDone || (p.cleaningAmt != null && p.rmAmt != null) || !!p.saved
   const open = ((d.prep || []) as any[]).filter(p => !resolved(p)).sort((a, b) => str(a.checkIn).localeCompare(str(b.checkIn)))
-  return { label: str(d.label) || month, statements: Number(d.totals?.statements) || 0, review: Number(d.totals?.review) || 0, action: Number(d.totals?.action) || 0, prepOpen: open.length, signedOff: Number(d.totals?.signedOff) || 0, open }
+  return { month, label: str(d.label) || month, statements: Number(d.totals?.statements) || 0, review: Number(d.totals?.review) || 0, action: Number(d.totals?.action) || 0, prepOpen: open.length, signedOff: Number(d.totals?.signedOff) || 0, open }
 }
 
 const MAJORS = ['airbnb2', 'bookingCom', 'homeaway2', 'expedia'] as const
@@ -238,7 +238,7 @@ export async function buildAdminBrief(): Promise<{ subject: string; html: string
     lowReplies: replies.low, holdReplies: replies.hold, otherReplies: replies.other,
     claims: claims.due, claimsUnconfirmed: claims.unconfirmed,
     noFeeStays: prep ? prep.open.filter((p: any) => p.noFees).map((p: any) => ({ unit: nameOf(str(p.unit)), guest: str(p.guest), checkIn: str(p.checkIn), checkOut: str(p.checkOut), channel: chanName(str(p.source)) })) : [],
-    statementMonth: prep ? prep.label.replace(/\s+\d{4}$/, '') : '',
+    statementKey: prep?.month, statementMonth: prep ? prep.label.replace(/\s+\d{4}$/, '') : '',
     disputes: disputes.map(d => ({ id: d.id, unit: nameOf(d.unit), score: scoreOf(d.rating, d.channel), channel: chanName(d.channel), date: etDay(d.date), ground: d.ground, quote: d.quote, evidence: d.evidence })),
     refresh: {
       // A unit in today's list is already in hand; the emptiest calendars have the most to gain.

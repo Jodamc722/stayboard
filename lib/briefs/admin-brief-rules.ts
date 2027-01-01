@@ -40,6 +40,7 @@ export type AdminFacts = {
   claimsUnconfirmed: { n: number; total: number; oldest: string | null }
   noFeeStays: NoFeeStay[]
   statementMonth: string   // "December"
+  statementKey?: string    // "2026-12": the Owner audit page opens on this month
   disputes: Dispute[]
   refresh: { next: { unit: string; booked14: number | null }[]; never: number; due: number }
   done: { label: string; value: string }[]
@@ -141,7 +142,7 @@ export function todos(f: AdminFacts, who: Who = WHO): Todo[] {
       title: `Add the cleaning fee to ${count(f.noFeeStays.length, 'stay')} at ${listOf(byUnit, 2)}`,
       why: f.noFeeStays.slice(0, 4).map(s => `${s.guest.split(/\s+/)[0] || 'Guest'}, ${md(s.checkIn)} to ${md(s.checkOut)} (${s.channel})`).join('; ') + (f.noFeeStays.length > 4 ? `; and ${f.noFeeStays.length - 4} more` : '') + '. The folio has no fees at all.',
       next: `Fix both folios before the ${f.statementMonth} statements go out.`.replace('both folios', f.noFeeStays.length === 1 ? 'the folio' : f.noFeeStays.length === 2 ? 'both folios' : 'the folios'),
-      who: who.statements, isNew: false, link: { label: 'Open Owner audit', path: '/owner-audit' },
+      who: who.statements, isNew: false, link: { label: 'Open Owner audit', path: '/owner-audit' + (f.statementKey ? `?month=${f.statementKey}` : '') },
     })
   }
   if (late.length) out.push({
