@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic'
 export default function ScheduleLinksPage() {
   return (
     <Shell>
+      <div className="stay-strict hidden" />
       <header className="mb-5">
         <p className="text-[11px] uppercase tracking-[0.18em] text-muted font-semibold flex items-center gap-1.5"><Link2 size={13} /> Scheduler</p>
         <h1 className="text-3xl font-bold text-ink mt-1 tracking-tight">Team schedule links</h1>

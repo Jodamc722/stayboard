@@ -303,6 +303,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
   const ehNot = (n: string) => !!eh && eh.all.skip.some(x => samePerson(x, n))
   const ehDup = new Set(eh ? eh.all.dups.map(x => x.listingId) : [])
   const ehEst = new Set(eh ? eh.all.estimated.map(x => x.listingId) : [])
+  const ehSame = new Set(eh ? eh.all.estimated.filter(x => (x as any).sameSize).map(x => x.listingId) : [])
   // Bree 12-31: a lock-off part folded into its combined clean (Arya 1002-1 under 1002 Full) shows no time of its own and
   // leaves the person's clean count, so the strip, the rows and the chip all count the turn once.
   const ehFold = eh ? foldedParts(eh.all.dups, [...eh.all.people.flatMap(p => p.cleans), ...eh.all.unassigned.cleans]) : new Map<string, string>()
@@ -313,7 +314,7 @@ export async function buildFieldRun(market: FieldMarket, lang: BriefLang = 'en',
     if (into) return ` <span style="${T.muted};font-size:11.5px">· ${pick('duplicate task, counted in', 'tarea duplicada, contada en')} ${esc(unitShort(into))}</span>`
     const m = rowMinFor(str(c.lid), c.assignee.split(','), eh.all.unitMin, eh.all.allow, ehNot)
     // Bree 12-30: a unit with no DRR time says so; a second live departure clean on the unit is counted once and named.
-    return ` <span style="${T.muted};font-size:11.5px">· ${m == null ? pick('no time set', 'sin tiempo asignado') : hm(m) + (ehEst.has(str(c.lid)) ? ' ' + pick('est. (sides added)', 'est. (suma de las partes)') : '')}${ehDup.has(str(c.lid)) ? ' · ' + pick('duplicate task', 'tarea duplicada') : ''}</span>`
+    return ` <span style="${T.muted};font-size:11.5px">· ${m == null ? pick('no time set', 'sin tiempo asignado') : hm(m) + (ehEst.has(str(c.lid)) ? ' ' + (ehSame.has(str(c.lid)) ? pick('est. (same-size units)', 'est. (unidades del mismo tamaño)') : pick('est. (sides added)', 'est. (suma de las partes)')) : '')}${ehDup.has(str(c.lid)) ? ' · ' + pick('duplicate task', 'tarea duplicada') : ''}</span>`
   }
   const stateOf = (c: Clean) => c.state === 'done' ? pill(t('done'), 'green') : c.state === 'running' ? pill(t('in progress'), 'amber') : `<span style="${T.faint}">${pick('scheduled', 'programada')}</span>`
   const ownerOf = (c: Clean) => /UNASSIGNED/.test(c.assignee) ? '' : personName(first(c.lead || c.assignee.split(',')[0].trim()))

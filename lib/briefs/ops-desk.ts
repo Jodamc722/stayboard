@@ -57,7 +57,9 @@ export async function buildOpsDesk(): Promise<Built> {
     const x = ehOf(mk); if (!x) return ''
     const st = ehStaff?.markets[mk]
     const miss = x.missing.length ? ` + ${x.missing.length} clean${x.missing.length === 1 ? '' : 's'} with no time` : ''
-    return `<p style="margin:4px 0 2px;font-size:12.5px;color:#0A175F"><b>Total hours allocated: ${hm(x.total.expectedMin)}</b>${miss} · ${x.people.length} housekeeper${x.people.length === 1 ? '' : 's'}</p>`
+    const nEst = [...x.people.flatMap((p: any) => p.cleans), ...x.unassigned.cleans].filter((c: any) => c.estFrom).length
+    const est = nEst ? ` (incl. ${nEst} clean${nEst === 1 ? '' : 's'} estimated from same-size units)` : ''
+    return `<p style="margin:4px 0 2px;font-size:12.5px;color:#0A175F"><b>Total hours allocated: ${hm(x.total.expectedMin)}</b>${est}${miss} · ${x.people.length} housekeeper${x.people.length === 1 ? '' : 's'}</p>`
       + (st ? `<p style="margin:0 0 4px;font-size:12.5px;color:#0A175F">${esc(st.en)}</p>` : '')
   }
 
