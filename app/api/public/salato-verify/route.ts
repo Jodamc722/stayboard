@@ -55,19 +55,15 @@ const RES_NOTES_FIELD = '695f16830cb54c001400b3ff' // Guesty reservation "reserv
 function str(v: any): string { return typeof v === 'string' ? v : (v == null ? '' : String(v)) }
 function keyFor(rid: string) { return 'sv:' + rid }
 
-// THE LINK DIES WITH THE STAY (2026-09-28 audit, B-16). The signed token never expired, so a link
-// kept answering with the guest's name, dates and confirmation code — and kept accepting uploads —
-// long after checkout. Two days of grace covers a late check-out and the desk's follow-up; after
-// that the link answers 410. The team's own view of a finished verification is on the board, not here.
-// 30 days (Jon, 2026-10-29: "it works anytime the front desk accesses it"): the desk can verify a
-// guest before arrival, during the stay, on departure day or after — any time in the month after.
-const VERIFY_GRACE_DAYS = 30
-function ymdET(d: Date): string { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d) }
-function daysAgoET(n: number): string { const d = new Date(ymdET(new Date()) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10) }
-const EXPIRED = () => NextResponse.json({ ok: false, expired: true, error: 'This verification link has expired — the stay has ended.' }, { status: 410 })
+// THE LINK STAYS OPEN (Jon, 2026-12-18: "make sure that verification is always available even after
+// check-in date in case we need to follow up with them"). It used to die two days after checkout
+// (2026-09-28 audit, B-16), then thirty (2026-10-29). Both cut the desk off from following up with a
+// guest it had not verified in time. The link is still a server-signed token for one Salato stay,
+// and a stay that is already verified still refuses a second submission, so an old link can at most
+// complete the one verification that is missing — which is exactly what the desk needs it for.
 
 // Confirm the reservation id belongs to a Salato listing; return light guest/unit detail.
-async function loadSalatoRes(db: any, rid: string): Promise<{ ok: boolean; expired?: boolean; unit?: string; guestName?: string; guestFirst?: string; checkIn?: string; checkOut?: string; nights?: number; guests?: number | null; confirmationCode?: string }> {
+async function loadSalatoRes(db: any, rid: string): Promise<{ ok: boolean; unit?: string; guestName?: string; guestFirst?: string; checkIn?: string; checkOut?: string; nights?: number; guests?: number | null; confirmationCode?: string }> {
   if (!rid || !/^[a-z0-9]{6,40}$/i.test(rid)) return { ok: false }
   const { data: r } = await db.from('guesty_reservations').select('id,listing_id,guest_name,check_in,check_out,nights,raw').eq('id', rid).maybeSingle()
   if (!r) return { ok: false }
@@ -76,8 +72,6 @@ async function loadSalatoRes(db: any, rid: string): Promise<{ ok: boolean; expir
   // The gate reads the SAME editable set as the board — a unit added at /salato → Units can be
   // verified immediately; before this it was refused because its name did not say "Salato".
   if (!(await isSalatoListing(db, String(r.listing_id), l))) return { ok: false }
-  const co = str(r.check_out).slice(0, 10)
-  if (co && co < daysAgoET(VERIFY_GRACE_DAYS)) return { ok: false, expired: true }
   const raw = r.raw || {}
   const guest = raw.guest || {}
   const full = r.guest_name || raw.guestName || guest.fullName || [guest.firstName, guest.lastName].filter(Boolean).join(' ') || ''
@@ -100,7 +94,6 @@ export async function GET(req: NextRequest) {
     if (!rid) return NextResponse.json({ ok: false, error: 'This verification link is not valid.' }, { status: 404 })
     const db = supabaseAdmin()
     const info = await loadSalatoRes(db, rid)
-    if (info.expired) return EXPIRED()
     if (!info.ok) return NextResponse.json({ ok: false, error: 'This verification link is not valid.' }, { status: 404 })
     const rec = await readRecord(db, rid)
     const { rules, version } = await loadSalatoRules(db)
@@ -133,7 +126,6 @@ export async function POST(req: NextRequest) {
     if (!rid) return NextResponse.json({ ok: false, error: 'This verification link is not valid.' }, { status: 404 })
     const db = supabaseAdmin()
     const info = await loadSalatoRes(db, rid)
-    if (info.expired) return EXPIRED()
     if (!info.ok) return NextResponse.json({ ok: false, error: 'This verification link is not valid.' }, { status: 404 })
 
     // REOPEN: a verification was done incorrectly — reset it to pending so the guest can redo it.

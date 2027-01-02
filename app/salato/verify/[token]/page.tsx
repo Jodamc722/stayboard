@@ -44,21 +44,34 @@ function deriveInitials(name: string): string {
 // Shell + Detail MUST live at module scope. Defining them inside SalatoVerify (as before) gave them a
 // brand-new function identity on every render, so each keystroke made React remount the entire tree —
 // which blurred whatever input the guest was typing in ("it kicks me out of the box"). Hoisting fixes it.
+// SALATO LOOK (Jon, 2026-12-18: "rebrand it to look like Salato"). The guest is checking in to
+// Salato, so the page wears the building's printed house-rules card: the serif SALATO wordmark,
+// the gold wave, POMPANO BEACH, warm sand paper and dark ink. Stay Hospitality stays named in the
+// footer, because we are the ones collecting the ID.
+const SERIF = { fontFamily: 'Georgia, "Times New Roman", serif' }
+const GOLD = '#E4B34C'
+function Wordmark({ size = 34 }: { size?: number }) {
+  return (
+    <div className="text-center">
+      <div style={Object.assign({ fontSize: size }, SERIF)} className="font-bold tracking-[0.08em] text-stone-900 leading-none">SALATO</div>
+      <svg viewBox="0 0 120 10" width={Math.round(size * 3.2)} height="9" className="mx-auto mt-1" aria-hidden="true"><path d="M2 6 Q 32 0 60 5 T 118 4" fill="none" stroke={GOLD} strokeWidth="3" strokeLinecap="round" /></svg>
+      <div className="text-[10px] tracking-[0.38em] text-stone-500 font-medium mt-2">POMPANO BEACH</div>
+    </div>
+  )
+}
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     // A guest opens this on their own phone with no app Shell around it, so it pads for the notch
     // and the home indicator itself. px-safe on the outer element — on the same element as px-4 it
     // would replace the gutter rather than add to it.
-    <div className="min-h-screen bg-neutral-100 text-neutral-900 px-safe">
+    <div className="min-h-screen bg-[#F6F1E7] text-stone-900 px-safe">
       <div className="max-w-xl mx-auto px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        <div className="rounded-2xl bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-800 shadow-lg overflow-hidden mb-4">
-          <div className="p-5">
-            <div className="text-[10px] uppercase tracking-[0.2em] text-amber-300 font-semibold">Stay Hospitality</div>
-            <h1 className="text-2xl font-bold text-white mt-1 tracking-tight">Salato check-in</h1>
-            <p className="text-xs text-neutral-400 mt-1.5">Guest verification</p>
-          </div>
+        <div className="pt-2 pb-5">
+          <Wordmark size={30} />
+          <div className="text-center text-[11px] uppercase tracking-[0.25em] text-stone-500 mt-3">Guest check-in</div>
         </div>
         {children}
+        <div className="text-center text-[11px] text-stone-400 mt-6">Check-in managed by Stay Hospitality</div>
       </div>
     </div>
   )
@@ -83,6 +96,7 @@ export default function SalatoVerify({ params }: { params: { token: string } }) 
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [done, setDone] = useState(false)
+  const [step, setStep] = useState(0)
 
   useEffect(() => {
     fetch('/api/public/salato-verify?token=' + encodeURIComponent(token), { cache: 'no-store' })
@@ -116,14 +130,14 @@ export default function SalatoVerify({ params }: { params: { token: string } }) 
 
   if (done || data.status === 'verified') return (
     <Shell>
-      <div className="rounded-2xl bg-gradient-to-br from-emerald-500 to-emerald-600 shadow-lg overflow-hidden text-center px-6 py-10 text-white">
-        <div className="mx-auto w-16 h-16 rounded-full bg-white/15 ring-4 ring-white/20 flex items-center justify-center text-3xl mb-4">✓</div>
-        <div className="text-[12px] uppercase tracking-[0.2em] font-semibold text-emerald-50/90">Verification complete</div>
-        <h2 className="text-2xl font-bold mt-1 tracking-tight">Welcome to Salato{data.guestFirst ? ', ' + data.guestFirst : ''}!</h2>
-        <p className="text-sm text-emerald-50/90 mt-2 max-w-sm mx-auto">You're all checked in. Thanks for verifying — enjoy your stay. Our front desk is here if you need anything.</p>
+      <div className="rounded-2xl bg-stone-900 shadow-lg overflow-hidden text-center px-6 py-10 text-[#F6F1E7]">
+        <div className="mx-auto w-16 h-16 rounded-full ring-2 flex items-center justify-center text-3xl mb-4" style={{ color: GOLD, borderColor: GOLD, boxShadow: '0 0 0 2px ' + GOLD }}>✓</div>
+        <div className="text-[12px] uppercase tracking-[0.2em] font-semibold" style={{ color: GOLD }}>Check-in complete</div>
+        <h2 style={SERIF} className="text-[26px] font-bold mt-2 tracking-tight">Welcome to Salato{data.guestFirst ? ', ' + data.guestFirst : ''}!</h2>
+        <p className="text-sm text-stone-300 mt-2 max-w-sm mx-auto">You're all checked in. Thanks for verifying — enjoy your stay. Our front desk is here if you need anything.</p>
       </div>
       {(data.unit || data.checkIn || data.checkOut) && (
-        <div className="rounded-2xl border border-neutral-200 bg-white shadow-sm p-5 mt-4">
+        <div className="rounded-2xl border border-stone-200 bg-white shadow-sm p-5 mt-4">
           {data.unit ? <Detail label="Unit" value={data.unit} /> : null}
           {data.checkIn ? <Detail label="Check-in" value={fmtDate(data.checkIn)} /> : null}
           {data.checkOut ? <Detail label="Check-out" value={fmtDate(data.checkOut)} /> : null}
@@ -132,119 +146,175 @@ export default function SalatoVerify({ params }: { params: { token: string } }) 
     </Shell>
   )
 
+  // ONE STEP PER SCREEN (Jon, 2026-12-18: "make the process a bit cleaner, welcome [the guest], have
+  // them go page by page so it's not a scrollable"). Welcome → each house rule → ID → selfie → sign
+  // → review. Nothing about what is collected or sent changed: the same fields, the same POST.
   const rules = data.rules || []
   const defaultInitials = deriveInitials(fullName || data.guestName || '')
   const initialedCount = rules.filter(r => !!(ruleInitials[r.id] || '').trim()).length
   const allInitialed = rules.length > 0 && initialedCount === rules.length
   const canSubmit = !!fullName.trim() && allInitialed && !!sig && !!idPhoto && !!selfie && !busy
+  type Step = { key: string; label: string }
+  const steps: Step[] = [{ key: 'welcome', label: 'Welcome' }]
+    .concat(rules.map((r, i) => ({ key: 'rule:' + r.id, label: 'House rule ' + (i + 1) + ' of ' + rules.length })))
+    .concat([{ key: 'id', label: 'Photo ID' }, { key: 'selfie', label: 'Selfie' }, { key: 'sign', label: 'Signature' }, { key: 'review', label: 'Review' }])
+  const at = Math.min(step, steps.length - 1)
+  const cur = steps[at]
+  const go = (n: number) => { setErr(''); setStep(Math.max(0, Math.min(steps.length - 1, n))); try { window.scrollTo({ top: 0 }) } catch {} }
+  const jumpTo = (key: string) => { const i = steps.findIndex(s => s.key === key); if (i >= 0) go(i) }
+  const primaryBtn = 'w-full rounded-full bg-stone-900 text-[#F6F1E7] font-semibold tracking-wide py-3.5 hover:bg-stone-800 transition-colors disabled:opacity-40'
+  const backBtn = 'rounded-full border border-stone-300 text-neutral-700 font-semibold py-3.5 px-5 hover:bg-neutral-50 transition-colors'
+  const card = 'rounded-2xl border border-stone-200 bg-white shadow-sm p-5'
+
+  // What the Continue button on this step needs before it moves on.
+  const rule = cur.key.indexOf('rule:') === 0 ? rules.find(r => 'rule:' + r.id === cur.key) || null : null
+  const ruleVal = rule ? (ruleInitials[rule.id] || '') : ''
+  const stepReady = cur.key === 'welcome' ? true
+    : rule ? !!ruleVal.trim()
+    : cur.key === 'id' ? !!idPhoto
+    : cur.key === 'selfie' ? !!selfie
+    : cur.key === 'sign' ? (!!fullName.trim() && !!sig)
+    : canSubmit
   const missing = [
-    !allInitialed ? 'initials (' + initialedCount + '/' + rules.length + ')' : '',
+    !allInitialed ? 'house rules (' + initialedCount + '/' + rules.length + ')' : '',
     !idPhoto ? 'ID photo' : '', !selfie ? 'selfie' : '',
     !fullName.trim() ? 'name' : '', !sig ? 'signature' : '',
   ].filter(Boolean)
-  const card = 'rounded-2xl border border-neutral-200 bg-white shadow-sm p-5 mb-4'
-  const primaryBtn = 'w-full rounded-xl bg-neutral-900 text-white font-semibold py-3.5 hover:bg-neutral-800 transition-colors disabled:opacity-40'
 
-  return (
-    <Shell>
-      {err && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
-
-      {/* Auto-filled reservation details */}
+  let body: React.ReactNode = null
+  if (cur.key === 'welcome') {
+    body = (
       <div className={card}>
-        <div className="text-base font-bold mb-2">Welcome{data.guestFirst ? ', ' + data.guestFirst : ''} 👋</div>
-        <Detail label="Name" value={data.guestName || '—'} />
-        <Detail label="Unit" value={data.unit || '—'} />
-        <Detail label="Check-in" value={fmtDate(data.checkIn)} />
-        <Detail label="Check-out" value={fmtDate(data.checkOut)} />
-        {typeof data.nights === 'number' && <Detail label="Nights" value={String(data.nights)} />}
-        {data.guests ? <Detail label="Guests" value={String(data.guests)} /> : null}
-        {data.confirmationCode ? <Detail label="Confirmation" value={data.confirmationCode} /> : null}
+        <div className="text-center pt-1 pb-4">
+          <h2 style={SERIF} className="text-[28px] font-bold tracking-tight">Welcome{data.guestFirst ? ', ' + data.guestFirst : ''}!</h2>
+          <p className="text-sm text-neutral-500 mt-1.5 max-w-sm mx-auto">We're glad you're here. Check-in takes about two minutes.</p>
+        </div>
+        <div className="rounded-xl bg-[#F6F1E7] px-4 py-2 mb-4">
+          <Detail label="Unit" value={data.unit || '—'} />
+          <Detail label="Check-in" value={fmtDate(data.checkIn)} />
+          <Detail label="Check-out" value={fmtDate(data.checkOut)} />
+          {typeof data.nights === 'number' && <Detail label="Nights" value={String(data.nights)} />}
+          {data.confirmationCode ? <Detail label="Confirmation" value={data.confirmationCode} /> : null}
+        </div>
+        <div className="text-[13px] font-semibold text-neutral-800 mb-2">Here's what we'll ask for</div>
+        <ol className="space-y-1.5 text-[13px] text-neutral-600">
+          <li className="flex gap-2"><span className="font-bold" style={{ color: GOLD }}>1</span>Read and initial the {rules.length} house rules</li>
+          <li className="flex gap-2"><span className="font-bold" style={{ color: GOLD }}>2</span>A photo of your government ID</li>
+          <li className="flex gap-2"><span className="font-bold" style={{ color: GOLD }}>3</span>A quick selfie</li>
+          <li className="flex gap-2"><span className="font-bold" style={{ color: GOLD }}>4</span>Your signature</li>
+        </ol>
       </div>
-
-      {/* House & building rules — mirrors the printed SALATO Pompano Beach house-rules card:
-          branding, intro, the four rule cards (each initialed to agree), and the IMPORTANT bar. */}
+    )
+  } else if (rule) {
+    const ri = rules.indexOf(rule)
+    const lines = String(rule.body || '').split('\n').map(s => s.trim()).filter(Boolean)
+    const ok = !!ruleVal.trim()
+    body = (
       <div className={card}>
-        {/* Salato branding */}
-        <div className="text-center mb-4">
-          <div style={{ fontFamily: 'Georgia, "Times New Roman", serif' }} className="text-[34px] font-bold tracking-[0.06em] text-neutral-900 leading-none">SALATO</div>
-          <svg viewBox="0 0 120 10" width="112" height="9" className="mx-auto mt-1" aria-hidden="true"><path d="M2 6 Q 32 0 60 5 T 118 4" fill="none" stroke="#E4B34C" strokeWidth="3" strokeLinecap="round" /></svg>
-          <div className="text-[10px] tracking-[0.38em] text-neutral-400 font-medium mt-2">POMPANO BEACH</div>
+        {ri === 0 && <p className="text-[12.5px] text-neutral-500 leading-relaxed mb-4">{SALATO_RULES_INTRO}</p>}
+        <div className="flex items-center gap-2.5 mb-3">
+          <div className={'shrink-0 h-7 w-7 rounded-full flex items-center justify-center text-sm font-bold ' + (ok ? 'bg-emerald-500 text-white' : 'bg-stone-900 text-[#E4B34C]')}>{ok ? '✓' : (ri + 1)}</div>
+          <div style={SERIF} className="text-lg font-bold leading-tight">{rule.title}</div>
         </div>
-        {/* Intro */}
-        <p className="text-[13px] text-neutral-600 text-center leading-relaxed max-w-md mx-auto mb-4">{SALATO_RULES_INTRO}</p>
-        <div className="flex items-center justify-between mb-3">
-          <div className="text-[11px] text-neutral-400">Read each rule and add your initials to agree</div>
-          <div className={'shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full ' + (allInitialed ? 'bg-emerald-100 text-emerald-700' : 'bg-neutral-100 text-neutral-600')}>{allInitialed ? '✓ Done' : (initialedCount + ' / ' + rules.length)}</div>
-        </div>
-        {rules.length === 0 ? <div className="text-neutral-400 text-sm">No rules to review.</div> : (
-          <div className="grid sm:grid-cols-2 gap-3">
-            {rules.map((r, i) => {
-              const val = ruleInitials[r.id] || ''
-              const ok = !!val.trim()
-              const lines = String(r.body || '').split('\n').map(s => s.trim()).filter(Boolean)
-              return (
-                <div key={r.id} className={'rounded-xl border p-4 flex flex-col transition-colors ' + (ok ? 'border-emerald-300 bg-emerald-50/40' : 'border-neutral-200 bg-neutral-50')}>
-                  <div className="flex items-center gap-2 mb-2.5">
-                    <div className={'shrink-0 h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold ' + (ok ? 'bg-emerald-500 text-white' : 'bg-neutral-900 text-white')}>{ok ? '✓' : (i + 1)}</div>
-                    <div className="text-[13.5px] font-bold uppercase tracking-wide leading-tight text-neutral-900">{r.title}</div>
-                  </div>
-                  <ul className="space-y-1.5 mb-3 flex-1">
-                    {lines.map((ln, li) => (
-                      <li key={li} className="flex gap-2 text-[12.5px] text-neutral-600 leading-snug">
-                        <span className="text-neutral-400 leading-none mt-[3px]">•</span><span>{ln}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <div className="mt-auto rounded-lg border border-dashed border-neutral-300 bg-white p-2 flex items-center gap-2">
-                    <div className="flex-1 text-[11px] text-neutral-500 leading-tight">Initials to agree{defaultInitials ? ' (' + defaultInitials + ')' : ''}</div>
-                    <input value={val} aria-label={'Initials for ' + r.title} placeholder="—" autoCapitalize="characters" autoComplete="off" inputMode="text"
-                      onFocus={() => { if (!(ruleInitials[r.id] || '').trim() && defaultInitials) setRuleInitials(prev => Object.assign({}, prev, { [r.id]: defaultInitials })) }}
-                      onChange={e => { const v = e.target.value.toUpperCase().replace(/[^A-Z\s.]/g, '').slice(0, 6); setRuleInitials(prev => Object.assign({}, prev, { [r.id]: v })) }}
-                      className={'w-16 h-10 shrink-0 rounded-lg border-2 text-base font-bold tracking-widest text-center uppercase ' + (ok ? 'border-emerald-400 text-emerald-700 bg-emerald-50' : 'border-neutral-300 text-neutral-900')} />
-                  </div>
-                </div>
-              )
-            })}
+        <ul className="space-y-2 mb-5">
+          {lines.map((ln, li) => (
+            <li key={li} className="flex gap-2 text-[14px] text-neutral-700 leading-snug"><span className="text-neutral-400 leading-none mt-[4px]">•</span><span>{ln}</span></li>
+          ))}
+        </ul>
+        {ri === rules.length - 1 && (
+          <div className="mb-4 rounded-xl bg-amber-400 text-neutral-900 px-4 py-3 text-[12.5px] leading-snug">
+            <span className="font-extrabold">IMPORTANT:</span> <span className="font-semibold">{SALATO_RULES_IMPORTANT}</span>
           </div>
         )}
-        {/* IMPORTANT bar — matches the printed card's yellow footer */}
-        <div className="mt-4 rounded-xl bg-amber-400 text-neutral-900 px-4 py-3 text-[12.5px] leading-snug">
-          <span className="font-extrabold">IMPORTANT:</span> <span className="font-semibold">{SALATO_RULES_IMPORTANT}</span>
+        <div className={'rounded-xl border-2 border-dashed p-3 flex items-center gap-3 ' + (ok ? 'border-emerald-300 bg-emerald-50/50' : 'border-neutral-300')}>
+          <div className="flex-1 text-[13px] text-neutral-600 leading-tight">Type your initials to agree</div>
+          <input value={ruleVal} aria-label={'Initials for ' + rule.title} placeholder={defaultInitials || '—'} autoCapitalize="characters" autoComplete="off" inputMode="text"
+            onChange={e => { const v = e.target.value.toUpperCase().replace(/[^A-Z\s.]/g, '').slice(0, 6); setRuleInitials(prev => Object.assign({}, prev, { [rule.id]: v })) }}
+            className={'w-20 h-12 shrink-0 rounded-lg border-2 text-lg font-bold tracking-widest text-center uppercase ' + (ok ? 'border-emerald-400 text-emerald-700 bg-white' : 'border-neutral-300 text-neutral-900')} />
         </div>
+        {!ok && defaultInitials && (
+          <button type="button" onClick={() => setRuleInitials(prev => Object.assign({}, prev, { [rule.id]: defaultInitials }))}
+            className="mt-2 text-[13px] font-semibold text-neutral-700 underline">Use {defaultInitials}</button>
+        )}
       </div>
-
-      {/* ID photo */}
+    )
+  } else if (cur.key === 'id') {
+    body = (
       <div className={card}>
-        <div className="text-base font-bold mb-1">Photo of your ID</div>
-        <p className="text-xs text-neutral-500 mb-3">Take a clear photo of your government-issued ID — make sure all corners and text are readable.</p>
+        <div style={SERIF} className="text-xl font-bold mb-1">Photo of your ID</div>
+        <p className="text-[13px] text-neutral-500 mb-4">Take a clear photo of your government-issued ID. Make sure all four corners and the text are readable.</p>
         <PhotoCapture facing="environment" maxPx={1600} placeholderClass="aspect-[16/10]"
           takeLabel="Take ID photo" retakeLabel="Retake ID photo" value={idPhoto} onChange={setIdPhoto}
           onError={setErr} primaryBtn={primaryBtn} />
       </div>
-
-      {/* Selfie */}
+    )
+  } else if (cur.key === 'selfie') {
+    body = (
       <div className={card}>
-        <div className="text-base font-bold mb-1">Take a selfie</div>
-        <p className="text-xs text-neutral-500 mb-3">A quick photo of your face so we can match it to your ID.</p>
+        <div style={SERIF} className="text-xl font-bold mb-1">Take a selfie</div>
+        <p className="text-[13px] text-neutral-500 mb-4">A quick photo of your face so we can match it to your ID.</p>
         <PhotoCapture facing="user" maxPx={1200} placeholderClass="aspect-[3/4] max-h-72 mx-auto"
           takeLabel="Take selfie" retakeLabel="Retake selfie" value={selfie} onChange={setSelfie}
           onError={setErr} primaryBtn={primaryBtn} />
       </div>
-
-      {/* Signature */}
+    )
+  } else if (cur.key === 'sign') {
+    body = (
       <div className={card}>
-        <div className="text-base font-bold mb-1">Sign to agree</div>
-        <p className="text-xs text-neutral-500 mb-3">Your signature confirms the details above and your agreement to the Salato house rules.</p>
-        <label className="text-[11px] font-medium text-neutral-500">Name</label>
-        <input value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Full name" className="w-full mt-1 mb-4 rounded-lg border border-neutral-300 px-3 py-2 text-sm" />
+        <div style={SERIF} className="text-xl font-bold mb-1">Sign to agree</div>
+        <p className="text-[13px] text-neutral-500 mb-4">Your signature confirms your details and your agreement to the Salato house rules.</p>
+        <label className="text-[11px] font-medium text-neutral-500">Full name</label>
+        <input value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Full name" className="w-full mt-1 mb-4 rounded-lg border border-neutral-300 px-3 py-2.5 text-base" />
         <label className="text-[11px] font-medium text-neutral-500">Signature</label>
         <SignaturePad value={sig} onChange={setSig} />
       </div>
-
-      <button className={primaryBtn} disabled={!canSubmit} onClick={submit}>
-        {busy ? 'Submitting…' : (canSubmit ? 'Submit verification' : 'Still needed: ' + missing.join(', '))}
+    )
+  } else {
+    const Row = ({ label, ok, k }: { label: string; ok: boolean; k: string }) => (
+      <button type="button" onClick={() => jumpTo(k)} className="w-full flex items-center justify-between py-2.5 border-b border-neutral-100 last:border-0 text-left">
+        <span className="text-sm">{label}</span>
+        <span className={'text-sm font-semibold ' + (ok ? 'text-emerald-600' : 'text-amber-600')}>{ok ? '✓ Done' : 'Finish'}</span>
       </button>
-      <div className="h-8" />
+    )
+    const firstOpenRule = rules.find(r => !(ruleInitials[r.id] || '').trim())
+    body = (
+      <div className={card}>
+        <div style={SERIF} className="text-xl font-bold mb-1">Ready to submit</div>
+        <p className="text-[13px] text-neutral-500 mb-3">Check everything is done, then tap Submit. Tap a line to go back to it.</p>
+        <Row label={'House rules (' + initialedCount + '/' + rules.length + ')'} ok={allInitialed} k={firstOpenRule ? 'rule:' + firstOpenRule.id : (rules[0] ? 'rule:' + rules[0].id : 'welcome')} />
+        <Row label="Photo ID" ok={!!idPhoto} k="id" />
+        <Row label="Selfie" ok={!!selfie} k="selfie" />
+        <Row label={'Signature' + (fullName.trim() ? ' · ' + fullName.trim() : '')} ok={!!sig && !!fullName.trim()} k="sign" />
+        {(idPhoto || selfie || sig) && (
+          <div className="grid grid-cols-3 gap-2 mt-4">
+            {idPhoto ? <img src={idPhoto} alt="ID" className="w-full h-20 object-cover rounded-lg border border-neutral-200" /> : <div />}
+            {selfie ? <img src={selfie} alt="Selfie" className="w-full h-20 object-cover rounded-lg border border-neutral-200" /> : <div />}
+            {sig ? <img src={sig} alt="Signature" className="w-full h-20 object-contain rounded-lg border border-neutral-200 bg-white" /> : <div />}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const isLast = at === steps.length - 1
+  const pct = Math.round((at / (steps.length - 1)) * 100)
+  return (
+    <Shell>
+      {at > 0 && (
+        <div className="mb-3">
+          <div className="flex justify-between text-[11px] text-neutral-500 mb-1"><span>{cur.label}</span><span>Step {at} of {steps.length - 1}</span></div>
+          <div className="h-1.5 rounded-full bg-stone-200 overflow-hidden"><div className="h-full transition-all" style={{ width: pct + '%', background: GOLD }} /></div>
+        </div>
+      )}
+      {err && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
+      {body}
+      <div className="flex gap-2 mt-4">
+        {at > 0 && <button type="button" onClick={() => go(at - 1)} disabled={busy} className={backBtn}>Back</button>}
+        {isLast
+          ? <button type="button" className={primaryBtn} disabled={!canSubmit} onClick={submit}>{busy ? 'Submitting…' : (canSubmit ? 'Submit verification' : 'Still needed: ' + missing.join(', '))}</button>
+          : <button type="button" className={primaryBtn} disabled={!stepReady} onClick={() => go(at + 1)}>{at === 0 ? "Let's begin" : rule ? 'I agree, continue' : 'Continue'}</button>}
+      </div>
+      <div className="h-6" />
     </Shell>
   )
 }
@@ -428,13 +498,9 @@ function SignaturePad({ value, onChange }: { value: string; onChange: (s: string
           className="w-full h-44 rounded-xl touch-none select-none" style={{ touchAction: 'none' }} />
       </div>
       <button type="button" onClick={clear} className="text-xs text-neutral-500 underline mt-1.5">Clear signature</button>
-      {/* Confirmation preview so the guest can see the signature they just drew. */}
-      {value ? (
-        <div className="mt-3">
-          <div className="text-[11px] font-medium text-emerald-700 mb-1">✓ Signature captured</div>
-          <img src={value} alt="Your signature" className="w-full h-24 object-contain rounded-lg border border-emerald-200 bg-white" />
-        </div>
-      ) : null}
+      {/* The pad itself keeps the drawing, so a short line confirms it instead of a second copy
+          that pushed the step off one screen. */}
+      {value ? <div className="text-[11px] font-medium text-emerald-700 mt-1.5">✓ Signature captured</div> : null}
     </div>
   )
 }
