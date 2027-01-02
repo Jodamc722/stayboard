@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic'
 export default function ExpectedHoursPage() {
   return (
     <Shell>
+      <div className="stay-strict hidden" />
       <ExpectedHours />
     </Shell>
   )

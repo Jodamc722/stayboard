@@ -86,6 +86,31 @@
   --s-violet-700: 10 23 95;
 }
 
+/* STAY STRICT (Jon 1-2: the Schedule's colors "look weird"). Brand = navy, sand, slate; no green, no gold;
+   red only for now or at-risk. The status families the Schedule uses (emerald = done, amber = watch) keep
+   their meaning but take brand shades here. Scoped by :has() to pages that opt in with .stay-strict, so
+   popups portaled to <body> follow too. Paper and Legacy themes are left alone. */
+:root:not([data-theme]):has(.stay-strict) {
+  --s-emerald-50: 238 240 248;
+  --s-emerald-100: 221 225 241;
+  --s-emerald-200: 189 196 226;
+  --s-emerald-300: 140 151 200;
+  --s-emerald-400: 84 98 166;
+  --s-emerald-500: 40 56 136;
+  --s-emerald-600: 10 23 95;
+  --s-emerald-700: 10 23 95;
+  --s-emerald-800: 8 15 59;
+  --s-amber-50: 251 247 244;
+  --s-amber-100: 243 234 219;
+  --s-amber-200: 230 217 194;
+  --s-amber-300: 205 192 170;
+  --s-amber-400: 133 131 125;
+  --s-amber-500: 109 116 128;
+  --s-amber-600: 91 91 87;
+  --s-amber-700: 69 69 63;
+  --s-amber-800: 46 46 42;
+}
+
 /* PAPER (Oct 2026 redesign, brass + serif): kept as a switch in Settings since the Stay rebrand (12-17). */
 :root[data-theme="paper"] {
   --c-app: 247 247 245;        /* page ground, warm off-white */

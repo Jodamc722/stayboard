@@ -92,7 +92,7 @@ type MarketLine = { market: string; cleans: number; kpiH: number; cost: number; 
 type Staffing = { lines: MarketLine[]; cleans: number; kpiH: number; cost: number; projCleans: number; projH: number; hours: number; bufferH: number; targetH: number; working: number; onCall: number; schedH: number; need: number }
 type CleanerLoad = { people: { name: string; hours: number; cleans: number; expMin?: number | null }[]; unassigned: { hours: number; cleans: number; expMin?: number | null }; expDate?: string }
 // EXPECTED HOURS (Jon 12-30): Eric's DRR unit minutes per listing + the allowance, from /api/expected-hours.
-type ExpSrc = { date: string; allow: number; unitMin: Record<string, number>; skip: string[]; cleansFirst?: boolean }
+type ExpSrc = { date: string; allow: number; unitMin: Record<string, number>; unitMinEst?: Record<string, number>; skip: string[]; cleansFirst?: boolean }
 // CLEANS FIRST (Jon 12-30; Hazel's rules): one staffing line per market, from /api/expected-hours/staffing.
 type StaffLine = { en: string; short: boolean }
 // Homebase departments that are not cleaning capacity. Somebody put on the rota by hand, or set
@@ -110,7 +110,7 @@ const TEAM_STATUSES = ['Working', 'On Call', 'OFF', 'REQ OFF']
 // Roster roles, staffing ratio and the growth buffer are operator-editable (/users -> Ops presets);
 // these components read them via useOpsPresets() and fall back to today's values.
 const shortTeamName = (n: string) => { const p = String(n || '').trim().split(/\s+/); return p.length > 1 ? p[0] + ' ' + p[p.length - 1][0] + '.' : (p[0] || '') }
-const statusChip = (v: string) => { const s = String(v || '').toLowerCase(); if (/req\s*off/.test(s)) return 'bg-rose-100 text-rose-700'; if (/on\s*call/.test(s)) return 'bg-yellow-100 text-yellow-800'; if (/off/.test(s)) return 'bg-neutral-100 text-neutral-500'; if (/work/.test(s)) return 'bg-green-100 text-green-700'; return 'bg-white text-neutral-500' }
+const statusChip = (v: string) => { const s = String(v || '').toLowerCase(); if (/req\s*off/.test(s)) return 'bg-rose-100 text-rose-700'; if (/on\s*call/.test(s)) return 'bg-amber-100 text-amber-800'; if (/off/.test(s)) return 'bg-neutral-100 text-neutral-500'; if (/work/.test(s)) return 'bg-emerald-100 text-emerald-700'; return 'bg-white text-neutral-500' }
 const sunOf = (s: string) => { const d = new Date(s + 'T12:00:00'); d.setDate(d.getDate() - d.getDay()); return d.toISOString().slice(0, 10) }
 const ET_HOUR_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', hour12: false }) // hoisted: constructing per row was expensive
 /** 3.25 → "3h 15m". */
@@ -581,7 +581,7 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
   useEffect(() => {
     if (view !== 'day' || !/^\d{4}-\d{2}-\d{2}$/.test(boardDate)) return
     let dead = false
-    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number.isFinite(Number(j.allow)) && j.allow != null ? Number(j.allow) : 0.2, unitMin: j.unitMin || {}, skip: Array.isArray(j.skip) ? j.skip.map(String) : [], cleansFirst: j.cleansFirst === true }) }).catch(() => { /* the label just stays off */ })
+    fetch('/api/expected-hours?market=All&date=' + boardDate, { cache: 'no-store' }).then(r => r.json()).then(j => { if (!dead && j?.ok) setExpSrc({ date: j.date, allow: Number.isFinite(Number(j.allow)) && j.allow != null ? Number(j.allow) : 0.2, unitMin: j.unitMin || {}, unitMinEst: j.unitMinEst || {}, skip: Array.isArray(j.skip) ? j.skip.map(String) : [], cleansFirst: j.cleansFirst === true }) }).catch(() => { /* the label just stays off */ })
     return () => { dead = true }
   // Re-read when picks change, so a newly picked supervisor is still left out (the server says who, by name).
   }, [view, boardDate, Object.keys(overrides).length, Object.keys(helpers).length])
@@ -775,8 +775,9 @@ const [sugAdded, setSugAdded] = useState<Record<string, string | null>>({})
       if (c.vendor) continue
       const k = keyOf(c)
       const names = helpers[k] ? effective(c).label.split(', ').filter(Boolean) : overrides[k] ? [overrides[k].name] : cleared[k] ? [] : (c.assignedNames || []).filter(Boolean)
-      // Expected hours: Eric's DRR minutes only (no fallback), split over the field cleaners; supervisors never credited.
-      const dm = ex ? ex.unitMin[c.listingId] : undefined
+      // Expected hours: Eric's DRR minutes, else (Jon 1-2) the same-size units of the building as an estimate, split over
+      // the field cleaners; supervisors never credited. The estimate never reaches Breezeway (task-line reads Eric only).
+      const dm = ex ? (ex.unitMin[c.listingId] ?? ex.unitMinEst?.[c.listingId]) : undefined
       if (ex && dm != null) {
         const field = names.filter(n => !skip(n))
         if (!field.length) unExp += dm
@@ -1381,7 +1382,7 @@ async function pushBlocks() {
 {/* UNASSIGNED, NOT CREW/NEED (Jon, 2026-12-23: "that number should show how many cleans are unassigned"). The open
     day uses the board's own count (it includes picks staged in this browser); other days use the forecast's. */}
 {market !== 'vendor' && past && <span className="text-[10px] text-muted">{st.working} scheduled</span>}
-{market !== 'vendor' && !past && (() => { const un = sel ? unassignedCount : visibleMarkets.reduce((a, m) => a + ((d.unassigned && d.unassigned[m]) || 0), 0); return <span title={un + ' clean' + (un === 1 ? '' : 's') + ' with nobody on it · ' + st.working + ' of ' + st.need + ' cleaners working'} className={'px-1.5 py-0.5 rounded-full text-[10px] font-semibold ' + (un > 0 ? 'bg-rose-100 text-rose-700' : 'bg-green-100 text-green-700')}>{un > 0 ? un + ' unassigned' : 'all assigned'}</span> })()}
+{market !== 'vendor' && !past && (() => { const un = sel ? unassignedCount : visibleMarkets.reduce((a, m) => a + ((d.unassigned && d.unassigned[m]) || 0), 0); return <span title={un + ' clean' + (un === 1 ? '' : 's') + ' with nobody on it · ' + st.working + ' of ' + st.need + ' cleaners working'} className={'px-1.5 py-0.5 rounded-full text-[10px] font-semibold ' + (un > 0 ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700')}>{un > 0 ? un + ' unassigned' : 'all assigned'}</span> })()}
 {market !== 'vendor' && !past && hrs > 0 && <span className="text-[10px] text-muted">{hrs}h</span>}
 </div>
 </button>

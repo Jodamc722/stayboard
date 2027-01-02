@@ -83,7 +83,7 @@ export function short(min: number): string {
 }
 
 export type EhCard = { id: string; unit: string; listingId: string | null; kind: string; done: boolean; assignees: string[]; linked?: boolean }
-export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean; est?: boolean }
+export type EhClean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean; est?: boolean; estFrom?: string }
 export type EhPerson = { name: string; cleans: EhClean[]; cleanMin: number; expectedMin: number }
 export type EhDay = {
   allow: number
@@ -137,6 +137,23 @@ export function withCombinedMinutes(parentOf: Record<string, string>, direct: (l
   /** True when the time is our sides-added estimate (Hazel 12-30: label it, keep it out of Breezeway and over-hours alerts). */
   f.estimated = (lid: string) => direct(lid) == null && sum(lid) != null
   return f
+}
+/** Same-size fallback (Jon 1-2): for a unit with no time of its own, the median minutes of the same building's units with
+ *  the same bedroom count that have one. Only units whose building and bedrooms are both known; at least one sibling. */
+export function sameSizeMinutes(units: { listingId: string; building: string; bedrooms: number | null }[], minOf: (lid: string) => number | null): Map<string, { min: number; from: string }> {
+  const groups = new Map<string, number[]>()
+  const key = (u: { building: string; bedrooms: number | null }) => (u.building && u.building !== 'Other' && u.bedrooms != null ? u.building.toLowerCase() + '|' + u.bedrooms : '')
+  for (const u of units) { const k = key(u); if (!k) continue; const m = minOf(u.listingId); if (m == null || !(m > 0)) continue; groups.set(k, [...(groups.get(k) || []), m]) }
+  const out = new Map<string, { min: number; from: string }>()
+  for (const u of units) {
+    const k = key(u); if (!k || minOf(u.listingId) != null) continue
+    const g = groups.get(k); if (!g || !g.length) continue
+    const s = [...g].sort((a, b) => a - b); const mid = Math.floor(s.length / 2)
+    const med = s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2)
+    const size = u.bedrooms === 0 ? 'studio' : u.bedrooms + 'BR'
+    out.set(u.listingId, { min: med, from: 'same size at ' + u.building + ' (' + size + ', ' + g.length + ' unit' + (g.length === 1 ? '' : 's') + ')' })
+  }
+  return out
 }
 /** When the combined listing departs that day, a departure clean on one of its parts with no booking of its own is the same
  *  turn: it leaves the counts (shown as a possible duplicate) and its people join the combined clean, so the hours split. */

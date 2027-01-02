@@ -10,7 +10,7 @@ import { hm, short, withAllow, dollars } from '@/lib/expected-hours-rules'
 const NAVY = '#0A175F', SAND = '#F3EADB', SLATE = '#6D7480'
 const MARKETS = ['Miami', 'Broward', 'North']
 const mkLabel = (m: string) => (m === 'North' ? 'Palm Beach' : m)
-type Clean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean; est?: boolean }
+type Clean = { id: string; unit: string; min: number | null; share: number; done: boolean; held?: string; dup?: boolean; est?: boolean; estFrom?: string }
 type Day = { ok: boolean; error?: string; date: string; market: string; allow: number; people: { name: string; cleans: Clean[]; cleanMin: number; expectedMin: number }[]; unassigned: { cleans: Clean[]; cleanMin: number; expectedMin: number }; missing: { id: string; unit: string }[]; complete: boolean; total: { cleans: number; cleanMin: number; expectedMin: number }; drrSyncedAt: string | null; drrOk: boolean; rate: number | null }
 const tomorrowET = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(Date.now() + 86400000))
 const addDays = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -67,6 +67,11 @@ export function ExpectedHours() {
               <h3 className="text-[13px] font-semibold" style={{ color: NAVY }}>No time in Eric&apos;s scorecard ({d.missing.length})</h3>
               <p className="text-[12px] mt-0.5" style={{ color: SLATE }}>These cleans add nothing to anyone&apos;s hours until the unit gets a time: {d.missing.map(m => m.unit).join(', ')}.</p>
             </section>)}
+          {(() => { const est = [...d.people.flatMap(p => p.cleans), ...d.unassigned.cleans].filter(c => c.estFrom); const units = Array.from(new Set(est.map(c => c.unit))); return units.length > 0 ? (
+            <section className="rounded-2xl p-4" style={{ background: SAND }}>
+              <h3 className="text-[13px] font-semibold" style={{ color: NAVY }}>Estimated, not in Eric&apos;s scorecard yet ({units.length})</h3>
+              <p className="text-[12px] mt-0.5" style={{ color: SLATE }}>These units borrow the time of the same-size units in their building until Eric adds them: {units.join(', ')}.</p>
+            </section>) : null })()}
           {d.drrSyncedAt ? <p className="text-[11.5px] text-muted">Unit times synced {new Date(d.drrSyncedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} ET.</p> : null}
         </div>)}
     </div>
@@ -79,7 +84,7 @@ function Row({ c, allow, rate }: { c: Clean; allow: number; rate: number | null 
   const usd = exp == null ? null : dollars(exp, rate)
   return (
     <li className="flex items-center justify-between py-1.5 text-[13px]">
-      <span className="text-ink">{c.unit}{c.share < 1 ? <span className="text-muted"> · shared, 1/{Math.round(1 / c.share)}</span> : null}{c.done ? <span className="text-muted"> · done</span> : null}{c.held ? <span className="text-muted"> · on supervisor ({c.held.split(/\s+/)[0]})</span> : null}{c.dup ? <span className="font-semibold" style={{ color: NAVY }}> · possible duplicate</span> : null}{c.est ? <span className="text-muted"> · est. (sides added)</span> : null}</span>
+      <span className="text-ink">{c.unit}{c.share < 1 ? <span className="text-muted"> · shared, 1/{Math.round(1 / c.share)}</span> : null}{c.done ? <span className="text-muted"> · done</span> : null}{c.held ? <span className="text-muted"> · on supervisor ({c.held.split(/\s+/)[0]})</span> : null}{c.dup ? <span className="font-semibold" style={{ color: NAVY }}> · possible duplicate</span> : null}{c.est ? <span className="text-muted"> · est. ({c.estFrom || 'sides added'})</span> : null}</span>
       <span className="tabular-nums text-muted">{c.min == null || exp == null ? 'no time' : `${short(c.min * c.share)} cleaning · ${short(exp)} on the clock${usd != null ? ` · $${usd} est.` : ''}`}</span>
     </li>
   )

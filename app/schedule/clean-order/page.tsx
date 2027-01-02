@@ -7,6 +7,7 @@ export const dynamic = 'force-dynamic'
 export default function CleanOrderPage() {
   return (
     <Shell>
+      <div className="stay-strict hidden" />
       <CleanOrder />
     </Shell>
   )

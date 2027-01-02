@@ -14,6 +14,7 @@ export const dynamic = 'force-dynamic'
 export default function SchedulePage() {
   return (
     <Shell>
+      <div className="stay-strict hidden" />
       <ScheduleHead />
       {/* Tomorrow at a glance (Jon, 2026-10-01): the schedule check lives here, not in Slack.
           Board | Multi-calendar tabs at the top (Jon, 2026-11-10). */}
