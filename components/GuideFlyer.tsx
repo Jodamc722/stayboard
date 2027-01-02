@@ -18,9 +18,11 @@ import { guideData, qrSrc, LOGO_URL } from '@/components/GuideMobile'
 import { themeForBook } from '@/lib/guide-themes'
 import { printPrefs } from '@/lib/guide-print'
 import { flyerLabel, flyerSignoffDefault, FLYER_WELCOME_DEFAULT } from '@/lib/guide-voice'
+import { stayHeading } from '@/lib/guide-stay-rules'
 
-const SERIF = "'Playfair Display', Georgia, 'Times New Roman', serif"
-const SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+// Stay type (2026-12-18): Julius Sans One for names and numbers, Montserrat for the rest.
+const SERIF = "'Julius Sans One', Helvetica, Arial, sans-serif"
+const SANS = "Montserrat, Helvetica, Arial, sans-serif"
 const clean = (t: string) => String(t || '').replace(/\s+/g, ' ').trim()
 const firstSentence = (t: string) => (clean(t).split(/(?<=[.!?])\s+/)[0] || '')
 const short = (t: string, n: number) => { const x = clean(t); return x.length > n ? x.slice(0, n - 1).replace(/[\s,;:.—-]+\S*$/, '') + '…' : x }
@@ -30,13 +32,19 @@ export function GuideFlyer({ gb, screen = false, autoPrint = false }: { gb: any;
   const t = themeForBook(gb)
   const color = printPrefs(d.s).color
   const acc = color ? t.accent : '#222222'
-  const ink = '#1d1d1b'
-  const mute = '#6b6a66'
-  const hair = '#e4e1da'
+  const ink = color ? t.ink : '#1d1d1b'
+  const mute = color ? t.mute : '#6b6a66'
+  const hair = color ? t.line : '#e4e1da'
   const band = color ? t.tint : 'rgba(0,0,0,0.045)'
   const guideUrl = 'https://lighthouse-stay.vercel.app/g/' + String(gb?.id || '')
   const site = d.bookUrl.replace(/^https?:\/\//, '').replace(/\/$/, '')
-  const meta = [d.unit, d.address].filter(Boolean)
+  // The guest-facing name and "Unit 2004/2 · Miami", as the digital guide shows them — never the internal
+  // nickname ("Arya 2004/2 - Studio").
+  const head = stayHeading(gb, d.subtitle)
+  const meta = [head.sub, d.address].filter(Boolean)
+  // A Wi-Fi "network" that is really an instruction ("connect to Arya-Guest and accept the terms…") prints as a
+  // note, not as a 17pt headline.
+  const wifiLong = String(d.wifiNet || '').length > 34
   useEffect(() => { if (autoPrint) { const x = setTimeout(() => window.print(), 1100); return () => clearTimeout(x) } }, [autoPrint])
 
   // THE WELCOME (Jon, 2026-11-06: "have a welcome message and get rid of the parking, the beach etc.").
@@ -50,7 +58,7 @@ export function GuideFlyer({ gb, screen = false, autoPrint = false }: { gb: any;
 
   return (
     <div className={'gf-wrap' + (screen ? ' gf-screen' : '')}>
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;1,400&family=Inter:wght@300;400;500;600&display=swap" />
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&family=Montserrat:wght@300;400;500;600;700&display=swap" />
       <style>{`
         @page { size: letter; margin: 0; }
         .gf { font-family: ${SANS}; color: ${ink}; width: 8.5in; height: 11in; overflow: hidden; position: relative; background: #fff; display: flex; flex-direction: column; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -60,8 +68,8 @@ export function GuideFlyer({ gb, screen = false, autoPrint = false }: { gb: any;
         .gf-screen .gf { margin: 0 auto; box-shadow: 0 10px 40px rgba(0,0,0,.14); }
         @media print { html, body { margin: 0 !important; background: #fff !important; } .gf-screen { background: #fff; padding: 0; min-height: 0; } .gf-screen .gf { box-shadow: none; margin: 0; } }
         .gf-cap { font-size: 6.9pt; letter-spacing: .26em; text-transform: uppercase; font-weight: 500; color: ${mute}; }
-        .gf-val { font-family: ${SERIF}; font-weight: 400; color: ${ink}; line-height: 1.1; }
-        .gf-note { font-size: 8.6pt; line-height: 1.55; color: #45443f; font-weight: 400; }
+        .gf-val { font-family: ${SERIF}; font-weight: 400; color: ${ink}; line-height: 1.15; text-transform: uppercase; letter-spacing: .05em; }
+        .gf-note { font-size: 8.6pt; line-height: 1.55; color: ${color ? '#3A4560' : '#45443f'}; font-weight: 400; }
       `}</style>
 
       <div className="gf">
@@ -75,18 +83,18 @@ export function GuideFlyer({ gb, screen = false, autoPrint = false }: { gb: any;
         {/* TITLE */}
         <div style={{ textAlign: 'center', padding: '.3in .8in 0', flex: 'none' }}>
           <p className="gf-cap" style={{ color: acc, letterSpacing: '.38em' }}>Welcome to</p>
-          <p className="gf-val" style={{ fontSize: '31pt', marginTop: '7pt', letterSpacing: '-.01em' }}>{d.name}</p>
+          <p className="gf-val" style={{ fontSize: '30pt', marginTop: '7pt', letterSpacing: '.08em' }}>{head.name}</p>
           {meta.length ? <p className="gf-cap" style={{ marginTop: '9pt', letterSpacing: '.18em' }}>{meta.join('   ·   ')}</p> : null}
           <div style={{ width: '34pt', height: '1pt', background: acc, margin: '14pt auto 0' }} />
-          <p style={{ fontFamily: SERIF, fontStyle: 'italic', fontSize: '11.5pt', lineHeight: 1.6, color: '#3a3936', maxWidth: '5.6in', margin: '14pt auto 0' }}>{welcome}</p>
+          <p style={{ fontFamily: SANS, fontSize: '10.5pt', lineHeight: 1.6, color: '#3a3936', maxWidth: '5.6in', margin: '14pt auto 0' }}>{welcome}</p>
           <p className="gf-cap" style={{ marginTop: '9pt', letterSpacing: '.22em', color: acc }}>— {signoff}</p>
         </div>
 
         {/* WI-FI */}
         <div style={{ margin: '.24in .8in 0', borderTop: '.6pt solid ' + hair, borderBottom: '.6pt solid ' + hair, padding: '11pt 0', display: 'grid', gridTemplateColumns: d.wifiPw ? '1fr .6pt 1fr' : '1fr', alignItems: 'center', columnGap: '20pt', flex: 'none' }}>
-          <div style={{ textAlign: 'center' }}><p className="gf-cap">Wi-Fi network</p><p className="gf-val" style={{ fontSize: '17pt', marginTop: '5pt', wordBreak: 'break-word' }}>{d.wifiNet || 'Ask us'}</p></div>
+          <div style={{ textAlign: 'center' }}><p className="gf-cap">Wi-Fi network</p>{wifiLong ? <p className="gf-note" style={{ fontSize: '10pt', marginTop: '5pt', color: ink, maxWidth: '5.4in', marginLeft: 'auto', marginRight: 'auto' }}>{d.wifiNet}</p> : <p className="gf-val" style={{ fontSize: '17pt', marginTop: '5pt', wordBreak: 'break-word', textTransform: 'none' }}>{d.wifiNet || 'Ask us'}</p>}</div>
           {d.wifiPw ? <div style={{ height: '34pt', background: hair }} /> : null}
-          {d.wifiPw ? <div style={{ textAlign: 'center' }}><p className="gf-cap">Password</p><p className="gf-val" style={{ fontSize: '17pt', marginTop: '5pt', wordBreak: 'break-all' }}>{d.wifiPw}</p></div> : null}
+          {d.wifiPw ? <div style={{ textAlign: 'center' }}><p className="gf-cap">Password</p><p className="gf-val" style={{ fontSize: '17pt', marginTop: '5pt', wordBreak: 'break-all', textTransform: 'none', fontFamily: SANS, fontWeight: 600 }}>{d.wifiPw}</p></div> : null}
         </div>
 
         {/* TIMES */}

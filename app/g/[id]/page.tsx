@@ -12,6 +12,7 @@ import { signPlacePhotoToken } from '@/lib/place-photo-token'
 import { buildingGuideFor } from '@/lib/welcome-call-guide'
 import { guestUnitNo, guestUnitName, guestUnitFull } from '@/lib/guest-unit'
 import { maskGuideDeep, guestSafeBook, CODES_NOTE } from '@/lib/guidebook-codes'
+import { featuredFor } from '@/lib/guide-featured'
 
 /** What the page adds to the book at render time: the unit, and the walk to the beach for the print FAQ. */
 async function withListing(gb: any): Promise<any> {
@@ -80,5 +81,6 @@ export default async function PublicGuidebookPage({ params, searchParams }: { pa
   // THE STAY LOOK (Mia + Lucy 12-11): one navy guide for every book. The classic page stays at ?classic=1, and
   // printing still uses the classic page's print path.
   if (String(sp.classic || '') === '1' || autoPrint) return <GuideMobile gb={gb} autoPrint={autoPrint} photoToken={signPlacePhotoToken(String(gb.id))} />
-  return <GuideStay gb={gb} />
+  // BOOK DIRECT (Jon 12-18): the "Book direct & save" carousel shows our other homes, then "See more".
+  return <GuideStay gb={{ ...gb, _featured: featuredFor(gb) }} />
 }

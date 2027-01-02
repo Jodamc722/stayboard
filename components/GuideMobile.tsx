@@ -25,12 +25,14 @@ import {
 } from 'lucide-react'
 import { DEFAULT_EMERGENCY_CONTACTS, keepContact } from '@/lib/emergency'
 import { themeForBook } from '@/lib/guide-themes'
+import { stayHeading, stayUnit, photoRules } from '@/lib/guide-stay-rules'
 import { GuideFlyer } from '@/components/GuideFlyer'
 import { printPrefs, howtoShown, isMapItem, splitSteps, dedupeHowtos } from '@/lib/guide-print'
 import { guideSignoff, guideBrand } from '@/lib/guide-voice'
 
-const SERIF = "'Playfair Display', Georgia, 'Times New Roman', serif"
-const SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+// Stay type (2026-12-18): Julius Sans One headings, Montserrat body — the same pair as components/GuideStay.
+const SERIF = "'Julius Sans One', Helvetica, Arial, sans-serif"
+const SANS = "Montserrat, Helvetica, Arial, sans-serif"
 export const LOGO_URL = 'https://ugbtsppfsgkkrdyyuxxg.supabase.co/storage/v1/object/public/guidebook-assets/1783090958148-l1zr8u.png'
 
 export const purl = (p: any): string | null => {
@@ -74,7 +76,19 @@ export function guideData(gb: any) {
   const lbl = (k: string, def: string) => { const o = (s._labels || {})[k]; return typeof o === 'string' && o.trim() ? o : def }
   const pa: Record<string, string | null> = {}
   for (const k of Object.keys(s._photoAssign || {})) pa[k] = purl(s._photoAssign[k])
-  const photos: string[] = (Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]
+  // Never a photo with text on it, a collage or a lock, and the best one first (lib/guide-stay-rules photoRules).
+  const rules = photoRules(s)
+  const photos: string[] = ((Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]).filter(u => rules.clean(u))
+  for (const u of rules.ranked) if (photos.indexOf(u) < 0) photos.push(u)
+  {
+    const used: string[] = []
+    for (const k of Object.keys(pa)) {
+      if (!pa[k]) continue
+      if (k === 'cover') pa[k] = rules.cover(pa[k])
+      else pa[k] = rules.slot(pa[k], used)
+      if (pa[k]) used.push(pa[k] as string)
+    }
+  }
   const em = s.emergency || {}
   // Tidy the address (2026-11-06 polish): "4621 North Ocean Boulevard, 33435 Boynton Beach" reads backwards —
   // it becomes "4621 North Ocean Boulevard, Boynton Beach, FL 33435".
@@ -100,7 +114,7 @@ export function guideData(gb: any) {
       return parts.filter((p, i) => !parts.some((q, j) => j !== i && q.length > p.length && q.toLowerCase().includes(p.toLowerCase()))).join(' · ')
     })(),
     line1: str(s.cover?.line1), line2: str(s.cover?.line2),
-    cover: pa.cover || photos[0] || null,
+    cover: pa.cover || rules.cover(null),
     wifiNet: str(s.wifi?.network), wifiPw: str(s.wifi?.password),
     checkIn: str(s.arrival?.checkIn), checkOut: str(s.arrival?.checkOut),
     entry: str(s.arrival?.entry), parking: str(s.arrival?.parking),
@@ -137,6 +151,8 @@ export function guideData(gb: any) {
 
 export function GuideMobile({ gb, autoPrint = false, photoToken = '' }: { gb: any; autoPrint?: boolean; photoToken?: string }) {
   const d = useMemo(() => guideData(gb), [gb])
+  // The unit as guests see it ("Unit 2004/2 · Miami"), never the internal nickname (2026-12-18).
+  const unitShown = useMemo(() => stayHeading(gb, d.subtitle).sub, [gb, d.subtitle])
   const { lbl } = d
   // Colour theme (lib/guide-themes): the saved one, or the smart pick for this property.
   const t = useMemo(() => themeForBook(gb), [gb])
@@ -212,7 +228,7 @@ export function GuideMobile({ gb, autoPrint = false, photoToken = '' }: { gb: an
   return (
     <>
       <div className="gm-root print:hidden" style={{ background: c.paper, color: c.ink, fontFamily: SANS, minHeight: '100vh', paddingBottom: 'calc(78px + env(safe-area-inset-bottom, 0px))' }}>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600&family=Inter:wght@400;500;600;700&display=swap" />
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&family=Montserrat:wght@400;500;600;700&display=swap" />
         <style>{`.gm-root ::-webkit-scrollbar{display:none} .gm-x{scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain} .gm-root a,.gm-root button{touch-action:manipulation;-webkit-tap-highlight-color:transparent} .gm-clamp{display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}`}</style>
         <div className="mx-auto max-w-[680px]">
 
@@ -225,9 +241,9 @@ export function GuideMobile({ gb, autoPrint = false, photoToken = '' }: { gb: an
             </div>
             <div className="absolute inset-x-0 bottom-0 px-5 pb-10">
               {!/^welcome/i.test(d.line1) ? <p className="text-[10.5px] font-semibold tracking-[0.3em] text-white/85">{lbl('cover.kicker', 'WELCOME')}</p> : null}
-              <h1 className="mt-2 text-[38px] leading-[1.02] font-medium lowercase text-white" style={{ fontFamily: SERIF, textWrap: 'balance' as any }}>{d.line1 ? <>{d.line1}{d.line2 ? <><br />{d.line2}</> : null}</> : d.name}</h1>
+              <h1 className="mt-2 text-[38px] leading-[1.02] font-medium uppercase tracking-[0.06em] text-white" style={{ fontFamily: SERIF, textWrap: 'balance' as any }}>{d.line1 ? <>{d.line1}{d.line2 ? <><br />{d.line2}</> : null}</> : d.name}</h1>
               {d.subtitle ? <p className="mt-2.5 text-[11px] uppercase tracking-[0.3em] text-white/75">{d.subtitle}</p> : null}
-              {d.unit ? <p className="mt-3 inline-flex rounded-full bg-white px-3.5 py-1.5 text-[14px] font-bold tracking-[0.04em]" style={{ color: '#1f1d1a' }}>{d.unit}</p> : null}
+              {unitShown ? <p className="mt-3 inline-flex rounded-full bg-white px-3.5 py-1.5 text-[13px] font-semibold uppercase tracking-[0.12em]" style={{ color: '#0A175F' }}>{unitShown}</p> : null}
             </div>
           </header>
 
@@ -239,7 +255,7 @@ export function GuideMobile({ gb, autoPrint = false, photoToken = '' }: { gb: an
                   {iconDot(KeyRound)}
                   <div className="min-w-0 flex-1">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: c.mute }}>Your unit</p>
-                    <p className="text-[22px] font-bold leading-tight">{d.unit}</p>
+                    <p className="text-[22px] font-bold leading-tight">{unitShown || d.unit}</p>
                   </div>
                 </div>
               ) : null}
@@ -248,7 +264,7 @@ export function GuideMobile({ gb, autoPrint = false, photoToken = '' }: { gb: an
                   {iconDot(Wifi)}
                   <div className="min-w-0 flex-1">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.14em]" style={{ color: c.mute }}>Wi-Fi</p>
-                    <p className="text-[15px] font-semibold break-all select-all">{d.wifiNet}</p>
+                    <p className={'select-all break-words ' + (String(d.wifiNet).length > 34 ? 'text-[14px] font-normal' : 'text-[15px] font-semibold')}>{d.wifiNet}</p>
                     {d.wifiPw ? <p className="text-[14px] break-all select-all" style={{ color: c.mute }}>Password <span className="font-semibold" style={{ color: c.ink }}>{d.wifiPw}</span></p> : null}
                   </div>
                   {d.wifiPw ? (
@@ -436,12 +452,12 @@ export function GuideMobile({ gb, autoPrint = false, photoToken = '' }: { gb: an
               ) : null}
               <div className="mt-4 rounded-2xl p-4" style={{ background: c.tint }}>
                 <p className="text-[12px] tracking-[0.3em]" style={{ color: c.accent }}>★★★★★</p>
-                <p className="mt-1 text-[22px] font-medium lowercase" style={{ fontFamily: SERIF }}>{lbl('closing.reviewHeading', 'loved your stay?')}</p>
+                <p className="mt-1 text-[22px] font-medium uppercase tracking-[0.06em]" style={{ fontFamily: SERIF }}>{lbl('closing.reviewHeading', 'loved your stay?')}</p>
                 <p className="mt-1 text-[13.5px] leading-[1.6]" style={{ color: c.mute }}>{d.review || 'A five-star review means the world to our small team.'}</p>
                 <p className="mt-2 text-[12.5px]" style={{ color: c.mute }}>— {d.signoff}</p>
               </div>
               <div className="mt-3 rounded-2xl p-4" style={{ border: '1px solid ' + c.line }}>
-                <p className="text-[20px] font-medium lowercase" style={{ fontFamily: SERIF }}>{lbl('booknext.heading', 'book your next stay')}</p>
+                <p className="text-[20px] font-medium uppercase tracking-[0.06em]" style={{ fontFamily: SERIF }}>{lbl('booknext.heading', 'book your next stay')}</p>
                 <p className="mt-1 text-[13.5px] leading-[1.6]" style={{ color: c.mute }}>{lbl('booknext.body', 'Book directly with us next time and save.')}</p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                   <a href={d.bookUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-[13.5px] font-semibold text-white" style={{ background: c.accent }}><ExternalLink size={15} /> Book direct</a>
@@ -513,7 +529,7 @@ function Section({ id, kicker, title, children, c, shadow, photo }: { id: string
       {photo ? <img src={photo} alt="" loading="lazy" className="h-[180px] w-full object-cover" onError={(e: any) => { e.currentTarget.style.display = 'none' }} /> : null}
       <div className="px-5 pb-5 pt-[18px]">
         <p className="text-[10.5px] font-semibold uppercase tracking-[0.24em]" style={{ color: c.accent }}>{kicker}</p>
-        <h2 className="mb-4 mt-1.5 text-[28px] font-medium lowercase leading-[1.05] tracking-[-0.01em]" style={{ fontFamily: SERIF }}>{title}</h2>
+        <h2 className="mb-4 mt-1.5 text-[28px] font-medium uppercase tracking-[0.06em] leading-[1.05]" style={{ fontFamily: SERIF }}>{title}</h2>
         {children}
       </div>
     </section>
@@ -676,7 +692,7 @@ export function guideFaq(gb: any) {
   const dot = (t: string) => (/[.!?]$/.test(t.trim()) ? t.trim() : t.trim() + '.')
   const beachText = beachHow ? str(beachHow.body) : d.beach ? dot(d.beach.replace(/\s+-\s+/g, ' — ')) : ''
   const qa: { q: string; a: string; map?: string; steps: { intro: string; steps: string[] } }[] = ([
-    d.unit ? { q: 'Which unit is mine?', a: d.unit + (d.address ? ' at ' + d.address : '') + '.' } : null,
+    (stayUnit(gb) || d.unit) ? { q: 'Which unit is mine?', a: (stayUnit(gb) ? 'Unit ' + stayUnit(gb) : d.unit) + (d.address ? ' at ' + d.address : '') + '.' } : null,
     (d.parking || parkHow) ? { q: 'Where do I park?', a: d.parking || str(parkHow.body), map: parkHow && isMapItem(parkHow) ? String(parkHow.title) : '' } : null,
     (d.entry || doorHow) ? { q: 'How do I get in?', a: d.entry || str(doorHow.body) } : null,
     beachText ? { q: 'How do I get to the beach?', a: beachText, map: beachHow && isMapItem(beachHow) ? String(beachHow.title) : '' } : null,

@@ -50,6 +50,12 @@ export const GUIDE_THEMES: GuideTheme[] = [
   dark('spa', 'Spa retreat', 'Wellness, resort, slow mornings', '#171a17', '#202420', '#ece9e1', '#a9b89a', '#121512'),
 ]
 
+// THE STAY LOOK (Jon, 2026-12-18: "make it fit our Stay Hospitality theme … modern, clean and easy to
+// use"). The same palette as the digital guide (components/GuideStay, Mia's spec 12-11): navy #0A175F on
+// sand #FBF7F4, white cards, no gold. Every guest-facing version (digital, magazine, 1-pager, classic)
+// renders in it whatever theme is saved on the book; the saved theme stays on the row, unused.
+export const STAY_THEME: GuideTheme = { id: 'stay', label: 'Stay Hospitality', vibe: 'Navy, sand and white — the house brand', dark: false, paper: '#FBF7F4', card: '#ffffff', ink: '#142143', mute: '#6D7480', accent: '#0A175F', line: '#E6E2DA', tint: '#EEF0F7', cover: '#0A175F', swatch: ['#FBF7F4', '#0A175F', '#142143'] }
+
 export const SMART = 'smart'
 export const THEME_CHOICES: { id: string; label: string }[] = [{ id: SMART, label: 'Smart — picked for the property' }, ...GUIDE_THEMES.map(t => ({ id: t.id, label: t.label }))]
 
@@ -105,7 +111,12 @@ export function smartTheme(ctx: SmartCtx): { id: string; why: string } {
 }
 
 /** What a guidebook row looks like: the saved theme, with 'smart' resolved from the book (+ listing when known). */
-export function themeForBook(gb: any, listing?: { building?: string | null; nickname?: string | null } | null): GuideTheme & { smart?: { id: string; why: string } } {
+export function themeForBook(_gb: any, _listing?: { building?: string | null; nickname?: string | null } | null): GuideTheme & { smart?: { id: string; why: string } } {
+  return STAY_THEME
+}
+
+/** The theme saved on the book (the old per-property palettes) — kept for the record; nothing renders it. */
+export function savedThemeForBook(gb: any, listing?: { building?: string | null; nickname?: string | null } | null): GuideTheme & { smart?: { id: string; why: string } } {
   const saved = String(gb?.theme || '')
   if (saved !== SMART) return themeById(saved)
   const s = gb?.sections || {}

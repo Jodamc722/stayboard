@@ -1,10 +1,11 @@
 'use client'
 // Guidebook v3.4 — everything customizable: every fixed label/caption is editable via sections._labels.
-// Editorial-grade rendering. Playfair Display typography, full-bleed cover with
+// Editorial-grade rendering. Stay type (Julius Sans One + Montserrat, 2026-12-18), full-bleed cover with
 // gradient scrim (text always readable over photos), vision-assigned imagery per page, lean page
 // set (respects sections.omit + empty content), Salato-style hairline accents, page numbers, and
 // print-exact US Letter (8.5x11) output (@page, exact colors, no app chrome).
 import { themeForBook, THEME_CHOICES, SMART } from '@/lib/guide-themes'
+import { stayHeading, photoRules } from '@/lib/guide-stay-rules'
 import { guideFaq } from '@/components/GuideMobile'
 import { printPrefs, isCommonSense, howtoShown, isMapItem, splitSteps, dedupeHowtos } from '@/lib/guide-print'
 import { guideSignoff, guideHostLabel, guideHostName, guideBrand, flyerSignoffDefault, FLYER_WELCOME_DEFAULT, FLYER_WELCOME_MAX } from '@/lib/guide-voice'
@@ -16,8 +17,9 @@ import { ArrowLeft, Paperclip, Pencil, Printer, Save, Share2, Sparkles, Trash2, 
 import { DEFAULT_EMERGENCY_CONTACTS, keepContact } from '@/lib/emergency'
 
 const QR = 'https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=' + encodeURIComponent('https://stay-hospitality.com')
-const SERIF = "'Playfair Display', Georgia, 'Times New Roman', serif"
-const SANS = "'Inter', -apple-system, sans-serif"
+// Stay type (2026-12-18): Julius Sans One headings, Montserrat body — the digital guide's pair.
+const SERIF = "'Julius Sans One', Helvetica, Arial, sans-serif"
+const SANS = "Montserrat, Helvetica, Arial, sans-serif"
 
 // The real Stay Hospitality logo (from brand assets, white-keyed to transparent, hosted in our
 // public storage bucket). `light` inverts black -> white for dark pages and photo covers.
@@ -97,7 +99,11 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
   const _paRaw = s._photoAssign || {}
   const pa: any = {}
   for (const _k of Object.keys(_paRaw)) pa[_k] = purl(_paRaw[_k])
-  const photos: string[] = (Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]
+  // Reading the book, never a photo with text on it, a collage or a lock, and the best one first
+  // (lib/guide-stay-rules photoRules — the same rule as the digital guide). Edit mode shows the saved list.
+  const rules = photoRules(s)
+  const photos: string[] = ((Array.isArray(s._photos) ? s._photos : []).map(purl).filter(Boolean) as string[]).filter(u => edit || rules.clean(u))
+  if (!edit) for (const u of rules.ranked) if (photos.indexOf(u) < 0) photos.push(u)
   // VARIETY IN THE MAGAZINE (Jon, 2026-10-29: the printed book is the magazine left in the unit).
   // The generator often gave four pages four shots of the same room — the kitchen on the cover, the
   // about page, the highlights and the arrival. Reading the book (not editing it), a page whose photo
@@ -107,6 +113,11 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
     const metaArr: any[] = Array.isArray(s._photoMeta) ? s._photoMeta : []
     const catOf: Record<string, string> = {}, texty: Record<string, boolean> = {}
     for (const m of metaArr) { const u = purl(m && m.url); if (u) { catOf[u] = String(m.category || ''); if (m.hasText) texty[u] = true } }
+    // Every saved page photo goes through the rule first: a blocked one is swapped for the best clean one.
+    { const used: string[] = []; for (const k of Object.keys(pa)) { if (!pa[k]) continue; pa[k] = k === 'cover' ? rules.cover(pa[k]) : rules.slot(pa[k], used); if (pa[k]) used.push(pa[k]) } }
+    if (!pa.cover) pa.cover = rules.cover(null)
+    for (const u of Object.keys(texty)) if (rules.clean(u)) delete texty[u]
+    for (const m of metaArr) { const u = purl(m && m.url); if (u && !rules.clean(u)) texty[u] = true }
     const usedU: string[] = [], usedC: string[] = []
     const take = (u: string | null) => { if (!u) return; usedU.push(u); const c = catOf[u]; if (c) usedC.push(c) }
     take(pa.cover || photos[0] || null)
@@ -389,7 +400,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
   }, [])
 
   const H = useMemo(() => function H({ children, size = 'text-[40px]' }: { children: any; size?: string }) {
-    return <h2 className={size + ' lowercase leading-[1.05] font-medium'} style={{ fontFamily: SERIF }}>{children}</h2>
+    return <h2 className={size + ' uppercase tracking-[0.06em] leading-[1.05] font-medium'} style={{ fontFamily: SERIF }}>{children}</h2>
   }, [])
   const Kicker = useMemo(() => function Kicker({ children }: { children: any }) {
     const { accentColor } = _live.current
@@ -407,7 +418,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
 
   return (
     <div className={asPaper ? 'gb-paper' : ''} style={{ background: dark ? theme.cover : '#eceae6', minHeight: '100vh' }}>
-      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;1,400&family=Inter:wght@300;400;500;600&display=swap" />
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Julius+Sans+One&family=Montserrat:wght@300;400;500;600;700&display=swap" />
       {/* Inner HTML, not a text child: React escapes '>' and quotes in a <style> text child and the
           browser keeps them literally, which breaks the selectors and fails hydration (see ReportView). */}
       <style dangerouslySetInnerHTML={{ __html: `
@@ -582,14 +593,14 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
           .gb-page .gb-body { padding: 34px 22px 30px !important; }
           .gb-page .gb-wifi-body { margin: -34px -22px -30px !important; padding: 34px 22px 30px !important; }
         }
-        .gb-nav { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 58px; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding: 0 12px; z-index: 50; font-family: Inter, system-ui, sans-serif; }
+        .gb-nav { display: none; position: fixed; left: 0; right: 0; bottom: 0; height: 58px; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding: 0 12px; z-index: 50; font-family: Montserrat, system-ui, sans-serif; }
         .gb-nav-center { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; }
-        .gb-nav-btn { display: flex; align-items: center; gap: 5px; background: none; border: none; cursor: pointer; font: 600 9.5px Inter, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #6b6459; padding: 8px 6px; white-space: nowrap; }
+        .gb-nav-btn { display: flex; align-items: center; gap: 5px; background: none; border: none; cursor: pointer; font: 600 9.5px Montserrat, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: #6b6459; padding: 8px 6px; white-space: nowrap; }
         .gb-nav-btn .ic { font-size: 16px; line-height: 1; }
         .gb-nav.gb-dark .gb-nav-btn { color: rgba(255,255,255,0.75); }
         .gb-dots { display: flex; gap: 6px; align-items: center; }
         .gb-dot { width: 6px; height: 6px; border-radius: 50%; background: #cbc6bc; transition: all .25s; cursor: pointer; }
-        .gb-dot.on { background: #1c1a17; width: 20px; border-radius: 3px; }
+        .gb-dot.on { background: #0A175F; width: 20px; border-radius: 3px; }
         .gb-nav.gb-dark .gb-dot { background: rgba(255,255,255,0.35); }
         .gb-nav.gb-dark .gb-dot.on { background: #ffffff; }
         .gb-count { font-size: 10px; letter-spacing: .18em; color: #6b6459; text-transform: uppercase; }
@@ -599,11 +610,11 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
         .gb-reader-wrap { margin: 0 auto; }
         .gb-reader-ctr { position: fixed; top: 12px; right: 12px; z-index: 101; display: flex; gap: 8px; }
         .gb-reader-ctr button { width: 42px; height: 42px; border-radius: 21px; border: none; background: rgba(20,18,15,0.72); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
-        .gb-reader-hint { position: fixed; bottom: 16px; left: 0; right: 0; text-align: center; color: #6b6459; font: 600 10px Inter, sans-serif; letter-spacing: .16em; text-transform: uppercase; z-index: 101; pointer-events: none; }
+        .gb-reader-hint { position: fixed; bottom: 16px; left: 0; right: 0; text-align: center; color: #6b6459; font: 600 10px Montserrat, sans-serif; letter-spacing: .16em; text-transform: uppercase; z-index: 101; pointer-events: none; }
         .gb-reader-bar { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; background: rgba(20,18,15,0.72); border-radius: 24px; padding: 5px 8px; z-index: 101; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
         .gb-reader-nav { width: 40px; height: 40px; border-radius: 20px; border: none; background: transparent; color: #fff; font-size: 24px; line-height: 1; cursor: pointer; }
         .gb-reader-nav[style*='hidden'] { pointer-events: none; }
-        .gb-reader-pos { color: #fff; font: 600 12px Inter, sans-serif; letter-spacing: .12em; min-width: 60px; text-align: center; }
+        .gb-reader-pos { color: #fff; font: 600 12px Montserrat, sans-serif; letter-spacing: .12em; min-width: 60px; text-align: center; }
         .gb-lens { position: fixed; width: 230px; height: 230px; border-radius: 50%; overflow: hidden; border: 2.5px solid rgba(255,255,255,0.95); box-shadow: 0 12px 44px rgba(0,0,0,0.5), 0 0 0 1px rgba(0,0,0,0.2); z-index: 102; display: none; pointer-events: none; background: #fff; }
         .gb-lens-c { position: absolute; left: 0; top: 0; width: 760px; transform-origin: 0 0; }
         .gb-lens .gb-page { transform: none !important; margin: 0 !important; box-shadow: none !important; }
@@ -812,7 +823,8 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
             </div>
             <div className="mx-auto mt-7 h-px w-14 opacity-60" style={{ background: 'currentColor' }} />
             <p className="mt-5 text-[10px] tracking-[0.4em] opacity-85"><T path={['cover', 'subtitle']} value={s.cover?.subtitle} /></p>
-            {gb._unit ? <p className="mt-3 inline-block rounded bg-white px-3 py-1 text-[13px] font-bold tracking-[0.06em] text-neutral-900">{gb._unit}</p> : null}
+            {/* "Unit 2004/2 · Miami", as the digital guide says it — never the internal nickname (2026-12-18). */}
+            {(() => { const sub = stayHeading(gb).sub; return sub ? <p className="mt-3 inline-block rounded-full bg-white px-4 py-1 text-[12px] font-semibold tracking-[0.12em] uppercase" style={{ color: '#0A175F' }}>{sub}</p> : null })()}
           </div>
           <div className="pb-2"><StayLogo light={!!coverBleed} /></div>
         </Page>
@@ -826,7 +838,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
               <Kicker><L k="about.kicker" def="THE RESIDENCE" /></Kicker>
               <H><T path={['about', 'heading']} value={s.about?.heading} /></H>
               <div className="mx-auto mt-7 h-px w-12" style={{ background: accentColor + '77' }} />
-              <p className="mt-8 max-w-[38ch] text-[17px] font-light italic leading-[2.05]" style={{ fontFamily: SERIF }}><T path={['about', 'body']} value={s.about?.body} rows={5} /></p>
+              <p className="mt-8 max-w-[38ch] text-[17px] font-light leading-[2.05]" style={{ fontFamily: SANS }}><T path={['about', 'body']} value={s.about?.body} rows={5} /></p>
               {has('retreat', (s.retreat?.lines || []).length > 0) && (
                 <div className="mt-10 space-y-3 text-[9.5px] tracking-[0.28em] leading-[1.9]" style={{ color: accentColor }}>
                   {(s.retreat.lines).slice(0, 3).map((ln: string, i: number) => (
@@ -877,7 +889,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
             </div>
             <div className="mt-5 flex items-center gap-5 border-t pt-5" style={{ borderColor: accentColor + '33' }}>
               <img loading="lazy" decoding="async" src={QR} alt="stay-hospitality.com" className="h-20 w-20 bg-white p-1" />
-              <div className="flex-1 text-[13px] leading-[1.7]" style={{ fontFamily: SERIF }}><L k="special.qr" def="Scan to explore our collection and book direct at stay-hospitality.com" rows={2} /></div>
+              <div className="flex-1 text-[13px] leading-[1.7]" style={{ fontFamily: SANS }}><L k="special.qr" def="Scan to explore our collection and book direct at stay-hospitality.com" rows={2} /></div>
             </div>
           </Page>
         )}
@@ -947,11 +959,11 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
         {(() => {
           const n = ++pageNo
           const used = new Set(Object.values(pa).filter(Boolean))
-          const scene = (s._photoMeta || []).find((x: any) => ['living', 'bedroom', 'view', 'beach', 'pool', 'kitchen', 'dining', 'exterior', 'amenity'].includes(x.category) && !x.hasText && !used.has(x.url))
+          const scene = (s._photoMeta || []).find((x: any) => ['living', 'bedroom', 'view', 'beach', 'pool', 'kitchen', 'dining', 'exterior', 'amenity'].includes(x.category) && rules.clean(x.url) && !used.has(x.url))
           const wifiPhoto = pa.wifi || scene?.url || pa.about || null
           return (
         <Page num={n} id="wifi" noFooter>
-          <div className="absolute inset-0" style={{ background: '#131210' }} />
+          <div className="absolute inset-0" style={{ background: '#080F3B' }} />
           {wifiPhoto ? (
               <div className="absolute inset-x-0 top-0 h-[46%] overflow-hidden">
                 <img loading="lazy" decoding="async" src={wifiPhoto} alt="" className="h-full w-full object-cover" />
@@ -968,12 +980,12 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
                 pushed the headline a third of the way down an otherwise empty page. */}
             {wifiPhoto ? <div className="h-[38%] shrink-0" /> : null}
             <div className={wifiPhoto ? '' : 'mt-6'}>
-              <p className="text-[9px] tracking-[0.5em]" style={{ color: '#c9a96a' }}>{'// '}<L k="wifi.kicker" def="CONNECTED" /></p>
-              <h2 className="mt-2 text-[40px] lowercase leading-[1.05] font-medium" style={{ fontFamily: SERIF, textShadow: wifiPhoto ? '0 1px 18px rgba(0,0,0,0.5)' : 'none' }}><L k="wifi.heading" def="wi-fi & the essentials" /></h2>
+              <p className="text-[9px] tracking-[0.5em]" style={{ color: '#C7C9D7' }}>{'// '}<L k="wifi.kicker" def="CONNECTED" /></p>
+              <h2 className="mt-2 text-[40px] uppercase tracking-[0.06em] leading-[1.05] font-medium" style={{ fontFamily: SERIF, textShadow: wifiPhoto ? '0 1px 18px rgba(0,0,0,0.5)' : 'none' }}><L k="wifi.heading" def="wi-fi & the essentials" /></h2>
             </div>
-            <div className="mt-7 grid grid-cols-1 gap-6 border-y py-6 sm:grid-cols-2 sm:gap-8" style={{ borderColor: '#c9a96a44' }}>
-              <div><p className="text-[9px] tracking-[0.4em]" style={{ color: '#c9a96a' }}><L k="wifi.netLabel" def="NETWORK" /></p><p className="mt-2 text-[19px]" style={{ fontFamily: SERIF }}><T path={['wifi', 'network']} value={s.wifi?.network} rows={1} /></p></div>
-              <div><p className="text-[9px] tracking-[0.4em]" style={{ color: '#c9a96a' }}><L k="wifi.passLabel" def="PASSWORD" /></p><p className="mt-2 text-[19px]" style={{ fontFamily: SERIF }}><T path={['wifi', 'password']} value={s.wifi?.password} rows={1} /></p></div>
+            <div className="mt-7 grid grid-cols-1 gap-6 border-y py-6 sm:grid-cols-2 sm:gap-8" style={{ borderColor: '#C7C9D744' }}>
+              <div><p className="text-[9px] tracking-[0.4em]" style={{ color: '#C7C9D7' }}><L k="wifi.netLabel" def="NETWORK" /></p><p className={'mt-2 font-medium ' + (String(s.wifi?.network || '').length > 34 ? 'text-[13px] leading-[1.6]' : 'text-[19px]')} style={{ fontFamily: SANS }}><T path={['wifi', 'network']} value={s.wifi?.network} rows={1} /></p></div>
+              <div><p className="text-[9px] tracking-[0.4em]" style={{ color: '#C7C9D7' }}><L k="wifi.passLabel" def="PASSWORD" /></p><p className="mt-2 text-[19px] font-medium" style={{ fontFamily: SANS }}><T path={['wifi', 'password']} value={s.wifi?.password} rows={1} /></p></div>
             </div>
             <div className="gb-vfill mt-7 grid flex-1 grid-cols-1 gap-y-5 text-[11.5px] font-light leading-[1.9] text-[#efeae2]/75 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-0">
               <div><L k="wifi.note1" def="The password is case-sensitive — enter it exactly as printed. Once a device connects, it will remember the network for the rest of your stay." rows={4} /></div>
@@ -1004,7 +1016,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
                 <div key={i} className="flex gap-3 border-b pb-3 mb-3 break-inside-avoid" style={{ borderColor: accentColor + '22' }}>
                   <span className="text-[24px] leading-none opacity-25" style={{ fontFamily: SERIF }}>{String((edit ? i : (s.houseGuide.items).slice(0, i).filter((x: any) => howtoShown(x && x.title, printPrefs(s))).length) + 1).padStart(2, '0')}</span>
                   <div className="flex-1">
-                    <p className="text-[14px] lowercase font-medium leading-tight" style={{ fontFamily: SERIF }}><T path={['houseGuide', 'items', String(i), 'title'] as any} value={it.title} rows={1} /></p>
+                    <p className="text-[14px] uppercase tracking-[0.06em] font-medium leading-tight" style={{ fontFamily: SERIF }}><T path={['houseGuide', 'items', String(i), 'title'] as any} value={it.title} rows={1} /></p>
                     <div className="mt-1.5 h-px w-8" style={{ background: accentColor + '66' }} />
                     {(!edit && isMapItem(it)) ? (() => { const st = splitSteps(it.body); return (
                       <div className="mt-1 text-[10px] font-light leading-[1.5]">
@@ -1194,7 +1206,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
                 </div>
               )}
               <div className="mt-5 border-t pt-4 text-center" style={{ borderColor: accentColor + '33' }}>
-                <div className="text-[12px] leading-[1.7]" style={{ fontFamily: SERIF }}>{(() => { const d = "Looking for a local tip? Call our front desk at " + (s.contact?.customerService || '954-526-8998') + " — we are always happy to help."; return edit ? <L k="local.reservations" def={d} rows={2} /> : withTel(lbl('local.reservations', d)) })()}</div>
+                <div className="text-[12px] leading-[1.7]" style={{ fontFamily: SANS }}>{(() => { const d = "Looking for a local tip? Call our front desk at " + (s.contact?.customerService || '954-526-8998') + " — we are always happy to help."; return edit ? <L k="local.reservations" def={d} rows={2} /> : withTel(lbl('local.reservations', d)) })()}</div>
               </div>
             </Page>
           )
@@ -1210,7 +1222,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
               {(s.addons.items).slice(0, 10).map((p: any, i: number) => (
                 <div key={i} className="flex items-baseline gap-5 border-b pb-4" style={{ borderColor: accentColor + '22' }}>
                   <span className={((s.addons.items || []).length <= 4 ? 'text-[24px]' : 'text-[13px]') + ' leading-none opacity-30'} style={{ fontFamily: SERIF }}>{String(i + 1).padStart(2, '0')}</span>
-                  <p className={((s.addons.items || []).length <= 4 ? 'text-[16px] lowercase font-medium' : 'text-[12px] font-medium tracking-[0.14em] uppercase')} style={(s.addons.items || []).length <= 4 ? { fontFamily: SERIF } : undefined}><T path={['addons', 'items', String(i), 'name'] as any} value={p.name} rows={1} /></p>
+                  <p className={((s.addons.items || []).length <= 4 ? 'text-[16px] uppercase tracking-[0.06em] font-medium' : 'text-[12px] font-medium tracking-[0.14em] uppercase')} style={(s.addons.items || []).length <= 4 ? { fontFamily: SERIF } : undefined}><T path={['addons', 'items', String(i), 'name'] as any} value={p.name} rows={1} /></p>
                 </div>
               ))}
             </div>
@@ -1234,13 +1246,13 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
             <div className="h-px sm:h-auto" style={{ background: accentColor + '33' }} />
             <div className="flex flex-col items-center justify-center px-2 text-center">
               <p className="text-[13px] tracking-[0.5em]" style={{ color: accentColor }}><L k="closing.stars" def="★ ★ ★ ★ ★" /></p>
-              <h3 className="mt-3 text-[26px] lowercase font-medium" style={{ fontFamily: SERIF }}><L k="closing.reviewHeading" def="loved your stay?" /></h3>
-              <p className="mt-3 max-w-[40ch] text-[12px] font-light italic leading-[1.8]" style={{ fontFamily: SERIF }}><T path={['review', 'body']} value={s.review?.body} rows={4} /></p>
-              <p className="mt-4 text-[11.5px]" style={{ fontFamily: SERIF }}>— <T path={['contact', 'signoff']} value={edit ? (s.contact?.signoff || guideSignoff(gb)) : guideSignoff(gb)} rows={1} />{edit && s.contact?.signoff && String(s.contact.signoff).trim() !== guideSignoff(gb) ? <span className="mt-1 block text-[10px] opacity-70">Guests see: — {guideSignoff(gb)} (this property signs as its owners)</span> : null}</p>
+              <h3 className="mt-3 text-[26px] uppercase tracking-[0.06em] font-medium" style={{ fontFamily: SERIF }}><L k="closing.reviewHeading" def="loved your stay?" /></h3>
+              <p className="mt-3 max-w-[40ch] text-[12px] font-light leading-[1.8]" style={{ fontFamily: SANS }}><T path={['review', 'body']} value={s.review?.body} rows={4} /></p>
+              <p className="mt-4 text-[11.5px]" style={{ fontFamily: SANS }}>— <T path={['contact', 'signoff']} value={edit ? (s.contact?.signoff || guideSignoff(gb)) : guideSignoff(gb)} rows={1} />{edit && s.contact?.signoff && String(s.contact.signoff).trim() !== guideSignoff(gb) ? <span className="mt-1 block text-[10px] opacity-70">Guests see: — {guideSignoff(gb)} (this property signs as its owners)</span> : null}</p>
             </div>
           </div>
           <div className="mt-5 flex flex-col items-center border-t pt-5 text-center" style={{ borderColor: accentColor + '33' }}>
-            <h2 className="text-[34px] lowercase font-medium" style={{ fontFamily: SERIF }}><L k="closing.thanksHeading" def="thank you" /></h2>
+            <h2 className="text-[34px] uppercase tracking-[0.06em] font-medium" style={{ fontFamily: SERIF }}><L k="closing.thanksHeading" def="thank you" /></h2>
             <p className="mt-1.5 text-[9px] tracking-[0.5em]" style={{ color: accentColor }}><T path={['thankyou', 'line']} value={s.thankyou?.line} rows={1} /></p>
             <div className="mt-4"><StayLogo small /></div>
           </div>
@@ -1248,7 +1260,7 @@ export function GuidebookView({ initial, guest = false, photoToken = '', paper: 
         <Page num={++pageNo} id="booknext" ghost="stay">
           <div className="flex flex-1 flex-col items-center justify-center text-center">
             <p className="text-[10px] tracking-[0.5em]" style={{ color: accentColor }}>{'// '}<L k="booknext.kicker" def="COME BACK SOON" /></p>
-            <h2 className="mt-4 text-[40px] lowercase font-medium leading-[1.05]" style={{ fontFamily: SERIF }}><L k="booknext.heading" def="book your next stay" /></h2>
+            <h2 className="mt-4 text-[40px] uppercase tracking-[0.06em] font-medium leading-[1.05]" style={{ fontFamily: SERIF }}><L k="booknext.heading" def="book your next stay" /></h2>
             <p className="mt-4 max-w-[42ch] text-[13px] font-light leading-[1.8]" style={{ fontFamily: SERIF }}><L k="booknext.body" def="We would love to host you again. Scan the code to book your next stay directly with us — the best rate, no booking fees." rows={3} /></p>
             <div className="mt-7 rounded-2xl bg-white p-3 shadow-[0_2px_20px_rgba(0,0,0,0.10)]">
               <img src={'https://api.qrserver.com/v1/create-qr-code/?size=340x340&data=' + encodeURIComponent(lbl('booknext.url', 'https://stay-hospitality.com'))} alt="Book your next stay" className="h-40 w-40" />
