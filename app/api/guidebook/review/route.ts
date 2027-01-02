@@ -154,6 +154,11 @@ export async function POST(req: NextRequest) {
     } catch (e: any) { pushError = String(e?.message || e).slice(0, 300) }
     if (pushed) { rv.pushedAt = now; delete rv.pushError } else rv.pushError = pushError
     err = await save(pushed ? { status: 'live' } : {})
+    // A rewritten book (app/api/cron/guidebook-refresh) replaces the listing's older live one: once
+    // Guesty points at this book, the older ones are 'superseded', and their /g links forward here.
+    if (pushed && !err && gb.listing_id) {
+      await db.from('guidebooks').update({ status: 'superseded' }).eq('listing_id', gb.listing_id).neq('id', id).in('status', ['live', 'approved'])
+    }
     return NextResponse.json({ ok: !err, status: pushed ? 'live' : 'approved', pushed, pushError, review: rv })
   }
   if (action === 'photos') {
