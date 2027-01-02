@@ -82,6 +82,11 @@ export async function GET() {
       fix: 'Slack app → Basic Information → App Credentials → Signing Secret. Add SLACK_SIGNING_SECRET in Vercel and redeploy.',
     },
     {
+      key: 'slack-translate', label: '@Translate in Slack', ok: has('SLACK_TRANSLATE_BOT_TOKEN', 'SLACK_TRANSLATE_SIGNING_SECRET'), area: 'Spanish ⇄ English in Slack',
+      breaks: 'Tagging @Translate does nothing, so Spanish and English posts are not translated. @Eve is unaffected: she answers questions and no longer translates.',
+      fix: 'Create the "Translate" Slack app (docs/slack-translate-setup.md), then add SLACK_TRANSLATE_BOT_TOKEN and SLACK_TRANSLATE_SIGNING_SECRET in Vercel and redeploy.',
+    },
+    {
       key: 'ai', label: 'AI (Eve, replies, listing copy)', ok: has('ANTHROPIC_API_KEY'), area: 'Eve, Review voice, Listing AI',
       breaks: 'Eve, review replies, listing copy and every other AI feature return an error.',
       fix: 'Add ANTHROPIC_API_KEY in Vercel and redeploy.',
