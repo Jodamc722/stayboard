@@ -38,7 +38,7 @@ async function workListings(): Promise<{ listingId: string; unit: string; buildi
   }))
 }
 
-export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean; asBreezeway?: boolean } = {}): Promise<EhDay & { estimated: { listingId: string; unit: string }[]; date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; unitMinEst: Record<string, number>; skip: string[]; rate: number | null }> {
+export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean; asBreezeway?: boolean } = {}): Promise<EhDay & { estimated: { listingId: string; unit: string; sameSize?: boolean }[]; date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; unitMinEst: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     workListings(),
@@ -116,7 +116,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
   const lidOf = new Map(cards.map(c => [c.id, c.listingId || ''] as [string, string]))
   const mark = (c: EhClean): EhClean => { if (!estCard.has(c.id)) return c; const lid = lidOf.get(c.id) || ''; const s = lid && withEric(lid) == null ? sibling.get(lid) : undefined; return { ...c, est: true, ...(s ? { estFrom: s.from } : {}) } }
   const day = { ...day0, people: day0.people.map(p => ({ ...p, cleans: p.cleans.map(mark) })), unassigned: { ...day0.unassigned, cleans: day0.unassigned.cleans.map(mark) } }
-  const estimated = units.filter(u => (market === 'All' || u.market === market) && withParts.estimated(u.listingId)).map(u => ({ listingId: u.listingId, unit: u.unit }))
+  const estimated = units.filter(u => (market === 'All' || u.market === market) && withParts.estimated(u.listingId)).map(u => ({ listingId: u.listingId, unit: u.unit, ...(withEric(u.listingId) == null && sibling.has(u.listingId) ? { sameSize: true } : {}) }))
   // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
   // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
   const um: Record<string, number> = {}
