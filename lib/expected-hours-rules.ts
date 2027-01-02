@@ -138,22 +138,60 @@ export function withCombinedMinutes(parentOf: Record<string, string>, direct: (l
   f.estimated = (lid: string) => direct(lid) == null && sum(lid) != null
   return f
 }
-/** Same-size fallback (Jon 1-2): for a unit with no time of its own, the median minutes of the same building's units with
- *  the same bedroom count that have one. Only units whose building and bedrooms are both known; at least one sibling. */
-export function sameSizeMinutes(units: { listingId: string; building: string; bedrooms: number | null }[], minOf: (lid: string) => number | null): Map<string, { min: number; from: string }> {
+/** Same-size fallback (Jon 1-2: "use intuition... make an assumption", never 0). For a unit with no time of its own, the
+ *  median minutes of comparable units that have one, in this order: same building + bedrooms, same market + bedrooms,
+ *  anywhere + bedrooms. Bedrooms come from Guesty, else the name ("Studio", "Suite", "1BR", "2br"). A unit whose size is
+ *  unknown takes its market's median over every size, then everyone's. */
+export function bedroomsFromName(name: string): number | null {
+  const s = String(name || '').toLowerCase()
+  if (/\b(studio|suite)\b/.test(s)) return 0
+  const m = s.match(/\b(\d)\s*-?\s*(br|bd|bed|bedroom)s?\b/)
+  return m ? Number(m[1]) : null
+}
+export function sameSizeMinutes(units: { listingId: string; building: string; bedrooms: number | null; market?: string; unit?: string }[], minOf: (lid: string) => number | null): Map<string, { min: number; from: string }> {
+  const med = (g: number[]) => { const s = [...g].sort((a, b) => a - b); const i = Math.floor(s.length / 2); return s.length % 2 ? s[i] : Math.round((s[i - 1] + s[i]) / 2) }
+  const bedsOf = (u: { bedrooms: number | null; unit?: string }) => (u.bedrooms != null ? u.bedrooms : bedroomsFromName(u.unit || ''))
+  const size = (b: number) => (b === 0 ? 'studio' : b + 'BR')
   const groups = new Map<string, number[]>()
-  const key = (u: { building: string; bedrooms: number | null }) => (u.building && u.building !== 'Other' && u.bedrooms != null ? u.building.toLowerCase() + '|' + u.bedrooms : '')
-  for (const u of units) { const k = key(u); if (!k) continue; const m = minOf(u.listingId); if (m == null || !(m > 0)) continue; groups.set(k, [...(groups.get(k) || []), m]) }
+  const add = (k: string, m: number) => groups.set(k, [...(groups.get(k) || []), m])
+  for (const u of units) {
+    const m = minOf(u.listingId); if (m == null || !(m > 0)) continue
+    const b = bedsOf(u), mk = (u.market || '').toLowerCase()
+    if (b != null) { if (u.building && u.building !== 'Other') add('b|' + u.building.toLowerCase() + '|' + b, m); if (mk) add('m|' + mk + '|' + b, m); add('a|' + b, m) }
+    if (mk) add('mk|' + mk, m)
+    add('all', m)
+  }
   const out = new Map<string, { min: number; from: string }>()
   for (const u of units) {
-    const k = key(u); if (!k || minOf(u.listingId) != null) continue
-    const g = groups.get(k); if (!g || !g.length) continue
-    const s = [...g].sort((a, b) => a - b); const mid = Math.floor(s.length / 2)
-    const med = s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2)
-    const size = u.bedrooms === 0 ? 'studio' : u.bedrooms + 'BR'
-    out.set(u.listingId, { min: med, from: 'same size at ' + u.building + ' (' + size + ', ' + g.length + ' unit' + (g.length === 1 ? '' : 's') + ')' })
+    if (minOf(u.listingId) != null) continue
+    const b = bedsOf(u), mk = (u.market || '').toLowerCase()
+    const tries: [string, string][] = b != null
+      ? [['b|' + (u.building || '').toLowerCase() + '|' + b, 'same size at ' + u.building], ['m|' + mk + '|' + b, 'same size in ' + (u.market || 'the market')], ['a|' + b, 'same size, all markets']]
+      : [['mk|' + mk, 'typical unit in ' + (u.market || 'the market')], ['all', 'typical unit, all markets']]
+    for (const [k, label] of tries) {
+      if (k.startsWith('b||') || k.startsWith('b|other|') || (k.startsWith('m||') || k.startsWith('mk|') && !mk)) continue
+      const g = groups.get(k); if (!g || !g.length) continue
+      out.set(u.listingId, { min: med(g), from: label + ' (' + (b != null ? size(b) + ', ' : '') + g.length + ' unit' + (g.length === 1 ? '' : 's') + ')' })
+      break
+    }
   }
   return out
+}
+/** ASSUMED UNITS (Jon 1-2 "notify me"): the first day each unit got an assumed time. The morning "Needs you" list names
+ *  only units first seen since the last list, so a unit is raised once, not daily. A unit that gets Eric's own time drops
+ *  out; if it loses it again later it is raised again. Pure: the store is app_settings eh_assumed_units. */
+export const EH_ASSUMED_KEY = 'eh_assumed_units'
+export type AssumedUnit = { unit: string; from: string; firstSeen: string }
+export function mergeAssumed(prev: unknown, now: { listingId: string; unit: string; from: string }[], day: string): { units: Record<string, AssumedUnit>; added: string[] } {
+  const old: Record<string, AssumedUnit> = prev && typeof prev === 'object' && (prev as any).units && typeof (prev as any).units === 'object' ? (prev as any).units : {}
+  const units: Record<string, AssumedUnit> = {}, added: string[] = []
+  for (const n of now) {
+    if (!n.listingId) continue
+    const o = old[n.listingId]
+    units[n.listingId] = o && typeof o.firstSeen === 'string' ? { unit: n.unit, from: n.from, firstSeen: o.firstSeen } : { unit: n.unit, from: n.from, firstSeen: day }
+    if (!o) added.push(n.listingId)
+  }
+  return { units, added }
 }
 /** When the combined listing departs that day, a departure clean on one of its parts with no booking of its own is the same
  *  turn: it leaves the counts (shown as a possible duplicate) and its people join the combined clean, so the hours split. */

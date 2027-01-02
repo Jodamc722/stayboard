@@ -8,6 +8,7 @@ import { requireLevel } from '@/lib/access'
 import { getSettingFresh } from '@/lib/app-settings'
 import { EXPECTED_HOURS_KEY, readExpectedCfg } from '@/lib/expected-hours-rules'
 import { stampDay } from '@/lib/expected-task-line'
+import { recordAssumed } from '@/lib/expected-hours'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -25,7 +26,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(await stampDay(date, { dry: true }))
   }
   if (!atEasternHour(18)) return NextResponse.json({ ok: true, skipped: 'daylight-saving twin — this job runs at 6 PM Eastern' })
+  // Assumed unit times (Jon 1-2 "notify me"): recorded every evening, whatever the task-line switch says. Read by the
+  // morning "Needs you" list (units first seen since the last list). Never writes to Breezeway.
+  const assumed = await recordAssumed(tomorrowET()).catch((e: any) => ({ ok: false, total: 0, added: [] as string[], error: String(e?.message || e).slice(0, 200) }))
   const cfg = readExpectedCfg(await getSettingFresh<any>(EXPECTED_HOURS_KEY, null).catch(() => null))
-  if (!cfg.taskLine) return NextResponse.json({ ok: true, skipped: 'expected_hours.taskLine is off' })
-  return NextResponse.json(await stampDay(tomorrowET(), { dry: false }))
+  if (!cfg.taskLine) return NextResponse.json({ ok: true, assumed, skipped: 'expected_hours.taskLine is off' })
+  return NextResponse.json({ assumed, ...(await stampDay(tomorrowET(), { dry: false })) })
 }

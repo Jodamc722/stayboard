@@ -11,7 +11,7 @@ import { noCodes } from './briefs/field-recap'
 import { unitLabel } from './segments'
 import { getDrrKpi } from './drr-kpi'
 import { unitKey } from './drr-kpi-rules'
-import { getSetting, getSettingFresh, getOpsPresets } from './app-settings'
+import { getSetting, getSettingFresh, getOpsPresets, setSetting } from './app-settings'
 import { vendorRegex } from './ops-presets'
 import { getShifts } from './homebase'
 import { getCrew } from './crew'
@@ -19,7 +19,7 @@ import { getTaskAutomation } from './auto-inspections'
 import { nameMatches } from './person-name'
 import { listBreezewayPeople } from './breezeway'
 import { DESK_STAGED_KEY, readStaged } from './desk-stage-rules'
-import { isWorkListing, lockOffParents, withCombinedMinutes, sameSizeMinutes, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay, type EhClean } from './expected-hours-rules'
+import { isWorkListing, lockOffParents, withCombinedMinutes, sameSizeMinutes, mergeAssumed, EH_ASSUMED_KEY, EXPECTED_HOURS_KEY, readExpectedCfg, notFieldOf, allowOf, expectedDay, briefMarkets, briefTotals, shiftMinutes, shiftMarket, staffingLine, type StaffingLine, type EhCard, type EhDay, type EhClean } from './expected-hours-rules'
 
 const str = (v: any) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const EH_MARKETS = ['All', 'Miami', 'Broward', 'North'] as const
@@ -38,7 +38,7 @@ async function workListings(): Promise<{ listingId: string; unit: string; buildi
   }))
 }
 
-export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean; asBreezeway?: boolean } = {}): Promise<EhDay & { estimated: { listingId: string; unit: string; sameSize?: boolean }[]; date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; unitMinEst: Record<string, number>; skip: string[]; rate: number | null }> {
+export async function expectedHours(date: string, market: string, opts: { skipVendor?: boolean; asBreezeway?: boolean } = {}): Promise<EhDay & { estimated: { listingId: string; unit: string; sameSize?: boolean; from?: string }[]; date: string; market: string; drrSyncedAt: string | null; drrOk: boolean; unitMin: Record<string, number>; unitMinEst: Record<string, number>; skip: string[]; rate: number | null }> {
   const db = supabaseAdmin()
   const [units, r, props, drr, cfgRaw, auto, kpiCfg, sched, stagedRaw] = await Promise.all([
     workListings(),
@@ -107,7 +107,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
   // and counted 0). A unit Eric has no time for borrows the median of the same building's units with the same bedrooms
   // that do. Labelled "est.", kept out of the Breezeway task line and the Scheduler's unitMin (those stay Eric-only), and
   // still listed under "No time in Eric's scorecard" so Eric can add it.
-  const sibling = sameSizeMinutes(units.map(u => ({ listingId: u.listingId, building: u.building, bedrooms: u.bedrooms })), lid => withEric(lid))
+  const sibling = sameSizeMinutes(units.map(u => ({ listingId: u.listingId, building: u.building, bedrooms: u.bedrooms, market: u.market, unit: u.unit })), lid => withEric(lid))
   const withParts = Object.assign((lid: string) => { const m = withEric(lid); return m != null ? m : (sibling.get(lid)?.min ?? null) }, { estimated: (lid: string) => withEric.estimated(lid) || (withEric(lid) == null && sibling.has(lid)) })
   const unitMin = (lid: string | null) => (lid ? withParts(lid) : null)
   const day0 = expectedDay(cards, unitMin, notField, allow, parentOf)
@@ -116,7 +116,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
   const lidOf = new Map(cards.map(c => [c.id, c.listingId || ''] as [string, string]))
   const mark = (c: EhClean): EhClean => { if (!estCard.has(c.id)) return c; const lid = lidOf.get(c.id) || ''; const s = lid && withEric(lid) == null ? sibling.get(lid) : undefined; return { ...c, est: true, ...(s ? { estFrom: s.from } : {}) } }
   const day = { ...day0, people: day0.people.map(p => ({ ...p, cleans: p.cleans.map(mark) })), unassigned: { ...day0.unassigned, cleans: day0.unassigned.cleans.map(mark) } }
-  const estimated = units.filter(u => (market === 'All' || u.market === market) && withParts.estimated(u.listingId)).map(u => ({ listingId: u.listingId, unit: u.unit, ...(withEric(u.listingId) == null && sibling.has(u.listingId) ? { sameSize: true } : {}) }))
+  const estimated = units.filter(u => (market === 'All' || u.market === market) && withParts.estimated(u.listingId)).map(u => ({ listingId: u.listingId, unit: u.unit, ...(withEric(u.listingId) == null && sibling.has(u.listingId) ? { sameSize: true, from: sibling.get(u.listingId)!.from } : {}) }))
   // For the Scheduler's live label: Eric's minutes per listing in this market (no fallback), and which of the day's
   // names are never credited (Vic 12-30: only those names, never the whole supervisor / exclude lists).
   const um: Record<string, number> = {}
@@ -178,4 +178,22 @@ export function combinedLine(st: NonNullable<Awaited<ReturnType<typeof turnsStaf
   let e = 0, sh = 0, nt = 0
   for (const m of markets) { const x = st.markets[m]; if (x) { e += x.expectedMin; sh += x.shiftMin; nt += x.noTime } }
   return staffingLine({ expectedMin: e, shiftMin: sh, noTime: nt }, label)
+}
+
+/** Evening pass (Jon 1-2 "notify me"): record every unit that has an assumed time, with the first day it was seen. Every
+ *  unit Eric has no time for, not only the ones with a clean that day. Writes app_settings eh_assumed_units only. */
+export async function recordAssumed(date: string): Promise<{ ok: boolean; total: number; added: string[]; error?: string }> {
+  const day = await expectedHours(date, 'All')
+  if (!day.drrOk) return { ok: false, total: 0, added: [], error: "Eric's DRR feed is not current" }
+  const now = day.estimated.filter(e => e.sameSize && e.from).map(e => ({ listingId: e.listingId, unit: e.unit, from: String(e.from) }))
+  // Read directly (getSetting swallows errors into the fallback). A failed read must not reset every firstSeen, or the
+  // morning list would raise every unit again: skip this evening instead.
+  const rd = await supabaseAdmin().from('app_settings').select('value').eq('key', EH_ASSUMED_KEY).limit(1).then(r => r, (e: any) => ({ data: null, error: e }))
+  if (rd.error || !Array.isArray(rd.data)) return { ok: false, total: now.length, added: [], error: 'could not read eh_assumed_units; nothing written' }
+  const raw = rd.data[0] ? (rd.data[0] as any).value : null
+  let prev: unknown = raw
+  if (typeof raw === 'string') { try { prev = JSON.parse(raw) } catch { return { ok: false, total: now.length, added: [], error: 'eh_assumed_units is not readable; nothing written' } } }
+  const { units, added } = mergeAssumed(prev, now, date)
+  const w = await setSetting(EH_ASSUMED_KEY, { units, updatedAt: new Date().toISOString() }, 'expected-hours')
+  return { ok: w.ok, total: now.length, added: added.map(id => units[id].unit), ...(w.ok ? {} : { error: w.error }) }
 }
