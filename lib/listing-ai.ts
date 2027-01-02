@@ -269,7 +269,7 @@ const DEFAULT_PRESETS: EnhancePreset[] = [
 
 /**
  * AUTO (audit 2026-10-26). Every other preset applies the same dials to every photo it is given; Auto
- * MEASURES the photo first (app/api/photo-enhance autoPipeline) — its levels, its exposure and its
+ * MEASURES the photo first (lib/photo-auto autoEnhance) — its levels, its exposure and its
  * colour cast — and corrects that photo by that much, inside the same hard caps. The dials here are
  * only the fallback if measuring fails. It is offered to the photo analyst on every run, whatever
  * presets are saved in settings.

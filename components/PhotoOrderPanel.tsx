@@ -10,16 +10,22 @@
 // Per photo, two tools (Jon, same day): FLIP turns the photo left-to-right ("mirror"), and OPTIONS
 // makes several enhanced versions to choose from. Either becomes the photo's new image on save.
 import { useMemo, useState } from 'react'
-import { Check, Crown, FlipHorizontal2, Loader2, RotateCcw, Save, Sparkles, Trash2, Undo2, X, SlidersHorizontal, Wand2 } from 'lucide-react'
+import { Check, Crown, FlipHorizontal2, Loader2, RotateCcw, Save, Sparkles, Trash2, Undo2, X, SlidersHorizontal, Wand2, MousePointerClick, GripVertical } from 'lucide-react'
 import { ListingPhotoEditor } from '@/components/ListingPhotoEditor'
+import { PRO_TOOLS, PRO_PRICE_EST, type ProTool } from '@/lib/photo-pro'
 
 type Pic = { _id?: string; thumbnail?: string; original?: string; large?: string; caption?: string }
 type Variant = { preset: string; name: string; url: string; why?: string }
 
 const OPTION_PRESETS = ['auto', 'natural', 'bright', 'warm', 'crisp']
+const FLAG_BELOW = 60
 const ghost = 'inline-flex items-center gap-1 rounded-md border border-line bg-white px-1.5 py-0.5 text-[11px] font-semibold text-ink hover:border-ink/40 disabled:opacity-40'
 
-export function PhotoOrderPanel({ listingId, pictures }: { listingId: string; pictures: Pic[] }) {
+export function PhotoOrderPanel({ listingId, pictures, quality = {} }: {
+  listingId: string; pictures: Pic[]
+  /** The photo analyst's 0–100 quality per photo id (raw._photoIndex). Below FLAG_BELOW the photo is flagged for Pro. */
+  quality?: Record<string, number>
+}) {
   const pics = useMemo(() => pictures.map((p, i) => {
     // Guesty's picture objects carry the _id the order is saved by; a bare URL string (the summary
     // column) is a last resort and keeps its position key.
@@ -49,6 +55,66 @@ export function PhotoOrderPanel({ listingId, pictures }: { listingId: string; pi
   const changed = order.join() !== start.join() || Object.keys(swap).length > 0 || del.size > 0 || capChanged.length > 0
 
   const moveTo = (id: string, pos: number) => setOrder(o => { const n = o.filter(x => x !== id); n.splice(Math.max(0, Math.min(n.length, pos - 1)), 0, id); return n })
+
+  // PICK THE FIRST FIVE BY TAPPING (Jon, 2026-12-18: "find an easier way to do this select 5"). Choosing the first
+  // five used to mean opening a position menu on each photo and picking 1, then 2, then 3, each move shifting the
+  // others. Now: press "Pick first five", tap five photos in the order guests should see them, press "Use these".
+  // The picks become 1 to 5 in tap order and every other photo keeps its place relative to the rest. Like every
+  // other change here, nothing goes to Guesty until Save.
+  const [picking, setPicking] = useState(false)
+  const [picks, setPicks] = useState<string[]>([])
+  const tapPick = (id: string) => setPicks(p => p.includes(id) ? p.filter(x => x !== id) : p.length >= 5 ? p : [...p, id])
+  const usePicks = () => {
+    if (picks.length) setOrder(o => [...picks, ...o.filter(x => !picks.includes(x))])
+    setPicking(false); setPicks([])
+  }
+  // DRAG TO REORDER (same ask): drop a photo on another and it takes that photo's place; drop it on a first-five
+  // slot and it takes that slot.
+  const [dragId, setDragId] = useState<string | null>(null)
+  const [overId, setOverId] = useState<string | null>(null)
+  const dropOn = (targetId: string) => {
+    if (dragId && dragId !== targetId) { const to = order.indexOf(targetId); if (to >= 0) moveTo(dragId, to + 1) }
+    setDragId(null); setOverId(null)
+  }
+
+  // PRO ENHANCE (Jon, 2026-12-18: "a much more powerful enhance model on flagged photos, especially the first 5").
+  // An AI image model, one photo per call (app/api/photo-enhance/ai), about a quarter a photo. The bulk button runs
+  // the plain Pro enhance on the first five plus every photo the analyst flagged as weak; the per-photo menu has the
+  // other tools. Results stage on the card like any other version.
+  const flagged = (id: string) => typeof quality[id] === 'number' && quality[id] < FLAG_BELOW
+  const [proMenu, setProMenu] = useState<string | null>(null)
+  const runPro = async (id: string, tool: ProTool): Promise<boolean> => {
+    const r = await fetch('/api/photo-enhance/ai', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listingId, photoId: id, tool }) })
+    const j = await r.json().catch(() => null)
+    if (!r.ok || !j?.ok) throw new Error((j && j.error) || 'The AI photo service did not answer. Try again.')
+    setSwap(s => ({ ...s, [id]: { url: j.url, label: j.honest ? j.label : 'AI edit: ' + j.label } }))
+    return true
+  }
+  const proOne = async (id: string, tool: ProTool) => {
+    setProMenu(null); setBusy(id + ':pro'); setErr(''); setMsg('')
+    try { await runPro(id, tool); setMsg('Pro version ready on the card. It goes live when you save.') } catch (e: any) { setErr(String(e?.message || e)) }
+    setBusy('')
+  }
+  const proTargets = () => {
+    const live = order.filter(id => !del.has(id) && !id.startsWith('idx-'))
+    return live.filter((id, i) => i < 5 || flagged(id))
+  }
+  const proAll = async () => {
+    const ids = proTargets()
+    if (!ids.length) return
+    if (!window.confirm(`Run Pro enhance on ${ids.length} photo${ids.length === 1 ? '' : 's'} (the first five${ids.length > 5 ? ' and the flagged ones' : ''})? About $${(ids.length * PRO_PRICE_EST).toFixed(2)}. Results stage on the cards; nothing goes live until Save.`)) return
+    setBusy('pro'); setErr(''); setMsg('')
+    let done = 0
+    const bad: string[] = []
+    for (let i = 0; i < ids.length; i += 2) {
+      setBulkNote('Pro enhance ' + Math.min(i + 2, ids.length) + ' of ' + ids.length + '… (about 30 seconds a photo)')
+      const got = await Promise.all(ids.slice(i, i + 2).map(id => runPro(id, 'enhance').catch(e => { bad.push(id); setErr(String(e?.message || e)); return false })))
+      done += got.filter(Boolean).length
+    }
+    setFailed(f => ({ ...f, img: bad }))
+    setMsg(done + ' Pro version' + (done === 1 ? '' : 's') + ' ready' + (bad.length ? ' · ' + bad.length + ' did not come back (marked below)' : '') + '. Check them, then Save.')
+    setBulkNote(''); setBusy('')
+  }
 
   const call = async (body: any) => {
     const r = await fetch('/api/photo-enhance', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listingId, ...body }) })
@@ -105,7 +171,8 @@ export function PhotoOrderPanel({ listingId, pictures }: { listingId: string; pi
         for (let i = 0; i < imgIds.length; i += size) {
           setBulkNote('Photos ' + Math.min(i + size, imgIds.length) + ' of ' + imgIds.length + '…')
           const chunk = imgIds.slice(i, i + size)
-          const body: any = { photoIds: chunk, force: true, strength }
+          // The basic Enhance is always the rebuilt Auto (lib/photo-auto), whatever preset the analyst stored.
+          const body: any = { photoIds: chunk, force: true, strength, ...(doEnhance ? { preset: 'auto' } : {}) }
           if (doMirror) { body.flip = true; if (doEnhance) body.flipEnhance = true }
           const j = await call(body).catch(() => null)
           if (!j) { badImg.push(...chunk); continue }
@@ -153,7 +220,7 @@ export function PhotoOrderPanel({ listingId, pictures }: { listingId: string; pi
     <section className="rounded-2xl border border-line bg-white">
       <div className="px-4 py-3 flex items-center gap-2 flex-wrap">
         <span className="text-[14px] font-bold text-ink">Photo order</span>
-        <span className="text-[12px] text-muted">Tap a photo to edit it — looks, light and colour, caption, place. Pick a number to move it. 1 is the cover; 1–5 are what guests see first.</span>
+        <span className="text-[12px] text-muted">Tap a photo to edit it. Drag it to move it.</span>
         <a href="#ai-photo-tools" onClick={e => { e.preventDefault(); document.getElementById('ai-photo-tools')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} className="inline-flex items-center gap-1 text-[12px] font-semibold text-brand-700 hover:text-brand-800"><Wand2 size={12} /> AI: best first 5 &amp; captions</a>
         <span className="ml-auto flex items-center gap-2">
           {del.size > 0 && <span className="text-[12px] font-semibold text-rose-700">{del.size} to delete</span>}
@@ -190,19 +257,92 @@ export function PhotoOrderPanel({ listingId, pictures }: { listingId: string; pi
             <RotateCcw size={12} /> Retry {failedCount} that failed
           </button>
         )}
-        <span className="text-[11.5px] text-muted">{bulkNote || 'Any mix in one pass. Staged on the cards — nothing goes live until Save.'}</span>
+        <span className="text-[11.5px] text-muted">{bulkNote || 'Free. Any mix in one pass. Staged on the cards; nothing goes live until Save.'}</span>
+      </div>
+      <div className="mx-4 mb-2 rounded-lg border border-violet-200 bg-violet-50/50 px-3 py-2 flex items-center gap-2 flex-wrap">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-violet-800">Pro</span>
+        <span className="text-[12px] text-ink">AI retouch for the photos that matter most: the first five and {proTargets().length > 5 ? `${proTargets().length - 5} flagged as weak` : 'any flagged as weak'}.</span>
+        <button onClick={proAll} disabled={!!busy || !proTargets().length} className="inline-flex items-center gap-1.5 rounded-md bg-violet-600 text-white px-2.5 py-1 text-[12px] font-bold disabled:opacity-40">
+          {busy === 'pro' ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />} Pro enhance {proTargets().length}
+        </button>
+        <span className="text-[11.5px] text-muted">about ${(proTargets().length * PRO_PRICE_EST).toFixed(2)} · more tools on each photo</span>
       </div>
       {(err || msg) && <div className={'mx-4 mb-2 rounded-lg px-3 py-1.5 text-[12.5px] ' + (err ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200')}>{err || msg}</div>}
+      {open && (() => {
+        // The five slots: the live first five, or, while picking, the picks so far.
+        const shown = picking ? picks : order.filter(id => !del.has(id)).slice(0, 5)
+        return (
+          <div className="mx-4 mb-3 rounded-xl border border-amber-200 bg-amber-50/40 p-3">
+            <div className="flex items-center gap-2 flex-wrap mb-2">
+              <span className="text-[13px] font-bold text-ink">First five</span>
+              <span className="text-[12px] text-muted">{picking ? `Tap photos below in the order guests should see them (${picks.length} of 5).` : 'What guests see first. 1 is the cover. Drag a photo onto a slot, or pick all five at once.'}</span>
+              <span className="ml-auto flex items-center gap-2">
+                {picking ? (
+                  <>
+                    {picks.length > 0 && <button onClick={() => setPicks([])} className="text-[12px] text-muted hover:text-ink">Clear</button>}
+                    <button onClick={() => { setPicking(false); setPicks([]) }} className="text-[12px] font-semibold text-muted hover:text-ink">Cancel</button>
+                    <button onClick={usePicks} disabled={!picks.length} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 text-white px-3 py-1.5 text-[12.5px] font-bold disabled:opacity-40">
+                      <Check size={13} /> Use {picks.length === 5 ? 'these five' : picks.length ? `these ${picks.length}` : 'these'}
+                    </button>
+                  </>
+                ) : (
+                  <button onClick={() => { setPicking(true); setPicks([]) }} disabled={!!busy} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white text-amber-800 px-3 py-1.5 text-[12.5px] font-bold hover:bg-amber-50 disabled:opacity-40">
+                    <MousePointerClick size={13} /> Pick first five
+                  </button>
+                )}
+              </span>
+            </div>
+            <div className="grid grid-cols-5 gap-2">
+              {[0, 1, 2, 3, 4].map(k => {
+                const id = shown[k], p = id ? byId.get(id) : null, sw = id ? swap[id] : null
+                return (
+                  <div key={k} onDragOver={e => { if (dragId && !picking) { e.preventDefault(); setOverId('slot' + k) } }} onDragLeave={() => setOverId(null)}
+                    onDrop={e => { e.preventDefault(); if (dragId && !picking) { moveTo(dragId, k + 1); setDragId(null); setOverId(null) } }}
+                    className={'relative rounded-lg overflow-hidden border-2 aspect-[4/3] bg-white ' + (overId === 'slot' + k ? 'border-brand-500' : p ? (k === 0 ? 'border-amber-400' : 'border-amber-300') : 'border-dashed border-amber-300')}>
+                    {p ? (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={sw ? sw.url : p.url} alt={p.caption || ''} className="w-full h-full object-cover" />
+                        {picking && <button onClick={() => tapPick(id)} title="Take this one out" className="absolute top-1 right-1 grid place-items-center w-5 h-5 rounded bg-black/50 text-white"><X size={11} /></button>}
+                      </>
+                    ) : (
+                      <span className="absolute inset-0 grid place-items-center text-[11px] text-amber-700/70">{picking ? 'Tap a photo' : 'Empty'}</span>
+                    )}
+                    <span className="absolute top-1 left-1 text-[11px] font-bold px-1.5 py-0.5 rounded bg-amber-500 text-white">{k === 0 ? <span className="inline-flex items-center gap-0.5"><Crown size={10} /> Cover</span> : k + 1}</span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })()}
       {open && (
         <div className="px-4 pb-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
           {order.map((id, i) => {
             const p = byId.get(id); if (!p) return null
             const pos = i + 1, top = pos <= 5, sw = swap[id], opts = options[id]
+            const pickNo = picking ? picks.indexOf(id) + 1 : 0
             return (
-              <div key={id} className={'rounded-xl overflow-hidden border ' + (del.has(id) ? 'border-rose-300 bg-rose-50' : pos === 1 ? 'border-amber-400 ring-2 ring-amber-200' : top ? 'border-amber-300' : 'border-line')}>
+              <div key={id}
+                draggable={!picking && !del.has(id)}
+                onDragStart={e => { setDragId(id); try { e.dataTransfer.effectAllowed = 'move' } catch { /* old browser */ } }}
+                onDragEnd={() => { setDragId(null); setOverId(null) }}
+                onDragOver={e => { if (dragId && dragId !== id) { e.preventDefault(); setOverId(id) } }}
+                onDrop={e => { e.preventDefault(); dropOn(id) }}
+                className={'rounded-xl overflow-hidden border transition-shadow ' + (overId === id ? 'ring-2 ring-brand-500 border-brand-500 ' : '') + (dragId === id ? 'opacity-50 ' : '') + (pickNo ? 'border-amber-500 ring-2 ring-amber-300' : del.has(id) ? 'border-rose-300 bg-rose-50' : pos === 1 ? 'border-amber-400 ring-2 ring-amber-200' : top ? 'border-amber-300' : 'border-line')}>
                 <div className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={sw ? sw.url : p.url} alt={p.caption || ''} onClick={() => setEditing(id)} title="Edit this photo" className={'w-full aspect-[4/3] object-cover cursor-pointer hover:opacity-90 ' + (del.has(id) ? 'opacity-30 grayscale' : '')} loading="lazy" />
+                  <img src={sw ? sw.url : p.url} alt={p.caption || ''} draggable={false}
+                    onClick={() => (picking ? (del.has(id) ? null : tapPick(id)) : setEditing(id))}
+                    title={picking ? (pickNo ? 'Tap again to take it out' : 'Tap to add to the first five') : 'Edit this photo · drag to move it'}
+                    className={'w-full aspect-[4/3] object-cover hover:opacity-90 ' + (picking ? 'cursor-pointer' : 'cursor-grab') + (del.has(id) ? ' opacity-30 grayscale' : '')} loading="lazy" />
+                  {picking && !del.has(id) && (
+                    <span className={'absolute inset-0 pointer-events-none grid place-items-center ' + (pickNo ? 'bg-amber-500/25' : '')}>
+                      {pickNo ? <span className="grid place-items-center w-10 h-10 rounded-full bg-amber-500 text-white text-[18px] font-black shadow">{pickNo}</span> : null}
+                    </span>
+                  )}
+                  {!picking && flagged(id) && !del.has(id) && <span className="absolute bottom-1.5 left-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-violet-600 text-white" title={`The photo analyst scored this ${quality[id]}/100`}>Weak · {quality[id]}</span>}
+                  {!picking && !sw && <GripVertical size={14} className="absolute top-1.5 right-1.5 text-white/80 drop-shadow pointer-events-none" />}
                   {del.has(id) ? (
                     <button onClick={() => toggleDel(id)} title="Keep this photo"
                       className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-md bg-white/90 border border-line px-1.5 py-0.5 text-[11px] font-semibold text-ink">
@@ -222,7 +362,7 @@ export function PhotoOrderPanel({ listingId, pictures }: { listingId: string; pi
                   )}
                   {del.has(id) && <span className="absolute inset-0 grid place-items-center text-[12px] font-bold text-rose-700 pointer-events-none">Will be deleted</span>}
                   <span className={'absolute top-1.5 left-1.5 text-[11px] font-bold px-1.5 py-0.5 rounded ' + (top ? 'bg-amber-500 text-white' : 'bg-black/60 text-white')}>{pos === 1 ? <span className="inline-flex items-center gap-0.5"><Crown size={10} /> 1 · cover</span> : pos}</span>
-                  {sw && <span className="absolute top-1.5 right-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">{sw.label}</span>}
+                  {sw && <span className={'absolute top-1.5 right-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded text-white ' + (sw.label.startsWith('AI edit') ? 'bg-amber-600' : 'bg-emerald-600')} title={sw.label.startsWith('AI edit') ? 'This version changes what is in the photo. Check it matches the home before saving.' : undefined}>{sw.label}</span>}
                   {!sw && (failed.img.indexOf(id) >= 0 || failed.cap.indexOf(id) >= 0) && <span className="absolute top-1.5 right-1.5 text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500 text-white" title="This photo did not come back from the last run — press Retry above">Not done</span>}
                 </div>
                 <div className="p-1.5 space-y-1">
@@ -235,7 +375,22 @@ export function PhotoOrderPanel({ listingId, pictures }: { listingId: string; pi
                   <div className="flex items-center gap-1 flex-wrap">
                     <button onClick={() => setEditing(id)} className={ghost + ' border-ink/30'} title="Looks, fine-tune, caption, place"><SlidersHorizontal size={11} /> Edit</button>
                     <button onClick={() => flip(id)} disabled={!!busy} className={ghost} title="Mirror the photo left-to-right">{busy === id + ':flip' ? <Loader2 size={11} className="animate-spin" /> : <FlipHorizontal2 size={11} />} Flip</button>
-                    <button onClick={() => makeOptions(id)} disabled={!!busy} className={ghost} title="Make several enhanced versions to choose from">{busy === id + ':opt' ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />} Enhance options</button>
+                    <button onClick={() => makeOptions(id)} disabled={!!busy} className={ghost} title="Make several enhanced versions to choose from (free)">{busy === id + ':opt' ? <Loader2 size={11} className="animate-spin" /> : <Sparkles size={11} />} Enhance options</button>
+                    <span className="relative">
+                      <button onClick={() => setProMenu(m => (m === id ? null : id))} disabled={!!busy} className={ghost + ' border-violet-300 text-violet-800'} title="AI retouch tools (about $0.25 each)">
+                        {busy === id + ':pro' ? <Loader2 size={11} className="animate-spin" /> : <Wand2 size={11} />} Pro
+                      </button>
+                      {proMenu === id && (
+                        <span className="absolute left-0 top-full mt-1 z-30 w-56 rounded-lg border border-line bg-white shadow-lg p-1 flex flex-col">
+                          {PRO_TOOLS.map(t => (
+                            <button key={t.key} onClick={() => proOne(id, t.key)} title={t.hint} className="text-left px-2 py-1.5 rounded-md hover:bg-app">
+                              <span className="block text-[12px] font-semibold text-ink">{t.label}{!t.honest && <span className="ml-1 text-[10px] font-bold text-amber-700">changes the scene</span>}</span>
+                              <span className="block text-[10.5px] text-muted leading-snug">{t.hint}</span>
+                            </button>
+                          ))}
+                        </span>
+                      )}
+                    </span>
                     {sw && <button onClick={() => setSwap(s => { const n = { ...s }; delete n[id]; return n })} className={ghost} title="Keep the original"><X size={11} /> Original</button>}
                   </div>
                   {opts && (
