@@ -200,7 +200,7 @@ export const DESKS: Desk[] = [
       { to: '/guidebooks', label: 'Guidebooks', hint: 'Guest guidebooks by building: build, fix and push to Guesty' },
       // The administrator's working page (Jon, 2026-10-26: "a full admin dashboard page that directs our
       // administrator"). It is listing work, so it is a Properties row; Settings is the gear.
-      { to: '/admin', label: 'Listing desk', hint: 'What needs an administrator today: listings not for sale or not connected, reply owed, optimization and photo work, blocked units — and the review report' },
+      { to: '/admin', label: 'Listing desk', hint: 'The admin desk: listings off Airbnb first, then top buildings missing a channel, then new buildings still being set up — and everything else under one button' },
       { to: '/onboarding', match: ['/onboarding/quick'], label: 'Unit setup', hint: 'New-unit inventory links: rooms, counts, photos and the buy list' },
       { to: '/channels', label: 'Channels', hint: 'Which listing is live on which channel, and what broke', jump: true },
       { to: '/photos', label: 'Photos', hint: 'The photo library: every property and unit photo, full size — view, pick, download as a ZIP', jump: true },
