@@ -13,6 +13,13 @@
 // Numbers come from lib/team-scorecard (the same rules as the portal and the Team tab). Buttons, no drop-downs.
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, RefreshCw, ArrowUp, ArrowDown, X, Check, AlertTriangle, Info, Link2 } from 'lucide-react'
+import { indexTone, type ScPerson } from '@/lib/kpi-scorecard'
+import { nameMatches } from '@/lib/person-name'
+
+// THE SCORE IS ERIC'S (Jon 2026-12-17: "use that on the dashboards and we will use that as kpis"). The Score column
+// is Eric's DRR kpi-scorecard (budget 20 · unit norm 20 · reviews 30 · time on task 15 · timers 10 · turns 5), read
+// through /api/scorecards/kpi?market=All. Lighthouse's own monthly 35/25/25/15 score is no longer shown anywhere;
+// the month's cleans, by-4-pm, guest, inspection and hours columns and the data check stay as the facts behind it.
 
 export type Part = { key: string; label: string; value: number; n: number; points: number; weight: number }
 export type Card = {
@@ -63,6 +70,12 @@ export function TeamScorecards() {
   const [open, setOpen] = useState<string | null>(null)
   const [showAll, setShowAll] = useState(false)
   const [allNames, setAllNames] = useState(false)
+  const [eric, setEric] = useState<{ people: ScPerson[]; period: string } | null | 'off'>(null)
+  useEffect(() => {
+    fetch('/api/scorecards/kpi?market=All', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j =>
+      setEric(j && j.ok && j.connected && Array.isArray(j.people) ? { people: j.people, period: j.period || '' } : 'off')).catch(() => setEric('off'))
+  }, [])
+  const ericOf = (name: string): ScPerson | null => (eric && eric !== 'off' ? eric.people.find(p => nameMatches(p.name, name)) || null : null)
 
   const load = useCallback(async (m: string, quiet = false) => {
     if (!quiet) setLoading(true)
@@ -91,12 +104,10 @@ export function TeamScorecards() {
   if (!d) return <div className="rounded-xl border border-rose-200 bg-rose-50 text-rose-800 px-3 py-2 text-[12.5px]">{err || 'Could not load.'}</div>
 
   const ck = d.check
-  const prev: Record<string, Data['prev'][number]> = {}
-  for (const p of d.prev) prev[p.key] = p
   // Housekeeping first; anyone with no work and no hours this month is folded away unless asked for.
   const active = d.cards.filter(c => c.cleans || c.otherTasks || c.maintenance || c.inspectionsDone || (c.hours || 0) > 0)
   const quiet = d.cards.length - active.length
-  const val = (c: Card, k: SortKey): number | string | null => k === 'name' ? c.name : k === 'noClock' ? c.noClockDays.length : (c as any)[k]
+  const val = (c: Card, k: SortKey): number | string | null => k === 'name' ? c.name : k === 'noClock' ? c.noClockDays.length : k === 'score' ? (ericOf(c.name)?.score ?? null) : (c as any)[k]
   const rows = (showAll ? d.cards : active).slice().sort((a, b) => {
     const x = val(a, sort.k), y = val(b, sort.k)
     if (x == null && y == null) return a.name.localeCompare(b.name)
@@ -215,7 +226,7 @@ export function TeamScorecards() {
               ))}
             </ul>
           ) : <p className="text-[12.5px] text-muted flex items-center gap-2"><Check size={14} className="text-emerald-600" /> Nothing to chase this month.</p>}
-          <p className="text-[11px] text-muted mt-3 flex items-start gap-1.5"><Info size={12} className="mt-0.5 shrink-0" /> Score = guest cleanliness vs each unit’s normal 35 · supervisor pass rate 25 · ready by 4 pm 25 · clocked in on days worked 15, from the parts with enough behind them. No score under 5 cleans; guest cleanliness counts from 5 ratings, pass rate from 3 scored inspections.</p>
+          <p className="text-[11px] text-muted mt-3 flex items-start gap-1.5"><Info size={12} className="mt-0.5 shrink-0" /> Score = Eric’s housekeeper score{eric && eric !== 'off' && eric.period ? ` (${eric.period})` : ''}: speed vs budget 20 · speed vs the unit’s usual time 20 · cleanliness reviews 30 · time on task 15 · timers started 10 · turns ready 5. 70 = on target. Ranked from 10 cleans. The speed indexes under it are time taken ÷ what it should take: 0.90 or under is green, 1.10 or over is red.</p>
         </section>
       </div>
 
@@ -224,21 +235,26 @@ export function TeamScorecards() {
         <table className="w-full text-[12.5px]">
           <thead className="border-b border-line bg-app/60">
             <tr>
-              <H k="name">Team member</H><H k="score">Score</H><H k="cleans" right>Cleans</H><H k="onTime" right>By 4 pm</H>
+              <H k="name">Team member</H><H k="score">Score (Eric)</H><H k="cleans" right>Cleans</H><H k="onTime" right>By 4 pm</H>
               <H k="guestVsUnit" right>Guest vs unit</H><H k="passAvg" right>Pass</H><H k="inspected" right>Checked</H>
               <H k="hours" right>Hours</H><H k="cleansPerDay" right>Per day</H><H k="noClock" right>No punch</H>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
             {rows.map(c => {
-              const p = prev[c.key]
-              const delta = c.score != null && p?.score != null ? c.score - p.score : null
+              const e = ericOf(c.name)
+              const tn = indexTone(e?.vsNorm), tb = indexTone(e?.vsBudget)
+              const tc = (t: 'good' | 'bad' | null) => t === 'good' ? 'text-emerald-700' : t === 'bad' ? 'text-rose-700' : ''
               return (
                 <tr key={c.key} onClick={() => setOpen(c.key)} className="hover:bg-app/60 cursor-pointer">
                   <td className="px-2.5 py-2"><div className="font-semibold text-ink">{c.name}</div><div className="text-[11px] text-muted">{[c.market, c.inspectionsDone ? `${c.inspectionsDone} inspections done` : '', c.maintenance ? `${c.maintenance} maintenance` : '', c.otherTasks ? `${c.otherTasks} other tasks` : ''].filter(Boolean).join(' · ')}</div></td>
                   <td className="px-2.5 py-2 whitespace-nowrap">
-                    {c.score != null ? <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11.5px] font-semibold ${gradeTone(c.score)}`}>{c.score} · {gradeOf(c.score)}</span> : <span className="text-muted text-[11.5px]">{c.cleans ? 'under 5 cleans' : '—'}</span>}
-                    {delta ? <span className={`ml-1.5 text-[11px] font-semibold ${delta > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{delta > 0 ? '+' : ''}{delta}</span> : null}
+                    {eric === null ? <span className="text-muted text-[11.5px]">…</span>
+                      : !e || e.score == null ? <span className="text-muted text-[11.5px]" title={eric === 'off' ? 'Eric’s scorecard did not load' : 'Not on Eric’s scorecard'}>—</span>
+                      : <>
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11.5px] font-semibold ${gradeTone(e.score)}`}>{e.score}{e.ranked && e.rank ? ` · #${e.rank} ${e.market}` : ' · not ranked'}</span>
+                        <div className="text-[11px] text-muted mt-0.5">unit <span className={tc(tn)}>{e.vsNorm == null ? '—' : e.vsNorm.toFixed(2)}</span> · budget <span className={tc(tb)}>{e.vsBudget == null ? '—' : e.vsBudget.toFixed(2)}</span></div>
+                      </>}
                   </td>
                   <td className="px-2.5 py-2 text-right tabular-nums">{c.cleans}</td>
                   <td className="px-2.5 py-2 text-right tabular-nums">{c.turns ? <>{pct(c.onTime)}<span className="text-muted text-[11px]"> /{c.turns}</span></> : '—'}</td>
@@ -303,16 +319,18 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
   const top = Math.max(1, ...asc.map(c => c.cleans))
   const cur = history.find(c => c.month === sel) || history[0]
   const showScore = mode === 'manager'
+  // Lighthouse's own monthly score is retired in favour of Eric's (Jon 12-17); months show the facts only.
+  const showLhScore = false
   const mName = (m: string) => new Date(m + '-15T12:00:00Z').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'short', timeZone: 'UTC' })
   return (
     <div>
       {/* chart: cleans as bars, the score as a dot above each */}
       <div className="rounded-2xl border border-line bg-white px-4 pt-4 pb-3">
-        <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-3">{showScore ? 'Bars: departure cleans · number: score' : es ? 'Limpiezas por mes' : 'Cleans by month'}</div>
+        <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-3">{es ? 'Limpiezas por mes' : 'Cleans by month'}</div>
         <div className="flex items-end gap-1.5 h-36">
           {asc.map(c => (
-            <button key={c.month} onClick={() => setSel(c.month)} className="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 group" title={`${c.month}: ${c.cleans} cleans${showScore && c.score != null ? ' · score ' + c.score : ''}`}>
-              {showScore ? <span className={`text-[10.5px] font-semibold tabular-nums ${c.score == null ? 'text-transparent' : 'text-ink'}`}>{c.score ?? '·'}</span> : <span className="text-[10.5px] text-muted tabular-nums">{c.cleans || ''}</span>}
+            <button key={c.month} onClick={() => setSel(c.month)} className="flex-1 min-w-0 h-full flex flex-col items-center justify-end gap-1 group" title={`${c.month}: ${c.cleans} cleans`}>
+              {showLhScore ? <span className={`text-[10.5px] font-semibold tabular-nums ${c.score == null ? 'text-transparent' : 'text-ink'}`}>{c.score ?? '·'}</span> : <span className="text-[10.5px] text-muted tabular-nums">{c.cleans || ''}</span>}
               <span className={`w-full rounded-t-md ${c.month === cur.month ? 'bg-brand-600' : 'bg-brand-600/20 group-hover:bg-brand-600/40'}`} style={{ height: Math.max(2, (c.cleans / top) * 100) + '%' }} />
             </button>
           ))}
@@ -324,7 +342,7 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
       <div className="rounded-2xl border border-line bg-white px-4 py-3.5 mt-3">
         <div className="flex items-center gap-2 flex-wrap">
           <div className="lh-display text-[20px] text-ink">{new Date(cur.month + '-15T12:00:00Z').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</div>
-          {showScore && cur.score != null ? <span className={`rounded-full border px-2 py-0.5 text-[11.5px] font-semibold ${gradeTone(cur.score)}`}>{cur.score} · {gradeOf(cur.score)}</span> : null}
+          {showLhScore && cur.score != null ? <span className={`rounded-full border px-2 py-0.5 text-[11.5px] font-semibold ${gradeTone(cur.score)}`}>{cur.score} · {gradeOf(cur.score)}</span> : null}
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
           {[
@@ -344,7 +362,7 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
             </div>
           ))}
         </div>
-        {showScore && cur.parts.length ? (
+        {showLhScore && cur.parts.length ? (
           <div className="mt-3">
             <div className="text-[11px] font-bold uppercase tracking-wider text-muted mb-1.5">How the score is built</div>
             <ul className="space-y-1">
@@ -422,7 +440,7 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
           <thead className="border-b border-line bg-app/60 text-[10.5px] uppercase tracking-wide text-muted">
             <tr>
               <th className="px-2.5 py-2 text-left">{es ? 'Mes' : 'Month'}</th>
-              {showScore ? <th className="px-2.5 py-2 text-left">Score</th> : null}
+              {showLhScore ? <th className="px-2.5 py-2 text-left">Score</th> : null}
               <th className="px-2.5 py-2 text-right">{es ? 'Limpiezas' : 'Cleans'}</th><th className="px-2.5 py-2 text-right">{es ? 'Antes 4' : 'By 4 pm'}</th>
               {showScore ? <th className="px-2.5 py-2 text-right">Guest vs unit</th> : null}<th className="px-2.5 py-2 text-right">{es ? 'Aprob.' : 'Pass'}</th><th className="px-2.5 py-2 text-right">{es ? 'Horas' : 'Hours'}</th>
             </tr>
@@ -431,7 +449,7 @@ export function ScoreHistory({ history, mode, lang = 'en', onCall }: { history: 
             {history.map(c => (
               <tr key={c.month} onClick={() => setSel(c.month)} className={`cursor-pointer ${c.month === cur.month ? 'bg-app/70' : 'hover:bg-app/40'}`}>
                 <td className="px-2.5 py-1.5 font-semibold text-ink">{new Date(c.month + '-15T12:00:00Z').toLocaleDateString(es ? 'es-US' : 'en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</td>
-                {showScore ? <td className="px-2.5 py-1.5">{c.score != null ? <span className={`rounded-full border px-1.5 text-[11px] font-semibold ${gradeTone(c.score)}`}>{c.score}</span> : <span className="text-muted">—</span>}</td> : null}
+                {showLhScore ? <td className="px-2.5 py-1.5">{c.score != null ? <span className={`rounded-full border px-1.5 text-[11px] font-semibold ${gradeTone(c.score)}`}>{c.score}</span> : <span className="text-muted">—</span>}</td> : null}
                 <td className="px-2.5 py-1.5 text-right tabular-nums">{c.cleans}</td>
                 <td className="px-2.5 py-1.5 text-right tabular-nums">{c.turns ? pct(c.onTime) : '—'}</td>
                 {showScore ? <td className="px-2.5 py-1.5 text-right tabular-nums">{c.guestN && c.guestVsUnit != null ? `${c.guestVsUnit >= 0 ? '+' : '−'}${Math.abs(c.guestVsUnit).toFixed(2)}` : '—'}</td> : null}
