@@ -107,7 +107,7 @@ export async function expectedHours(date: string, market: string, opts: { skipVe
   // and counted 0). A unit Eric has no time for borrows the median of the same building's units with the same bedrooms
   // that do. Labelled "est.", kept out of the Breezeway task line and the Scheduler's unitMin (those stay Eric-only), and
   // still listed under "No time in Eric's scorecard" so Eric can add it.
-  const sibling = sameSizeMinutes(units.map(u => ({ listingId: u.listingId, building: u.building, bedrooms: u.bedrooms })), lid => withEric(lid))
+  const sibling = sameSizeMinutes(units.map(u => ({ listingId: u.listingId, building: u.building, bedrooms: u.bedrooms, market: u.market, unit: u.unit })), lid => withEric(lid))
   const withParts = Object.assign((lid: string) => { const m = withEric(lid); return m != null ? m : (sibling.get(lid)?.min ?? null) }, { estimated: (lid: string) => withEric.estimated(lid) || (withEric(lid) == null && sibling.has(lid)) })
   const unitMin = (lid: string | null) => (lid ? withParts(lid) : null)
   const day0 = expectedDay(cards, unitMin, notField, allow, parentOf)
