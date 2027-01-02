@@ -186,7 +186,13 @@ export async function recordAssumed(date: string): Promise<{ ok: boolean; total:
   const day = await expectedHours(date, 'All')
   if (!day.drrOk) return { ok: false, total: 0, added: [], error: "Eric's DRR feed is not current" }
   const now = day.estimated.filter(e => e.sameSize && e.from).map(e => ({ listingId: e.listingId, unit: e.unit, from: String(e.from) }))
-  const prev = await getSettingFresh<unknown>(EH_ASSUMED_KEY, null).catch(() => null)
+  // Read directly (getSetting swallows errors into the fallback). A failed read must not reset every firstSeen, or the
+  // morning list would raise every unit again: skip this evening instead.
+  const rd = await supabaseAdmin().from('app_settings').select('value').eq('key', EH_ASSUMED_KEY).limit(1).then(r => r, (e: any) => ({ data: null, error: e }))
+  if (rd.error || !Array.isArray(rd.data)) return { ok: false, total: now.length, added: [], error: 'could not read eh_assumed_units; nothing written' }
+  const raw = rd.data[0] ? (rd.data[0] as any).value : null
+  let prev: unknown = raw
+  if (typeof raw === 'string') { try { prev = JSON.parse(raw) } catch { return { ok: false, total: now.length, added: [], error: 'eh_assumed_units is not readable; nothing written' } } }
   const { units, added } = mergeAssumed(prev, now, date)
   const w = await setSetting(EH_ASSUMED_KEY, { units, updatedAt: new Date().toISOString() }, 'expected-hours')
   return { ok: w.ok, total: now.length, added: added.map(id => units[id].unit), ...(w.ok ? {} : { error: w.error }) }
