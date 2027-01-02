@@ -177,6 +177,22 @@ export function sameSizeMinutes(units: { listingId: string; building: string; be
   }
   return out
 }
+/** ASSUMED UNITS (Jon 1-2 "notify me"): the first day each unit got an assumed time. The morning "Needs you" list names
+ *  only units first seen since the last list, so a unit is raised once, not daily. A unit that gets Eric's own time drops
+ *  out; if it loses it again later it is raised again. Pure: the store is app_settings eh_assumed_units. */
+export const EH_ASSUMED_KEY = 'eh_assumed_units'
+export type AssumedUnit = { unit: string; from: string; firstSeen: string }
+export function mergeAssumed(prev: unknown, now: { listingId: string; unit: string; from: string }[], day: string): { units: Record<string, AssumedUnit>; added: string[] } {
+  const old: Record<string, AssumedUnit> = prev && typeof prev === 'object' && (prev as any).units && typeof (prev as any).units === 'object' ? (prev as any).units : {}
+  const units: Record<string, AssumedUnit> = {}, added: string[] = []
+  for (const n of now) {
+    if (!n.listingId) continue
+    const o = old[n.listingId]
+    units[n.listingId] = o && typeof o.firstSeen === 'string' ? { unit: n.unit, from: n.from, firstSeen: o.firstSeen } : { unit: n.unit, from: n.from, firstSeen: day }
+    if (!o) added.push(n.listingId)
+  }
+  return { units, added }
+}
 /** When the combined listing departs that day, a departure clean on one of its parts with no booking of its own is the same
  *  turn: it leaves the counts (shown as a possible duplicate) and its people join the combined clean, so the hours split. */
 export function foldLockOffs(cards: EhCard[], parentOf: Record<string, string>): { cards: EhCard[]; dups: { id: string; unit: string; listingId: string; keptId: string }[] } {
